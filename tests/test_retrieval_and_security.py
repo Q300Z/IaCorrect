@@ -1,0 +1,244 @@
+"""Unit tests for HybridRetriever, Pass 2 security, range coverage, and Repo Map."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from iacorrect.analyzer import (
+    _exec_pass2_tool,
+    _is_range_covered,
+    build_repo_map,
+)
+from iacorrect.db import connect, init_schema, split_identifier_tokens
+from iacorrect.embeddings import pack_vector
+from iacorrect.fs_tools import read_source_slice
+from iacorrect.retriever import HybridRetriever
+
+
+class _FakeEmbedder:
+    dim = 4
+
+    def embed_query(self, text: str) -> list[float]:
+        low = text.lower()
+        if "dpop" in low or "proof" in low:
+            return [1.0, 0.0, 0.0, 0.0]
+        return [0.0, 1.0, 0.0, 0.0]
+
+
+class TestRetrievalAndSecurity(unittest.TestCase):
+    def test_path_traversal_blocked_in_slice_and_tools(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "App.java").write_text("class App {}\n", encoding="utf-8")
+
+            txt, s, e = read_source_slice(root, "/etc/passwd", 1, 10)
+            self.assertIn("access denied", txt)
+            self.assertEqual((s, e), (0, 0))
+
+            txt2, _, _ = read_source_slice(root, "../../etc/passwd", 1, 10)
+            self.assertIn("access denied", txt2)
+
+            conn = connect(root / "db.sqlite")
+            init_schema(conn, 4)
+            retriever = HybridRetriever(conn, _FakeEmbedder())  # type: ignore[arg-type]
+            res = _exec_pass2_tool(
+                "read_lines",
+                {"file_path": "/etc/passwd", "start_line": 1, "end_line": 5},
+                retriever,
+                root,
+            )
+            self.assertIn("access denied", res)
+            res2 = _exec_pass2_tool(
+                "read_symbol",
+                {"file_path": "../secret.txt", "symbol_name": "foo"},
+                retriever,
+                root,
+            )
+            self.assertIn("invalid path", res2)
+            conn.close()
+
+    def test_is_range_covered_and_repo_map_decimal_sentence(self) -> None:
+        self.assertFalse(_is_range_covered(200, 230, [(1, 150)]))
+        self.assertTrue(_is_range_covered(10, 40, [(1, 150)]))
+
+        with tempfile.TemporaryDirectory() as td:
+            conn = connect(Path(td) / "rm.db")
+            init_schema(conn, 4)
+            for mod in ("mod-a", "mod-b", "mod-c"):
+                for i in range(10):
+                    fp = f"{mod}/File{i}.java"
+                    conn.execute(
+                        "INSERT INTO files(path, content_hash, language, file_role, package_name, summary) VALUES (?, 'h', 'java', 'code', 'pkg', ?)",
+                        (fp, "Implémente le protocole OAuth 2.0 complet. Détails techniques."),
+                    )
+                    conn.execute(
+                        "INSERT INTO symbols(file_path, parent_name, name, symbol_type, signature, doc, body_preview, start_line, end_line, content_hash) VALUES (?, '', 'File', 'class', 'class File', '', '', 1, 10, 'h')",
+                        (fp,),
+                    )
+            conn.commit()
+            rm = build_repo_map(conn, max_lines=20)
+            lines = rm.splitlines()
+            self.assertLessEqual(len(lines), 20)
+            self.assertIn("OAuth 2.0 complet", rm)
+            self.assertIn("### Module: mod-a", rm)
+            self.assertIn("### Module: mod-b", rm)
+            self.assertIn("### Module: mod-c", rm)
+            conn.close()
+
+    def test_retriever_separated_knns_exact_refs_impls_and_test_roles(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            conn = connect(Path(td) / "ret.db")
+            init_schema(conn, 4)
+
+            files = [
+                ("src/main/DPoPProofCreator.java", "code", "com.sec"),
+                ("src/main/DefaultDPoPProofCreator.java", "code", "com.sec"),
+                ("src/main/OAuth20Service.java", "code", "com.oauth"),
+                ("src/test/DPoPTest.java", "test", "com.sec"),
+            ]
+            for fp, role, pkg in files:
+                conn.execute(
+                    "INSERT INTO files(path, content_hash, language, file_role, package_name) VALUES (?, 'h', 'java', ?, ?)",
+                    (fp, role, pkg),
+                )
+
+            conn.execute(
+                "INSERT INTO type_relations(file_path, source_class, relation, target_type) VALUES ('src/main/DefaultDPoPProofCreator.java', 'DefaultDPoPProofCreator', 'implements', 'DPoPProofCreator')"
+            )
+
+            syms = [
+                (
+                    1,
+                    "src/main/DPoPProofCreator.java",
+                    "",
+                    "DPoPProofCreator",
+                    "interface",
+                    "interface DPoPProofCreator",
+                    1,
+                    10,
+                    [1.0, 0.0, 0.0, 0.0],
+                ),
+                (
+                    2,
+                    "src/main/DefaultDPoPProofCreator.java",
+                    "DefaultDPoPProofCreator",
+                    "DefaultDPoPProofCreator",
+                    "constructor",
+                    "public DefaultDPoPProofCreator()",
+                    5,
+                    8,
+                    [1.0, 0.0, 0.0, 0.0],
+                ),
+                (
+                    3,
+                    "src/main/DefaultDPoPProofCreator.java",
+                    "DefaultDPoPProofCreator",
+                    "createProof",
+                    "method",
+                    "String createProof()",
+                    10,
+                    40,
+                    [1.0, 0.0, 0.0, 0.0],
+                ),
+                (
+                    4,
+                    "src/main/OAuth20Service.java",
+                    "OAuth20Service",
+                    "refreshAccessToken",
+                    "method",
+                    "void refreshAccessToken()",
+                    20,
+                    45,
+                    [0.0, 1.0, 0.0, 0.0],
+                ),
+                (
+                    5,
+                    "src/main/OAuth20Service.java",
+                    "OAuth20Service",
+                    "getAccessToken",
+                    "method",
+                    "void getAccessToken()",
+                    50,
+                    52,
+                    [0.0, 1.0, 0.0, 0.0],
+                ),
+                (
+                    6,
+                    "src/test/DPoPTest.java",
+                    "DPoPTest",
+                    "testProof",
+                    "method",
+                    "void testProof()",
+                    1,
+                    20,
+                    [1.0, 0.0, 0.0, 0.0],
+                ),
+            ]
+            for sid, fp, parent, name, stype, sig, sl, el, vec in syms:
+                conn.execute(
+                    "INSERT INTO symbols(id, file_path, parent_name, name, symbol_type, signature, doc, body_preview, start_line, end_line, content_hash) VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)",
+                    (sid, fp, parent, name, stype, sig, sig, sl, el, f"h{sid}"),
+                )
+                conn.execute(
+                    "INSERT INTO fts_symbols(symbol_id, file_path, parent_name, name, signature, doc, body_preview, tokens) VALUES (?, ?, ?, ?, ?, '', ?, ?)",
+                    (
+                        sid,
+                        fp,
+                        parent,
+                        name,
+                        sig,
+                        sig,
+                        split_identifier_tokens(f"{fp} {parent} {name} {sig}"),
+                    ),
+                )
+                conn.execute(
+                    "INSERT INTO vec_item_map(item_id, file_path, item_type, ref_id, content_hash) VALUES (?, ?, 'symbol', ?, ?)",
+                    (sid, fp, str(sid), f"h{sid}"),
+                )
+                conn.execute(
+                    "INSERT INTO vec_symbols(item_id, embedding, ref_id, file_path) VALUES (?, ?, ?, ?)",
+                    (sid, pack_vector(vec), str(sid), fp),
+                )
+
+            conn.execute(
+                "INSERT INTO fts_ui(file_path, kind, key, text) VALUES ('src/main/OAuth20Service.java', 'literal', 'msg', 'or else fail')"
+            )
+            conn.commit()
+
+            ret = HybridRetriever(conn, _FakeEmbedder())  # type: ignore[arg-type]
+
+            # 1. Prebuilt FTS query with OR must NOT match "or else fail" in fts_ui
+            ui_hits = ret._fts_ui_search(
+                '"refreshaccesstoken" OR "token"', 10, ("code",), prebuilt_fts=True
+            )
+            self.assertEqual(ui_hits, [])
+
+            # 2. Exact find_references does not pull unrelated getAccessToken and supports Class.method
+            refs = ret.find_references("refreshAccessToken")
+            self.assertEqual([r["name"] for r in refs], ["refreshAccessToken"])
+            refs_qual = ret.find_references("OAuth20Service.refreshAccessToken")
+            self.assertEqual([r["name"] for r in refs_qual], ["refreshAccessToken"])
+
+            # 3. find_implementations resolves interface -> concrete class
+            impls = ret.find_implementations("DPoPProofCreator")
+            self.assertEqual(impls[0]["source_class"], "DefaultDPoPProofCreator")
+
+            # 4. roles=("test",) returns only test files
+            t_hits = ret.search_files("dpop proof", mode="hybrid_rrf", top_k=5, roles=("test",))
+            self.assertEqual([h.file_path for h in t_hits], ["src/test/DPoPTest.java"])
+
+            # 5. Business method createProof outranks trivial constructor in same file
+            s_hits = ret.search_symbols("dpop proof", top_k=6, roles=("code",))
+            dpop_names = [
+                h.symbol_name
+                for h in s_hits
+                if h.file_path.endswith("DefaultDPoPProofCreator.java")
+            ]
+            self.assertEqual(dpop_names[0], "createProof")
+            conn.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

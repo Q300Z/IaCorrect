@@ -1,0 +1,141 @@
+# IaCorrect (`Q300Z/IaCorrect`)
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+Outil modulaire d’intelligence de codebase : indexation incrémentale multi-langages (**Git & SVN**), recherche hybride (**SQLite FTS5 + `sqlite-vec` + graphe de types**), analyse d’issues en 2 passes avec outils bornés, et mesure de **Recall@K** sans fuite sur `co_changes`.
+
+Conçu pour fonctionner 100 % en local avec **Ollama** (ou `llama-server`) et des embeddings CPU (`fastembed`).
+
+---
+
+## Démarrage rapide (Ollama + Git/SVN)
+
+### 1. Prérequis & installation
+
+```bash
+git clone https://github.com/Q300Z/IaCorrect.git
+cd IaCorrect
+
+# Python >= 3.12,<3.14 avec uv
+uv sync
+
+# Copier la configuration d'environnement (pré-configurée pour Ollama)
+cp .env.example .env
+```
+
+### 2. Lancer Ollama et récupérer un modèle
+
+```bash
+ollama pull qwen3:32b
+# Ollama expose par défaut l'API OpenAI sur http://localhost:11434/v1
+```
+
+### 3. Indexer un dépôt et analyser un ticket
+
+```bash
+mkdir -p repos data
+git clone https://github.com/scribejava/scribejava.git repos/scribejava
+# ou en SVN : svn checkout https://svn.example.org/repos/legacy-erp/trunk repos/legacy-erp
+
+# Indexation complète (AST + FTS5 + sqlite-vec + type_relations + co_changes)
+.venv/bin/iacorrect index --full
+
+# Recherche hybride
+.venv/bin/iacorrect search "refresh_token null overwrite" --mode hybrid_graph --top 10
+
+# Analyse de ticket bout-en-bout (Pass 1 Query Plan + Pass 2 outils bornés)
+.venv/bin/iacorrect analyze "Le refresh_token est écrasé par null lors du renouvellement OAuth2"
+```
+
+---
+
+## Support multi-projets & documentation complète
+
+IaCorrect prend en charge plusieurs dépôts (Git et/ou SVN) via `iacorrect.toml` (voir [iacorrect.example.toml](iacorrect.example.toml)) :
+
+- **Bases SQLite isolées** (`data/<projet>.db`) pour les projets indépendants (`--project <nom>`, `--all`).
+- **Dépendances inter-projets** (`depends_on = ["common-lib"]`) : la recherche hybride, la résolution d'imports/interfaces, le Repo Map et les outils Pass 2 traversent automatiquement `app-web` → `common-lib`.
+
+Consultez le guide détaillé en français : **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)** (installation, Ollama local / Podman ROCm & CUDA, cron SVN/Git, multi-projets, conseils legacy CP1252 / JSP / XML / SQL).
+
+---
+
+## Architecture modulaire
+
+- **Extracteurs par langage** ([src/iacorrect/extractors/](src/iacorrect/extractors/__init__.py)) :
+  - `base.py` : modèles, protocole `FileExtractor`, `read_text_robust` (UTF-8 / CP1252 / Latin-1)
+  - `java_extractor.py` : Tree-sitter Java, `type_relations` AST sans corruption de génériques, squelettes sans accesseurs triviaux, découpage des méthodes longues
+  - `jsp_extractor.py` : `.jsp` / `.jspx` / `.tag` (imports, `jsp:useBean`, i18n, routes, EL, scriptlets, JS)
+  - `xml_extractor.py` : `.xml` (Spring, Struts, MyBatis/iBATIS `xml_query` avec lignes exactes, `web.xml`, `pom.xml`)
+  - `sql_extractor.py` : `.sql` / `.pls` / `.pkb` / `.pks` (DDL & packages PL/SQL)
+  - `html_extractor.py` : `.html` / `.htm` / `.xhtml` (nettoyage `<style>` / `<script>` / commentaires)
+  - `js_extractor.py` : `.js` / `.ts` / `.jsx` / `.tsx` (classes, fonctions, imports, routes AJAX)
+  - `text_extractors.py` : `.md` (code-fence safe) et `.properties` (gestion `:` et `\`)
+- **Abstraction VCS** ([src/iacorrect/vcs.py](src/iacorrect/vcs.py)) : support **Git** (`-c core.quotePath=false`, working tree non commité inclus) et **SVN** (`--non-interactive`, `relative-url`, streaming XML `--limit 5000`, purge récursive de dossiers).
+- **Stockage SQLite** ([src/iacorrect/db.py](src/iacorrect/db.py)) : WAL + `busy_timeout=10000`, FTS5 (`fts_symbols`, `fts_files`, `fts_ui` avec découpage acronymes/CamelCase) et tables vectorielles séparées **`vec_symbols`** + **`vec_summaries`** (`sqlite-vec`, cosinus 768 dims).
+- **Embeddings locaux CPU** ([src/iacorrect/embeddings.py](src/iacorrect/embeddings.py)) : `fastembed` (`jinaai/jina-embeddings-v2-base-code`, 768 dims, **8 192 tokens**, zéro VRAM).
+- **Analyse & évaluation** ([src/iacorrect/retriever.py](src/iacorrect/retriever.py), [src/iacorrect/analyzer.py](src/iacorrect/analyzer.py), [src/iacorrect/benchmark.py](src/iacorrect/benchmark.py), [src/iacorrect/compare.py](src/iacorrect/compare.py)) : Repo Map multi-modules équilibré et Pass 2 avec outils bornés (`read_symbol`, `read_lines`, `find_implementations`, `find_references`, protégés contre le path traversal).
+
+---
+
+## Commandes CLI & Tests
+
+```bash
+# Indexation complète ou incrémentale
+.venv/bin/iacorrect index --full
+.venv/bin/iacorrect index
+
+# Résumés métier équilibrés sur tous les modules via LLM
+.venv/bin/iacorrect index --summarize --max-summaries 60
+
+# Statistiques, recherche, analyse d'issue, benchmark, comparatif A/B
+.venv/bin/iacorrect stats
+.venv/bin/iacorrect search "refresh_token null overwrite" --mode hybrid_graph --top 10
+.venv/bin/iacorrect analyze "Votre ticket..."
+.venv/bin/iacorrect benchmark --limit 40
+.venv/bin/iacorrect compare --max-turns 12
+
+# Lint & formatage (ruff)
+.venv/bin/ruff check src tests
+.venv/bin/ruff format --check src tests
+
+# Suite de tests unitaires et E2E (15 tests)
+.venv/bin/python -m unittest discover -s tests -v
+```
+
+---
+
+## Benchmarks vérifiés (`scribejava`)
+
+### Recall@K (40 commits historiques, `co_changes` sans fuite)
+
+Index : 442 fichiers, 2 944 symboles, 467 `type_relations` (0 corruption), 60 résumés équilibrés sur les 7 modules (2 944 vecteurs symboles + 60 vecteurs résumés) avec `jinaai/jina-embeddings-v2-base-code` :
+
+| Mode | Recall@5 | Recall@10 | Recall@20 | Any@10 | MRR | Avg ms |
+|---|---:|---:|---:|---:|---:|---:|
+| `fts` | 42.0% | 49.8% | 59.6% | 70.0% | 0.470 | 3.5 |
+| `vector` | 43.0% | 55.6% | 69.1% | 75.0% | 0.491 | 57.1 |
+| `hybrid_rrf` | 46.8% | **59.9%** | 71.7% | **80.0%** | **0.512** | 42.6 |
+| `hybrid_graph` | **48.7%** | **59.9%** | **74.2%** | **80.0%** | 0.508 | 43.5 |
+| `sym_hybrid` | 46.6% | 58.6% | 71.5% | 77.5% | 0.510 | 45.0 |
+
+### Comparaison A/B : Indexé (`iacorrect`) vs Agent sans index (style OpenCode)
+
+Mesuré sur 3 tickets français (`T1` OAuth2 `refresh_token`, `T2` validation OIDC sans noms de classes, `T3` DPoP en pur vocabulaire métier FR incluant `OAuth20RequestSigner`) avec `iacorrect compare --max-turns 12` :
+
+| Ticket | Mode | Files | Facts | LLM | Tools | Prompt tok | Cached tok | Peak ctx | Total tok | Temps |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `T1` | `indexed` | 2/2 | 1/3 | 2 | 0 | 11 372 | 0 | 7 009 | 13 951 | 63.8s |
+| `T1` | `unindexed` | **2/2** | **3/3** | 12 | 21 | 115 816 | 84 703 | 16 121 | 118 632 | 99.7s |
+| `T2` | `indexed` | 1/3 | 2/3 | 4 | 4 | 27 881 | 7 476 | 8 317 | 30 254 | 72.2s |
+| `T2` | `unindexed` | **3/3** | **3/3** | 12 | 23 | 140 572 | 96 887 | 23 122 | 143 428 | 123.1s |
+| `T3` | `indexed` | **3/3** | **3/3** | 2 | 0 | 12 089 | 0 | 7 729 | 13 976 | 52.5s |
+| `T3` | `unindexed` | **3/3** | **3/3** | 12 | 18 | 99 883 | 74 419 | 13 746 | 102 257 | 85.5s |
+| **TOTAL** | **`indexed`** | **6/8** | **6/9** | **8** | **4** | **51 342** | **7 476** | **8 317** | **58 181** | **188.5s** |
+| **TOTAL** | **`unindexed`** | **8/8** | **9/9** | **36** | **62** | **356 271** | **256 009** | **23 122** | **364 317** | **308.3s** |
+
+---
+
+## Licence
+
+Distribué sous licence **MIT** — voir [LICENSE](LICENSE).

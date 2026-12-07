@@ -1,0 +1,350 @@
+"""SQLite + FTS5 + sqlite-vec database management and query helpers."""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from pathlib import Path
+
+import sqlite_vec
+
+_CAMEL_RE_1 = re.compile(r"([a-z0-9])([A-Z])")
+_CAMEL_RE_2 = re.compile(r"([A-Z]+)([A-Z][a-z])")
+_ALPHA_NUM_RE = re.compile(r"([A-Za-z]+)([0-9]+)")
+_TOKEN_RE = re.compile(r"[0-9A-Za-zÀ-ÖØ-öø-ÿ_]+")
+
+_STOPWORDS = frozenset(
+    {
+        "of",
+        "in",
+        "to",
+        "by",
+        "is",
+        "on",
+        "at",
+        "as",
+        "an",
+        "the",
+        "and",
+        "or",
+        "not",
+        "near",
+        "for",
+        "with",
+        "from",
+        "that",
+        "this",
+        "into",
+        "when",
+        "where",
+        "have",
+        "has",
+        "are",
+        "was",
+        "les",
+        "des",
+        "une",
+        "est",
+        "dans",
+        "pour",
+        "avec",
+        "sur",
+        "par",
+        "qui",
+        "que",
+        "pas",
+        "plus",
+        "lors",
+        "son",
+        "ses",
+        "aux",
+        "du",
+        "de",
+        "la",
+        "le",
+        "un",
+        "et",
+        "en",
+        "ou",
+        "si",
+        "ne",
+    }
+)
+
+_GENERIC_CODE_NOISE = frozenset(
+    {
+        "get",
+        "set",
+        "add",
+        "put",
+        "new",
+        "run",
+        "impl",
+        "org",
+        "com",
+        "java",
+        "main",
+        "src",
+        "string",
+        "void",
+        "public",
+        "private",
+        "protected",
+        "return",
+    }
+)
+
+
+def unlink_sqlite_db(db_path: Path) -> None:
+    """Remove SQLite DB file and its WAL/SHM sidecar files if present."""
+    for suffix in ("", "-wal", "-shm"):
+        p = Path(f"{db_path}{suffix}")
+        if p.exists():
+            p.unlink()
+
+
+def connect(db_path: Path, read_only: bool = False) -> sqlite3.Connection:
+    """Open SQLite connection with busy_timeout, WAL mode (rw), foreign keys, and sqlite-vec."""
+    if read_only:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    else:
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(db_path))
+        conn.execute("PRAGMA journal_mode=WAL")
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout=10000")
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.enable_load_extension(True)
+    sqlite_vec.load(conn)
+    conn.enable_load_extension(False)
+    return conn
+
+
+def init_schema(conn: sqlite3.Connection, embedding_dim: int = 768) -> None:
+    """Create all relational, FTS5, and separated vec0 tables if they do not exist."""
+    conn.executescript(
+        f"""
+        CREATE TABLE IF NOT EXISTS meta (
+            key TEXT PRIMARY KEY,
+            value TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS files (
+            path TEXT PRIMARY KEY,
+            content_hash TEXT NOT NULL,
+            language TEXT,
+            file_role TEXT,
+            package_name TEXT,
+            class_skeleton TEXT,
+            summary TEXT,
+            updated_at TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS symbols (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            file_path TEXT NOT NULL,
+            parent_name TEXT,
+            name TEXT NOT NULL,
+            symbol_type TEXT NOT NULL,
+            signature TEXT,
+            doc TEXT,
+            body_preview TEXT,
+            start_line INTEGER,
+            end_line INTEGER,
+            content_hash TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_symbols_file ON symbols(file_path);
+
+        CREATE TABLE IF NOT EXISTS file_imports (
+            file_path TEXT NOT NULL,
+            imported_symbol TEXT NOT NULL,
+            PRIMARY KEY (file_path, imported_symbol)
+        );
+        CREATE INDEX IF NOT EXISTS idx_imports_symbol ON file_imports(imported_symbol);
+
+        CREATE TABLE IF NOT EXISTS type_relations (
+            file_path TEXT NOT NULL,
+            source_class TEXT NOT NULL,
+            relation TEXT NOT NULL,
+            target_type TEXT NOT NULL,
+            PRIMARY KEY (file_path, source_class, relation, target_type)
+        );
+        CREATE INDEX IF NOT EXISTS idx_type_rel_target ON type_relations(target_type);
+
+        CREATE TABLE IF NOT EXISTS ui_strings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            file_path TEXT NOT NULL,
+            line INTEGER,
+            kind TEXT,
+            key TEXT,
+            text TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_ui_strings_file ON ui_strings(file_path);
+
+        CREATE TABLE IF NOT EXISTS co_changes (
+            file_a TEXT NOT NULL,
+            file_b TEXT NOT NULL,
+            weight INTEGER NOT NULL DEFAULT 1,
+            PRIMARY KEY (file_a, file_b)
+        );
+        CREATE INDEX IF NOT EXISTS idx_co_changes_b ON co_changes(file_b);
+
+        CREATE VIRTUAL TABLE IF NOT EXISTS fts_symbols USING fts5(
+            symbol_id UNINDEXED,
+            file_path,
+            parent_name,
+            name,
+            signature,
+            doc,
+            body_preview,
+            tokens
+        );
+
+        CREATE VIRTUAL TABLE IF NOT EXISTS fts_files USING fts5(
+            file_path,
+            package_name,
+            summary,
+            skeleton
+        );
+
+        CREATE VIRTUAL TABLE IF NOT EXISTS fts_ui USING fts5(
+            file_path,
+            kind UNINDEXED,
+            key,
+            text
+        );
+
+        CREATE TABLE IF NOT EXISTS vec_item_map (
+            item_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            file_path TEXT NOT NULL,
+            item_type TEXT NOT NULL,
+            ref_id TEXT NOT NULL,
+            content_hash TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_vec_map_file ON vec_item_map(file_path);
+        CREATE INDEX IF NOT EXISTS idx_vec_map_type ON vec_item_map(item_type);
+
+        CREATE VIRTUAL TABLE IF NOT EXISTS vec_symbols USING vec0(
+            item_id INTEGER PRIMARY KEY,
+            embedding float[{embedding_dim}] distance_metric=cosine,
+            +ref_id TEXT,
+            +file_path TEXT
+        );
+
+        CREATE VIRTUAL TABLE IF NOT EXISTS vec_summaries USING vec0(
+            item_id INTEGER PRIMARY KEY,
+            embedding float[{embedding_dim}] distance_metric=cosine,
+            +ref_id TEXT,
+            +file_path TEXT
+        );
+        """
+    )
+    conn.commit()
+
+
+def _split_single_identifier(raw_tok: str) -> list[str]:
+    """Split an identifier preserving acronyms like DPoP, OAuth2, OAuth20, JWK."""
+    if not raw_tok:
+        return []
+    norm = raw_tok.replace("DPoP", "Dpop").replace("OAuth", "Oauth")
+    s = _CAMEL_RE_2.sub(r"\1 \2", norm)
+    s = _CAMEL_RE_1.sub(r"\1 \2", s)
+    s = s.replace("_", " ").replace(".", " ").replace("/", " ").replace("-", " ")
+
+    out: list[str] = []
+    for part in _TOKEN_RE.findall(s):
+        low = part.lower()
+        if len(low) >= 2:
+            out.append(low)
+        m = _ALPHA_NUM_RE.match(part)
+        if m and len(m.group(1)) >= 3:
+            out.append(m.group(1).lower())
+    return out
+
+
+def split_identifier_tokens(text: str) -> str:
+    """Split CamelCase, snake_case, acronyms, and dot paths into unique lowercase tokens."""
+    if not text:
+        return ""
+    seen: set[str] = set()
+    unique: list[str] = []
+    for raw_tok in _TOKEN_RE.findall(text):
+        low = raw_tok.lower()
+        if len(low) >= 2 and low not in seen:
+            seen.add(low)
+            unique.append(low)
+        for sub in _split_single_identifier(raw_tok):
+            if sub not in seen:
+                seen.add(sub)
+                unique.append(sub)
+    return " ".join(unique)
+
+
+def _extract_query_tokens(raw: str, max_terms: int) -> list[str]:
+    candidates: list[str] = []
+    seen: set[str] = set()
+    for raw_tok in _TOKEN_RE.findall(raw):
+        low = raw_tok.lower()
+        if len(low) >= 2 and low not in _STOPWORDS and low not in seen:
+            seen.add(low)
+            candidates.append(low)
+        for sub in _split_single_identifier(raw_tok):
+            if len(sub) >= 2 and sub not in _STOPWORDS and sub not in seen:
+                seen.add(sub)
+                candidates.append(sub)
+
+    non_noise = [t for t in candidates if t not in _GENERIC_CODE_NOISE]
+    chosen = non_noise if non_noise else candidates
+    return chosen[:max_terms]
+
+
+def sanitize_fts_query(raw: str, max_terms: int = 28) -> str:
+    """Convert raw text/keywords into a safe FTS5 OR query."""
+    if not raw:
+        return ""
+    tokens = _extract_query_tokens(raw, max_terms=max_terms)
+    return " OR ".join(f'"{t}"' for t in tokens)
+
+
+def build_fts_query(
+    exact_terms: list[str],
+    keywords: list[str],
+    max_exact: int = 12,
+    max_keywords: int = 16,
+) -> str:
+    """Build a balanced FTS5 OR query preserving all full exact_terms before CamelCase sub-tokens."""
+    full_exact: list[str] = []
+    sub_exact: list[str] = []
+    seen_exact: set[str] = set()
+
+    for term in exact_terms:
+        for raw_tok in _TOKEN_RE.findall(term):
+            low = raw_tok.lower()
+            if (
+                len(low) >= 2
+                and low not in _STOPWORDS
+                and low not in _GENERIC_CODE_NOISE
+                and low not in seen_exact
+            ):
+                seen_exact.add(low)
+                full_exact.append(low)
+            for sub in _split_single_identifier(raw_tok):
+                if (
+                    len(sub) >= 2
+                    and sub not in _STOPWORDS
+                    and sub not in _GENERIC_CODE_NOISE
+                    and sub not in seen_exact
+                ):
+                    seen_exact.add(sub)
+                    sub_exact.append(sub)
+
+    exact_toks = (full_exact + sub_exact)[: max(max_exact, len(full_exact))]
+    kw_toks = _extract_query_tokens(" ".join(keywords), max_terms=max_keywords)
+
+    seen: set[str] = set()
+    merged: list[str] = []
+    for t in [*exact_toks, *kw_toks]:
+        if t not in seen:
+            seen.add(t)
+            merged.append(t)
+    return " OR ".join(f'"{t}"' for t in merged)

@@ -1,0 +1,703 @@
+"""Incremental & full repository indexer (Modular Extractors + FTS5 + sqlite-vec + Git/SVN co-changes)."""
+
+from __future__ import annotations
+
+import itertools
+import json
+import logging
+import os
+import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
+
+from iacorrect.config import Settings
+from iacorrect.db import connect, init_schema, split_identifier_tokens, unlink_sqlite_db
+from iacorrect.embeddings import Embedder, pack_vector
+from iacorrect.extractors import (
+    ExtractedSymbol,
+    FileExtraction,
+    extract_file,
+    supported_extensions,
+)
+from iacorrect.llm import LLMClient
+from iacorrect.protocols import EmbedderProtocol, LLMClientProtocol
+from iacorrect.vcs import detect_vcs
+
+logger = logging.getLogger(__name__)
+
+
+def _is_supported_file(rel_path: str, settings: Settings) -> bool:
+    p = Path(rel_path)
+    if any(part in settings.excluded_dirs for part in p.parts):
+        return False
+    name = p.name.lower()
+    if any(name.endswith(ext) for ext in settings.excluded_extensions):
+        return False
+    if name.endswith(supported_extensions()):
+        full = settings.repo_dir / rel_path
+        if full.is_file() and full.stat().st_size <= settings.max_file_bytes:
+            return True
+    return False
+
+
+def _walk_repo(settings: Settings) -> list[str]:
+    """Walk repository pruning excluded directories in-place."""
+    files: list[str] = []
+    root_str = str(settings.repo_dir)
+    exts = supported_extensions()
+
+    for dirpath, dirnames, filenames in os.walk(root_str):
+        dirnames[:] = sorted(d for d in dirnames if d not in settings.excluded_dirs)
+        for fname in filenames:
+            low = fname.lower()
+            if any(low.endswith(ext) for ext in settings.excluded_extensions):
+                continue
+            if not low.endswith(exts):
+                continue
+            full = Path(dirpath) / fname
+            if full.stat().st_size > settings.max_file_bytes:
+                continue
+            rel = full.relative_to(settings.repo_dir).as_posix()
+            files.append(rel)
+    files.sort()
+    return files
+
+
+def _build_symbol_embed_text(ext: FileExtraction, sym: ExtractedSymbol) -> str:
+    """Compact header so Javadoc and code body fit cleanly inside embedding window."""
+    file_name = Path(ext.path).name
+    qual = f"{sym.parent_name}.{sym.name}".strip(".")
+    parts = [f"{file_name} | {qual} ({sym.symbol_type})"]
+    if sym.signature:
+        parts.append(sym.signature[:260])
+    if sym.doc:
+        parts.append(f"Doc: {sym.doc[:400]}")
+    if sym.body_preview:
+        parts.append(sym.body_preview[:1400])
+    return "\n".join(parts)
+
+
+def _build_summary_embed_text(
+    file_path: str,
+    package_name: str,
+    summary: str,
+    symbol_names: list[str],
+) -> str:
+    return (
+        f"{Path(file_path).name} ({package_name})\n"
+        f"{summary}\n"
+        f"Symbols: {', '.join(symbol_names[:25])}"
+    )
+
+
+def _delete_file_data(
+    conn: sqlite3.Connection, file_path: str, purge_cochanges: bool = False
+) -> None:
+    sym_ids = [
+        r["id"] for r in conn.execute("SELECT id FROM symbols WHERE file_path = ?", (file_path,))
+    ]
+    if sym_ids:
+        placeholders = ",".join("?" for _ in sym_ids)
+        conn.execute(f"DELETE FROM fts_symbols WHERE symbol_id IN ({placeholders})", sym_ids)
+    conn.execute("DELETE FROM symbols WHERE file_path = ?", (file_path,))
+    conn.execute("DELETE FROM file_imports WHERE file_path = ?", (file_path,))
+    conn.execute("DELETE FROM type_relations WHERE file_path = ?", (file_path,))
+    conn.execute("DELETE FROM ui_strings WHERE file_path = ?", (file_path,))
+    conn.execute("DELETE FROM fts_ui WHERE file_path = ?", (file_path,))
+    conn.execute("DELETE FROM fts_files WHERE file_path = ?", (file_path,))
+
+    for tbl, itype in (("vec_symbols", "symbol"), ("vec_summaries", "file_summary")):
+        vec_ids = [
+            r["item_id"]
+            for r in conn.execute(
+                "SELECT item_id FROM vec_item_map WHERE file_path = ? AND item_type = ?",
+                (file_path, itype),
+            )
+        ]
+        if vec_ids:
+            ph = ",".join("?" for _ in vec_ids)
+            conn.execute(f"DELETE FROM {tbl} WHERE item_id IN ({ph})", vec_ids)
+            conn.execute(f"DELETE FROM vec_item_map WHERE item_id IN ({ph})", vec_ids)
+
+    if purge_cochanges:
+        conn.execute(
+            "DELETE FROM co_changes WHERE file_a = ? OR file_b = ?",
+            (file_path, file_path),
+        )
+
+
+def _apply_co_changes(
+    conn: sqlite3.Connection,
+    commits_files: list[list[str]],
+    max_files: int,
+) -> int:
+    tracked_files = {r["path"] for r in conn.execute("SELECT path FROM files")}
+    pairs_updated = 0
+    for files in commits_files:
+        unique_files = sorted({f for f in files if f in tracked_files})
+        if len(unique_files) < 2 or len(unique_files) > max_files:
+            continue
+        for a, b in itertools.combinations(unique_files, 2):
+            conn.execute(
+                """
+                INSERT INTO co_changes(file_a, file_b, weight)
+                VALUES (?, ?, 1)
+                ON CONFLICT(file_a, file_b) DO UPDATE SET weight = weight + 1
+                """,
+                (a, b),
+            )
+            pairs_updated += 1
+    return pairs_updated
+
+
+def index_repository(
+    settings: Settings,
+    full: bool = False,
+    summarize: bool = False,
+    max_summaries: int = 60,
+    embedder: EmbedderProtocol | None = None,
+    llm: LLMClientProtocol | None = None,
+) -> dict:
+    """Index or incrementally update the repository in SQLite."""
+    active_embedder: EmbedderProtocol = (
+        embedder if embedder is not None else Embedder(settings.embedding_model, settings.cache_dir)
+    )
+    emb_dim = active_embedder.dim
+
+    # Guard against missing/corrupt meta or embedding model/dim mismatch
+    if not full and settings.db_path.exists():
+        try:
+            tmp_conn = connect(settings.db_path)
+            meta = {r["key"]: r["value"] for r in tmp_conn.execute("SELECT key, value FROM meta")}
+            tmp_conn.close()
+        except sqlite3.Error:
+            meta = {}
+            full = True
+        prev_model = meta.get("embedding_model")
+        prev_dim = meta.get("embedding_dim")
+        if (prev_model and prev_model != settings.embedding_model) or (
+            prev_dim and int(prev_dim) != emb_dim
+        ):
+            logger.info(
+                "Embedding model changed (%s/%s -> %s/%s); forcing full rebuild.",
+                prev_model,
+                prev_dim,
+                settings.embedding_model,
+                emb_dim,
+            )
+            full = True
+
+    if full:
+        unlink_sqlite_db(settings.db_path)
+
+    conn = connect(settings.db_path)
+    init_schema(conn, emb_dim)
+
+    vcs = detect_vcs(settings.repo_dir)
+    head_rev = vcs.head_revision()
+    row = conn.execute("SELECT value FROM meta WHERE key = 'last_indexed_commit'").fetchone()
+    last_rev = None if full else (row["value"] if row else None)
+
+    dirty_row = conn.execute("SELECT value FROM meta WHERE key = 'last_dirty_paths'").fetchone()
+    prev_dirty: set[str] = (
+        set(json.loads(dirty_row["value"])) if dirty_row and dirty_row["value"] else set()
+    )
+
+    needs_rebuild = (
+        last_rev is not None and last_rev != head_rev and vcs.needs_full_rebuild(last_rev, head_rev)
+    )
+
+    if needs_rebuild:
+        logger.info(
+            "Non-linear history or rollback (%s -> %s); rebuilding index.", last_rev, head_rev
+        )
+        conn.close()
+        unlink_sqlite_db(settings.db_path)
+        conn = connect(settings.db_path)
+        init_schema(conn, emb_dim)
+        last_rev = None
+        prev_dirty.clear()
+
+    deleted_paths: set[str] = set()
+    candidate_paths: set[str] = set()
+    current_dirty: set[str] = set()
+
+    if last_rev is None:
+        candidate_paths.update(_walk_repo(settings))
+        logger.info("Full scan: %d supported files found.", len(candidate_paths))
+    else:
+        if last_rev != head_rev:
+            diff = vcs.diff_since(last_rev, head_rev)
+            deleted_paths.update(diff.deleted_paths)
+            for ddir in diff.deleted_dirs:
+                for fr in conn.execute("SELECT path FROM files WHERE path LIKE ?", (f"{ddir}/%",)):
+                    deleted_paths.add(fr["path"])
+            for p in diff.upsert_paths:
+                if _is_supported_file(p, settings):
+                    candidate_paths.add(p)
+                else:
+                    deleted_paths.add(p)
+
+        wt = vcs.uncommitted_changes()
+        deleted_paths.update(wt.deleted_paths)
+        for p in wt.upsert_paths:
+            if _is_supported_file(p, settings):
+                candidate_paths.add(p)
+                current_dirty.add(p)
+            else:
+                deleted_paths.add(p)
+
+        # Re-verify previously dirty paths in case they were reverted or deleted
+        for old_dp in prev_dirty:
+            full_p = settings.repo_dir / old_dp
+            if not full_p.is_file() or not _is_supported_file(old_dp, settings):
+                deleted_paths.add(old_dp)
+            else:
+                candidate_paths.add(old_dp)
+
+        deleted_paths -= candidate_paths
+        if not candidate_paths and not deleted_paths and last_rev == head_rev:
+            logger.info("Index already up to date at %s.", head_rev[:10])
+        else:
+            logger.info(
+                "Incremental update (%s -> %s): %d upsert candidates, %d deleted",
+                last_rev[:10],
+                head_rev[:10],
+                len(candidate_paths),
+                len(deleted_paths),
+            )
+
+    # Extract AST / metadata & reuse unchanged symbol embeddings
+    extractions: list[FileExtraction] = []
+    cached_vecs_by_file: dict[str, dict[str, bytes]] = {}
+
+    for rel_path in sorted(candidate_paths):
+        ext = extract_file(settings.repo_dir, rel_path)
+        if ext is None:
+            continue
+        existing = conn.execute(
+            "SELECT content_hash FROM files WHERE path = ?", (rel_path,)
+        ).fetchone()
+        if existing and existing["content_hash"] == ext.content_hash and not full:
+            continue
+
+        cached: dict[str, bytes] = {}
+        for vr in conn.execute(
+            """
+            SELECT m.content_hash, v.embedding
+            FROM vec_item_map m
+            JOIN vec_symbols v ON v.item_id = m.item_id
+            WHERE m.file_path = ? AND m.item_type = 'symbol'
+            """,
+            (rel_path,),
+        ):
+            cached[vr["content_hash"]] = vr["embedding"]
+        cached_vecs_by_file[rel_path] = cached
+        extractions.append(ext)
+
+    # Compute embeddings and VCS co-change logs OUTSIDE the SQLite write transaction!
+    texts_to_embed: list[str] = []
+    embed_targets: list[tuple[int, int]] = []
+    reused_count = 0
+
+    for ext_idx, ext in enumerate(extractions):
+        cached = cached_vecs_by_file.get(ext.path, {})
+        for sym_idx, sym in enumerate(ext.symbols):
+            if sym.content_hash in cached:
+                reused_count += 1
+            else:
+                texts_to_embed.append(_build_symbol_embed_text(ext, sym))
+                embed_targets.append((ext_idx, sym_idx))
+
+    computed_vecs: dict[tuple[int, int], bytes] = {}
+    if texts_to_embed:
+        logger.info(
+            "Computing %d symbol embeddings (reused %d)...",
+            len(texts_to_embed),
+            reused_count,
+        )
+        vectors = active_embedder.embed_passages(texts_to_embed, batch_size=64)
+        for target, vec in zip(embed_targets, vectors, strict=True):
+            computed_vecs[target] = pack_vector(vec)
+
+    cochange_commits: list[list[str]] = []
+    if last_rev != head_rev:
+        cochange_commits = vcs.cochange_commits(
+            last_rev, head_rev, max_files=settings.max_cochange_files
+        )
+
+    # Atomic write to SQLite
+    now_iso = datetime.now(UTC).isoformat()
+    co_pairs = 0
+    if deleted_paths or extractions or last_rev != head_rev or current_dirty != prev_dirty:
+        with conn:
+            for dpath in sorted(deleted_paths):
+                _delete_file_data(conn, dpath, purge_cochanges=True)
+                conn.execute("DELETE FROM files WHERE path = ?", (dpath,))
+
+            for ext_idx, ext in enumerate(extractions):
+                _delete_file_data(conn, ext.path, purge_cochanges=False)
+                conn.execute(
+                    """
+                    INSERT INTO files(
+                        path, content_hash, language, file_role,
+                        package_name, class_skeleton, summary, updated_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
+                    ON CONFLICT(path) DO UPDATE SET
+                        content_hash = excluded.content_hash,
+                        language = excluded.language,
+                        file_role = excluded.file_role,
+                        package_name = excluded.package_name,
+                        class_skeleton = excluded.class_skeleton,
+                        summary = NULL,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        ext.path,
+                        ext.content_hash,
+                        ext.language,
+                        ext.file_role,
+                        ext.package_name,
+                        ext.class_skeleton,
+                        now_iso,
+                    ),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO fts_files(file_path, package_name, summary, skeleton)
+                    VALUES (?, ?, '', ?)
+                    """,
+                    (ext.path, ext.package_name, ext.class_skeleton),
+                )
+
+                for imp in ext.imports:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO file_imports(file_path, imported_symbol) VALUES (?, ?)",
+                        (ext.path, imp),
+                    )
+
+                for rel in ext.relations:
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO type_relations(file_path, source_class, relation, target_type)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (ext.path, rel.source_class, rel.relation, rel.target_type),
+                    )
+
+                for ui in ext.ui_strings:
+                    conn.execute(
+                        """
+                        INSERT INTO ui_strings(file_path, line, kind, key, text)
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        (ext.path, ui.line, ui.kind, ui.key, ui.text),
+                    )
+                    conn.execute(
+                        "INSERT INTO fts_ui(file_path, kind, key, text) VALUES (?, ?, ?, ?)",
+                        (ext.path, ui.kind, ui.key, ui.text),
+                    )
+
+                cached = cached_vecs_by_file.get(ext.path, {})
+                for sym_idx, sym in enumerate(ext.symbols):
+                    cur = conn.execute(
+                        """
+                        INSERT INTO symbols(
+                            file_path, parent_name, name, symbol_type,
+                            signature, doc, body_preview, start_line, end_line, content_hash
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            ext.path,
+                            sym.parent_name,
+                            sym.name,
+                            sym.symbol_type,
+                            sym.signature,
+                            sym.doc,
+                            sym.body_preview,
+                            sym.start_line,
+                            sym.end_line,
+                            sym.content_hash,
+                        ),
+                    )
+                    sym_id = cur.lastrowid
+                    tokens = split_identifier_tokens(
+                        f"{ext.path} {sym.parent_name} {sym.name} {sym.signature}"
+                    )
+                    conn.execute(
+                        """
+                        INSERT INTO fts_symbols(
+                            symbol_id, file_path, parent_name, name, signature, doc, body_preview, tokens
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            sym_id,
+                            ext.path,
+                            sym.parent_name,
+                            sym.name,
+                            sym.signature,
+                            sym.doc,
+                            sym.body_preview,
+                            tokens,
+                        ),
+                    )
+
+                    vec_blob = cached.get(sym.content_hash) or computed_vecs.get((ext_idx, sym_idx))
+                    if vec_blob is not None:
+                        mcur = conn.execute(
+                            """
+                            INSERT INTO vec_item_map(file_path, item_type, ref_id, content_hash)
+                            VALUES (?, 'symbol', ?, ?)
+                            """,
+                            (ext.path, str(sym_id), sym.content_hash),
+                        )
+                        item_id = mcur.lastrowid
+                        conn.execute(
+                            """
+                            INSERT INTO vec_symbols(item_id, embedding, ref_id, file_path)
+                            VALUES (?, ?, ?, ?)
+                            """,
+                            (item_id, vec_blob, str(sym_id), ext.path),
+                        )
+
+            if cochange_commits:
+                co_pairs = _apply_co_changes(conn, cochange_commits, settings.max_cochange_files)
+
+            for k, v in (
+                ("last_indexed_commit", head_rev),
+                ("embedding_model", settings.embedding_model),
+                ("embedding_dim", str(emb_dim)),
+                ("last_dirty_paths", json.dumps(sorted(current_dirty))),
+            ):
+                conn.execute(
+                    """
+                    INSERT INTO meta(key, value) VALUES (?, ?)
+                    ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                    """,
+                    (k, v),
+                )
+
+    summaries_generated = 0
+    if summarize:
+        summaries_generated = _generate_class_summaries(
+            conn,
+            settings,
+            active_embedder,
+            max_summaries=max_summaries,
+            llm=llm,
+        )
+
+    stats = get_stats(conn)
+    conn.close()
+    return {
+        "head_commit": head_rev,
+        "upserted_files": len(extractions),
+        "deleted_files": len(deleted_paths),
+        "embedded_symbols": len(texts_to_embed),
+        "reused_symbols": reused_count,
+        "cochange_pairs_updated": co_pairs,
+        "summaries_generated": summaries_generated,
+        "stats": stats,
+    }
+
+
+def _generate_class_summaries(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    embedder: EmbedderProtocol,
+    max_summaries: int = 60,
+    llm: LLMClientProtocol | None = None,
+) -> int:
+    """Generate concise business+technical summaries balanced across all modules."""
+    own_llm: LLMClient | None = None
+    active_llm: LLMClientProtocol
+    if llm is None:
+        own_llm = LLMClient(settings.llm_base_url, settings.llm_model)
+        active_llm = own_llm
+    else:
+        active_llm = llm
+
+    try:
+        rows = conn.execute(
+            """
+            SELECT f.path, f.package_name, f.class_skeleton, COUNT(s.id) AS sym_count
+            FROM files f
+            JOIN symbols s ON s.file_path = f.path
+            WHERE f.file_role = 'code' AND f.summary IS NULL
+            GROUP BY f.path
+            HAVING sym_count >= 2
+            ORDER BY
+                CASE WHEN f.path LIKE '%/apis/%' THEN 1 ELSE 0 END ASC,
+                sym_count DESC,
+                f.path ASC
+            """
+        ).fetchall()
+
+        if not rows:
+            logger.info("No unsummarized code files remaining.")
+            return 0
+
+        by_module: dict[str, list[sqlite3.Row]] = {}
+        for r in rows:
+            mod = r["path"].split("/", 1)[0]
+            by_module.setdefault(mod, []).append(r)
+
+        selected: list[sqlite3.Row] = []
+        buckets = [by_module[m] for m in sorted(by_module.keys())]
+        idx = 0
+        while len(selected) < max_summaries and any(idx < len(b) for b in buckets):
+            for b in buckets:
+                if idx < len(b):
+                    selected.append(b[idx])
+                    if len(selected) >= max_summaries:
+                        break
+            idx += 1
+
+        logger.info(
+            "Generating summaries for %d files across %d modules via %s...",
+            len(selected),
+            len(buckets),
+            settings.llm_model,
+        )
+        system_prompt = (
+            "You are a software architect. Summarize the business and technical role of this file "
+            "in 2 to 3 concise sentences in English, preserving exact key technical terms, class names, "
+            "and protocol/API concepts. No bullet points, no markdown."
+        )
+
+        generated = 0
+        batch_items: list[tuple[str, str, str, str, list[str]]] = []
+
+        for r in selected:
+            fpath = r["path"]
+            pkg = r["package_name"] or ""
+            skel = r["class_skeleton"] or ""
+            syms = conn.execute(
+                """
+                SELECT name, symbol_type, signature, doc, LENGTH(body_preview) AS blen
+                FROM symbols
+                WHERE file_path = ? AND symbol_type != 'method_chunk'
+                ORDER BY
+                    CASE
+                        WHEN name LIKE 'get%' OR name LIKE 'set%' OR name LIKE 'is%' THEN 1
+                        ELSE 0
+                    END,
+                    blen DESC
+                LIMIT 20
+                """,
+                (fpath,),
+            ).fetchall()
+            sig_lines = [
+                f"- {s['signature'] or s['name']}"
+                + (f" // {s['doc'].splitlines()[0][:100]}" if s["doc"] else "")
+                for s in syms
+            ]
+            user_prompt = (
+                f"File: {fpath}\nPackage: {pkg}\n"
+                + (f"Skeleton:\n{skel[:700]}\n" if skel else "")
+                + "Main methods:\n"
+                + "\n".join(sig_lines)
+            )
+            summary = active_llm.chat(
+                system=system_prompt,
+                user=user_prompt,
+                max_tokens=220,
+                temperature=0.1,
+                disable_thinking=True,
+            )
+            sym_names = [s["name"] for s in syms]
+            batch_items.append((fpath, pkg, skel, summary, sym_names))
+            generated += 1
+
+            if len(batch_items) >= 10:
+                _flush_summaries(conn, embedder, batch_items)
+                batch_items.clear()
+                logger.info("  Summarized %d/%d files...", generated, len(selected))
+
+        if batch_items:
+            _flush_summaries(conn, embedder, batch_items)
+
+        return generated
+    finally:
+        if own_llm is not None and hasattr(own_llm, "close"):
+            own_llm.close()
+
+
+def _flush_summaries(
+    conn: sqlite3.Connection,
+    embedder: EmbedderProtocol,
+    batch_items: list[tuple[str, str, str, str, list[str]]],
+) -> None:
+    texts = [
+        _build_summary_embed_text(fpath, pkg, summary, sym_names)
+        for fpath, pkg, _skel, summary, sym_names in batch_items
+    ]
+    vectors = embedder.embed_passages(texts, batch_size=32)
+
+    with conn:
+        for (fpath, pkg, skel, summary, _sym_names), vec in zip(batch_items, vectors, strict=True):
+            conn.execute("UPDATE files SET summary = ? WHERE path = ?", (summary, fpath))
+            conn.execute("DELETE FROM fts_files WHERE file_path = ?", (fpath,))
+            conn.execute(
+                "INSERT INTO fts_files(file_path, package_name, summary, skeleton) VALUES (?, ?, ?, ?)",
+                (fpath, pkg, summary, skel),
+            )
+
+            old_ids = [
+                r["item_id"]
+                for r in conn.execute(
+                    "SELECT item_id FROM vec_item_map WHERE file_path = ? AND item_type = 'file_summary'",
+                    (fpath,),
+                )
+            ]
+            if old_ids:
+                ph = ",".join("?" for _ in old_ids)
+                conn.execute(f"DELETE FROM vec_summaries WHERE item_id IN ({ph})", old_ids)
+                conn.execute(f"DELETE FROM vec_item_map WHERE item_id IN ({ph})", old_ids)
+
+            mcur = conn.execute(
+                """
+                INSERT INTO vec_item_map(file_path, item_type, ref_id, content_hash)
+                VALUES (?, 'file_summary', ?, ?)
+                """,
+                (fpath, fpath, f"summary:{len(summary)}"),
+            )
+            item_id = mcur.lastrowid
+            conn.execute(
+                """
+                INSERT INTO vec_summaries(item_id, embedding, ref_id, file_path)
+                VALUES (?, ?, ?, ?)
+                """,
+                (item_id, pack_vector(vec), fpath, fpath),
+            )
+
+
+def get_stats(conn: sqlite3.Connection) -> dict:
+    """Return summary counts from the SQLite index."""
+    meta = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM meta")}
+    files_by_role = {
+        r["file_role"]: r["cnt"]
+        for r in conn.execute("SELECT file_role, COUNT(*) AS cnt FROM files GROUP BY file_role")
+    }
+    return {
+        "last_indexed_commit": meta.get("last_indexed_commit"),
+        "embedding_model": meta.get("embedding_model"),
+        "embedding_dim": meta.get("embedding_dim"),
+        "files_total": sum(files_by_role.values()),
+        "files_by_role": files_by_role,
+        "files_summarized": conn.execute(
+            "SELECT COUNT(*) FROM files WHERE summary IS NOT NULL"
+        ).fetchone()[0],
+        "symbols": conn.execute("SELECT COUNT(*) FROM symbols").fetchone()[0],
+        "imports": conn.execute("SELECT COUNT(*) FROM file_imports").fetchone()[0],
+        "type_relations": conn.execute("SELECT COUNT(*) FROM type_relations").fetchone()[0],
+        "ui_strings": conn.execute("SELECT COUNT(*) FROM ui_strings").fetchone()[0],
+        "co_changes": conn.execute("SELECT COUNT(*) FROM co_changes").fetchone()[0],
+        "symbol_vectors": conn.execute(
+            "SELECT COUNT(*) FROM vec_item_map WHERE item_type = 'symbol'"
+        ).fetchone()[0],
+        "summary_vectors": conn.execute(
+            "SELECT COUNT(*) FROM vec_item_map WHERE item_type = 'file_summary'"
+        ).fetchone()[0],
+    }

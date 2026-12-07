@@ -1,0 +1,12 @@
+.env
+iacorrect.toml
+.venv/
+repos/
+data/
+.cache/
+__pycache__/
+*.pyc
+*.egg-info/
+dist/
+build/
+.ruff_cache/

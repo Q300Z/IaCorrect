@@ -1,0 +1,238 @@
+# Guide de configuration — IaCorrect
+
+Ce guide détaille l'installation, la configuration du LLM local (**Ollama** ou `llama-server`), l'indexation d'un **projet unique** (SVN ou Git), ainsi que la gestion **multi-projets** avec dépendances inter-dépôts.
+
+---
+
+## 1. Installation
+
+### Prérequis
+
+- **Python 3.12** (`>=3.12,<3.14`)
+- **[uv](https://docs.astral.sh/uv/)** pour la gestion de l'environnement virtuel et des dépendances
+- **Git** et/ou **Subversion (`svn`)** installés selon vos dépôts cibles
+
+### Mise en place
+
+```bash
+git clone https://github.com/Q300Z/IaCorrect.git
+cd IaCorrect
+
+# Création de .venv et installation des dépendances
+uv sync
+
+# Vérification rapide
+.venv/bin/python -m unittest discover -s tests -v
+```
+
+> Les embeddings (`jinaai/jina-embeddings-v2-base-code`, 768 dimensions, 8 192 tokens de contexte) tournent **100 % sur CPU** via `fastembed` : aucune VRAM n'est consommée pour la vectorisation.
+
+---
+
+## 2. Configuration d'Ollama et des variables d'environnement
+
+IaCorrect communique avec n'importe quelle API compatible OpenAI (`/v1/chat/completions`). **Ollama** est le backend recommandé par défaut.
+
+### Option A : Ollama en local
+
+```bash
+# Installation (Linux)
+curl -fsSL https://ollama.com/install.sh | sh
+
+# Téléchargement d'un modèle recommandé pour l'analyse de code
+ollama pull qwen3:32b
+# Ou alternative spécialisée code :
+# ollama pull qwen2.5-coder:32b
+```
+
+Par défaut, Ollama écoute sur `http://localhost:11434`, ce qui correspond à l'endpoint OpenAI `http://localhost:11434/v1`.
+
+### Option B : Ollama dans Podman (ROCm ou CUDA)
+
+Si vous isolez l'inférence dans un conteneur **Podman** :
+
+```bash
+# AMD ROCm
+podman run -d --name ollama \
+  --device /dev/kfd --device /dev/dri \
+  -v ollama_data:/root/.ollama \
+  -p 11434:11434 \
+  docker.io/ollama/ollama:rocm
+
+# NVIDIA CUDA (avec nvidia-container-toolkit)
+podman run -d --name ollama \
+  --device nvidia.com/gpu=all \
+  -v ollama_data:/root/.ollama \
+  -p 11434:11434 \
+  docker.io/ollama/ollama:latest
+
+# Puis tirer le modèle dans le conteneur
+podman exec -it ollama ollama pull qwen3:32b
+```
+
+### Modèles recommandés
+
+| Modèle | VRAM approximative (Q4) | Usage |
+|---|---:|---|
+| `qwen3:32b` | ~20 Go | Meilleur compromis raisonnement / analyse d'issues (Pass 1 & Pass 2) |
+| `qwen2.5-coder:32b` | ~20 Go | Très performant sur la lecture de code Java/SQL/JS |
+| `qwen2.5-coder:14b` | ~10 Go | Machines avec 12–16 Go de VRAM |
+
+### Fichier `.env`
+
+Copiez le modèle fourni et adaptez-le si nécessaire :
+
+```bash
+cp .env.example .env
+```
+
+Variables principales dans `.env` :
+
+- `LLM_BASE_URL=http://localhost:11434/v1` (ou `http://localhost:8080/v1` pour `llama-server`)
+- `LLM_MODEL=qwen3:32b`
+- `EMBEDDING_MODEL=jinaai/jina-embeddings-v2-base-code`
+- `IACORRECT_CONFIG=./iacorrect.toml` (pour le mode multi-projets)
+- `IACORRECT_REPO_DIR` et `IACORRECT_DB_PATH` (surcharges utiles en projet unique)
+
+---
+
+## 3. Configuration d'un projet unique (SVN legacy ou Git)
+
+Pour un seul dépôt, vous pouvez soit utiliser `.env`, soit déclarer un seul bloc `[projects.<nom>]` dans `iacorrect.toml`.
+
+### Checkout / Clone initial
+
+```bash
+mkdir -p repos data
+
+# Exemple SVN legacy
+svn checkout https://svn.example.org/repos/legacy-erp/trunk repos/legacy-erp
+
+# Ou exemple Git
+git clone https://github.com/org/my-service.git repos/my-service
+```
+
+### Indexation initiale et incrémentale
+
+```bash
+# Indexation complète (AST + FTS5 + sqlite-vec + type_relations + co_changes)
+.venv/bin/iacorrect index --full
+
+# Mise à jour incrémentale (diff depuis le dernier commit / révision + working tree)
+.venv/bin/iacorrect index
+```
+
+### Automatisation par `cron`
+
+Pour garder l'index synchronisé automatiquement toutes les nuits (ou toutes les heures) sur un dépôt SVN ou Git :
+
+```cron
+# Exemple crontab : mise à jour SVN + réindexation incrémentale chaque nuit à 02h00
+0 2 * * * cd /chemin/vers/IaCorrect && svn update ./repos/legacy-erp && .venv/bin/iacorrect index >> ./data/cron-index.log 2>&1
+```
+
+> Pour un dépôt Git, remplacez `svn update ./repos/legacy-erp` par `git -C ./repos/my-service pull --ff-only`.
+
+---
+
+## 4. Configuration multi-projets (`iacorrect.toml`)
+
+Copiez le modèle fourni :
+
+```bash
+cp iacorrect.example.toml iacorrect.toml
+```
+
+Structure de base :
+
+```toml
+[llm]
+base_url = "http://localhost:11434/v1"
+model = "qwen3:32b"
+
+[embeddings]
+model = "jinaai/jina-embeddings-v2-base-code"
+
+[storage]
+data_dir = "./data"
+```
+
+### A. Projets indépendants
+
+Chaque projet possède sa propre base SQLite isolée dans `data/<projet>.db` (par exemple `data/legacy-erp.db`, `data/billing-api.db`). Aucune donnée n'est mélangée entre des projets qui n'ont pas de dépendance déclarée.
+
+```toml
+[projects.legacy-erp]
+vcs = "svn"
+path = "./repos/legacy-erp"
+
+[projects.billing-api]
+vcs = "git"
+path = "./repos/billing-api"
+```
+
+Utilisation en CLI :
+
+```bash
+# Cibler un projet précis
+.venv/bin/iacorrect index --project legacy-erp --full
+.venv/bin/iacorrect search "calcul TVA" --project legacy-erp
+.venv/bin/iacorrect analyze "Erreur NullPointerException sur facture avoir" --project legacy-erp
+
+# Indexer tous les projets déclarés
+.venv/bin/iacorrect index --all
+```
+
+### B. Projets liés via `depends_on`
+
+Dans les architectures d'entreprise (monolithe + librairie partagée, ou web + batch + socle commun), déclarez `depends_on` pour relier les dépôts :
+
+```toml
+[projects.common-lib]
+vcs = "svn"
+path = "./repos/common-lib"
+
+[projects.app-web]
+vcs = "svn"
+path = "./repos/app-web"
+depends_on = ["common-lib"]
+
+[projects.app-batch]
+vcs = "svn"
+path = "./repos/app-batch"
+depends_on = ["common-lib"]
+```
+
+Lorsque vous interrogez `app-web` (`--project app-web`), le graphe de dépendances `app-web → common-lib` enrichit automatiquement toutes les étapes :
+
+1. **Recherche hybride (`search`)** : les résultats FTS5 et vectoriels interrogent la base de `app-web` ainsi que celle de `common-lib` (avec priorité contextuelle sur le projet ciblé).
+2. **Résolution inter-projets d'imports et d'interfaces** : un appel ou `implements`/`extends` dans `app-web` pointant vers une interface ou classe de `common-lib` est résolu à travers les deux bases (`type_relations` et références de symboles).
+3. **Repo Map** : la carte globale fournie au LLM en Pass 1 inclut les modules clés de `app-web` et les briques pertinentes de `common-lib`.
+4. **Outils Pass 2 (`analyze`)** : les outils bornés (`read_symbol`, `read_lines`, `find_implementations`, `find_references`) peuvent traverser de `app-web` vers `common-lib` tout en restant strictement confinés aux racines des projets autorisés (protection contre le *path traversal*).
+
+---
+
+## 5. Conseils pour les dépôts legacy
+
+### Encodages (`CP1252`, `ISO-8859-1`, `UTF-8`)
+
+Les anciens projets Java/JSP/SQL contiennent souvent un mélange d'UTF-8 et de Windows-1252 / Latin-1. Les extracteurs d'IaCorrect utilisent `read_text_robust()` qui tente UTF-8 puis bascule automatiquement vers `cp1252` / `latin-1` sans faire échouer l'indexation.
+
+### Fichiers `.jsp`, `.xml` et `.sql`
+
+- **`.jsp` / `.jspx` / `.tag`** : extraction des directives `import`, `jsp:useBean`, clés i18n, routes, expressions EL, scriptlets et blocs JS.
+- **`.xml`** : extraction ciblée pour Spring, Struts, MyBatis/iBATIS (`xml_query` avec numéros de ligne exacts), `web.xml` et `pom.xml`.
+- **`.sql` / `.pls` / `.pkb` / `.pks`** : extraction des DDL et packages PL/SQL.
+
+Les répertoires générés ou lourds (`.git`, `.svn`, `target`, `build`, `node_modules`, `vendor`, `.idea`, `.mvn`, `.gradle`) et binaires (`.class`, `.jar`, `.war`, images, archives) sont exclus par défaut.
+
+### Résumés métier incrémentaux (`--summarize`)
+
+Pour améliorer le rappel sémantique sur des tickets rédigés en langage métier (sans noms de classes), générez des résumés par le LLM :
+
+```bash
+# Génère jusqu'à 60 résumés équilibrés entre les modules
+.venv/bin/iacorrect index --summarize --max-summaries 60
+```
+
+Les résumés déjà générés sont conservés en base SQLite et réutilisés tant que le fichier n'a pas changé ; seuls les fichiers nouveaux ou modifiés sont résumés lors des exécutions suivantes.

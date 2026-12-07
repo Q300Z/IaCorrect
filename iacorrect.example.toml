@@ -1,0 +1,50 @@
+# =============================================================================
+# IaCorrect - Multi-Project Configuration Template
+# Copy this file to `iacorrect.toml` (ignored by Git) and adapt paths/projects.
+# =============================================================================
+
+[llm]
+# Ollama OpenAI-compatible endpoint (or http://localhost:8080/v1 for llama-server)
+base_url = "http://localhost:11434/v1"
+model = "qwen3:32b"
+
+[embeddings]
+# Executed locally on CPU via fastembed (zero VRAM required)
+model = "jinaai/jina-embeddings-v2-base-code"
+
+[storage]
+# Each project gets an isolated SQLite database: <data_dir>/<project>.db
+data_dir = "./data"
+
+# -----------------------------------------------------------------------------
+# Example 1: Legacy SVN monolith (Java / JSP / XML / SQL)
+# -----------------------------------------------------------------------------
+[projects.legacy-erp]
+vcs = "svn"
+path = "./repos/legacy-erp"
+
+# -----------------------------------------------------------------------------
+# Example 2: Linked multi-project setup (shared library + web & batch apps)
+# `depends_on` allows hybrid search, cross-project import/interface resolution,
+# the Repo Map, and Pass 2 tools to traverse from app-web/app-batch -> common-lib.
+# -----------------------------------------------------------------------------
+[projects.common-lib]
+vcs = "svn"
+path = "./repos/common-lib"
+
+[projects.app-web]
+vcs = "svn"
+path = "./repos/app-web"
+depends_on = ["common-lib"]
+
+[projects.app-batch]
+vcs = "svn"
+path = "./repos/app-batch"
+depends_on = ["common-lib"]
+
+# -----------------------------------------------------------------------------
+# Example 3: Independent Git service
+# -----------------------------------------------------------------------------
+[projects.billing-api]
+vcs = "git"
+path = "./repos/billing-api"

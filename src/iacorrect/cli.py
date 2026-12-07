@@ -1,0 +1,268 @@
+"""Command-line interface for iacorrect."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+from pathlib import Path
+
+from iacorrect.analyzer import analyze_issue
+from iacorrect.benchmark import run_benchmark
+from iacorrect.compare import run_comparison
+from iacorrect.config import Settings, WorkspaceConfig
+from iacorrect.db import connect
+from iacorrect.embeddings import Embedder
+from iacorrect.indexer import get_stats, index_repository
+from iacorrect.retriever import HybridRetriever
+from iacorrect.workspace import WorkspaceRetriever
+
+
+def _load_workspace(config_path: Path | None, need_ws: bool) -> WorkspaceConfig | None:
+    if config_path is not None:
+        return WorkspaceConfig.from_toml(config_path)
+    default_toml = Path.cwd() / "iacorrect.toml"
+    if need_ws and default_toml.is_file():
+        return WorkspaceConfig.from_toml(default_toml)
+    return None
+
+
+def _resolve_settings(
+    ws: WorkspaceConfig | None,
+    project: str | None,
+    repo: Path | None,
+    db: Path | None,
+) -> Settings:
+    if ws is not None and project is not None:
+        settings = ws.settings_for_project(project)
+    else:
+        settings = Settings()
+    if repo is not None:
+        settings.repo_dir = repo.expanduser().resolve()
+    if db is not None:
+        settings.db_path = db.expanduser().resolve()
+    return settings
+
+
+def main() -> None:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(levelname)s %(name)s: %(message)s",
+        stream=sys.stderr,
+    )
+
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--config", type=Path, default=None, help="Path to iacorrect.toml")
+    common.add_argument("--project", type=str, default=None, help="Project name in iacorrect.toml")
+    common.add_argument(
+        "--all", dest="all_projects", action="store_true", help="All workspace projects"
+    )
+    common.add_argument(
+        "--with-deps",
+        action="store_true",
+        help="Include transitive depends_on projects",
+    )
+    common.add_argument("--repo", type=Path, default=None, help="Override repository path")
+    common.add_argument("--db", type=Path, default=None, help="Override SQLite DB path")
+
+    parser = argparse.ArgumentParser(
+        prog="iacorrect",
+        description="Codebase Intelligence POC (SQLite + FTS5 + sqlite-vec + Qwen4)",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_idx = sub.add_parser(
+        "index", parents=[common], help="Index or incrementally update repository"
+    )
+    p_idx.add_argument("--full", action="store_true", help="Rebuild index from scratch")
+    p_idx.add_argument(
+        "--summarize",
+        action="store_true",
+        help="Generate business summaries for unsummarized Java classes via LLM",
+    )
+    p_idx.add_argument("--max-summaries", type=int, default=60)
+
+    sub.add_parser("stats", parents=[common], help="Show index statistics")
+
+    p_search = sub.add_parser("search", parents=[common], help="Run hybrid search")
+    p_search.add_argument("query", help="Search query")
+    p_search.add_argument(
+        "--mode",
+        choices=("fts", "vector", "hybrid_rrf", "hybrid_graph"),
+        default="hybrid_graph",
+    )
+    p_search.add_argument("--top", type=int, default=10)
+    p_search.add_argument("--include-tests", action="store_true")
+
+    p_analyze = sub.add_parser(
+        "analyze", parents=[common], help="Analyze an issue end-to-end with LLM"
+    )
+    p_analyze.add_argument("issue", help="Issue description")
+    p_analyze.add_argument("--top", type=int, default=12)
+
+    p_bench = sub.add_parser("benchmark", help="Run Recall@K benchmark on real commits")
+    p_bench.add_argument("--limit", type=int, default=40)
+
+    p_cmp = sub.add_parser(
+        "compare",
+        help="Compare indexed (iacorrect) vs unindexed OpenCode-style agent",
+    )
+    p_cmp.add_argument("--max-turns", type=int, default=12)
+
+    args = parser.parse_args()
+
+    if args.command in ("index", "stats", "search", "analyze"):
+        need_ws = bool(args.project or args.all_projects or args.with_deps)
+        ws = _load_workspace(args.config, need_ws=need_ws)
+    else:
+        ws = None
+
+    if args.command == "index":
+        if args.all_projects:
+            if ws is None:
+                parser.error("--all requires --config or iacorrect.toml in current directory")
+            results = {}
+            for pname in ws.projects:
+                s = ws.settings_for_project(pname)
+                results[pname] = index_repository(
+                    s,
+                    full=args.full,
+                    summarize=args.summarize,
+                    max_summaries=args.max_summaries,
+                )
+            print(json.dumps(results, indent=2, ensure_ascii=False))
+        else:
+            s = _resolve_settings(ws, args.project, args.repo, args.db)
+            res = index_repository(
+                s,
+                full=args.full,
+                summarize=args.summarize,
+                max_summaries=args.max_summaries,
+            )
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+
+    elif args.command == "stats":
+        if args.all_projects:
+            if ws is None:
+                parser.error("--all requires --config or iacorrect.toml in current directory")
+            all_stats = {}
+            for pname in ws.projects:
+                s = ws.settings_for_project(pname)
+                conn = connect(s.db_path, read_only=True)
+                try:
+                    all_stats[pname] = get_stats(conn)
+                finally:
+                    conn.close()
+            print(json.dumps(all_stats, indent=2, ensure_ascii=False))
+        else:
+            s = _resolve_settings(ws, args.project, args.repo, args.db)
+            conn = connect(s.db_path, read_only=True)
+            try:
+                print(json.dumps(get_stats(conn), indent=2, ensure_ascii=False))
+            finally:
+                conn.close()
+
+    elif args.command == "search":
+        s = _resolve_settings(ws, args.project, args.repo, args.db)
+        embedder = Embedder(s.embedding_model, s.cache_dir)
+        if ws is not None and args.project and args.with_deps:
+            with WorkspaceRetriever(ws, args.project, embedder) as retriever:
+                hits = retriever.search_files(
+                    lexical_query=args.query,
+                    semantic_query=args.query,
+                    mode=args.mode,
+                    top_k=args.top,
+                    include_tests=args.include_tests,
+                )
+        else:
+            conn = connect(s.db_path, read_only=True)
+            try:
+                retriever_single = HybridRetriever(conn, embedder)
+                hits = retriever_single.search_files(
+                    lexical_query=args.query,
+                    semantic_query=args.query,
+                    mode=args.mode,
+                    top_k=args.top,
+                    include_tests=args.include_tests,
+                )
+            finally:
+                conn.close()
+
+        for i, h in enumerate(hits, start=1):
+            proj_tag = f"[{h.project}] " if h.project else ""
+            print(
+                f"{i:2d}. {proj_tag}{h.file_path}  (score={h.score:.4f}, via={','.join(h.sources)})"
+            )
+
+    elif args.command == "analyze":
+        s = _resolve_settings(ws, args.project, args.repo, args.db)
+        if ws is not None and args.project and args.with_deps:
+            res = analyze_issue(
+                args.issue,
+                s,
+                top_k=args.top,
+                workspace=ws,
+                project_name=args.project,
+            )
+        else:
+            res = analyze_issue(args.issue, s, top_k=args.top)
+        print("=== PASS 1 (LLM Query Plan) ===")
+        print(json.dumps(res["pass1"], indent=2, ensure_ascii=False))
+        print("\n=== CANDIDATES ===")
+        for c in res["candidates"]:
+            proj_tag = f"[{c['project']}] " if c.get("project") else ""
+            print(
+                f"- {proj_tag}{c['file_path']}:{c['start_line']}-{c['end_line']} "
+                f"[{c['symbol']}] ({','.join(c['sources'])})"
+            )
+        print("\n=== PASS 2 (Diagnosis) ===")
+        print(res["diagnosis"])
+
+    elif args.command == "benchmark":
+        settings = Settings()
+        res = run_benchmark(settings, limit=args.limit)
+        print(f"Evaluated on {res['cases_count']} real historical commits:\n")
+        header = (
+            f"{'Mode':<14} | {'Recall@5':>8} | {'Recall@10':>9} | "
+            f"{'Recall@20':>9} | {'Any@10':>7} | {'MRR':>6} | {'Avg ms':>7}"
+        )
+        print(header)
+        print("-" * len(header))
+        for mode, m in res["modes"].items():
+            print(
+                f"{mode:<14} | {m['recall_at_5']:>8.1%} | {m['recall_at_10']:>9.1%} | "
+                f"{m['recall_at_20']:>9.1%} | {m['any_hit_at_10']:>7.1%} | "
+                f"{m['mrr']:>6.3f} | {m['avg_ms']:>7.1f}"
+            )
+
+    elif args.command == "compare":
+        settings = Settings()
+        res = run_comparison(settings, max_turns=args.max_turns)
+        header = (
+            f"{'Ticket':<6} | {'Mode':<10} | {'Files':>5} | {'Facts':>5} | {'LLM':>3} | {'Tools':>5} | "
+            f"{'Prompt':>7} | {'Cached':>7} | {'PeakCtx':>7} | {'Total':>7} | {'Time(s)':>7}"
+        )
+        print("\n" + header)
+        print("-" * len(header))
+        for t in res["tickets"]:
+            for mode in ("indexed", "unindexed"):
+                d = t[mode]
+                m = d["metrics"]
+                tgt = f"{d['hits']}/{d['targets']}"
+                fct = f"{d['fact_hits']}/{d['fact_total']}"
+                print(
+                    f"{t['id']:<6} | {mode:<10} | {tgt:>5} | {fct:>5} | {m['llm_calls']:>3d} | {m['tool_calls']:>5d} | "
+                    f"{m['prompt_tokens']:>7d} | {m['cached_tokens']:>7d} | {m['peak_prompt_tokens']:>7d} | "
+                    f"{m['total_tokens']:>7d} | {m['elapsed_s']:>7.1f}"
+                )
+        print("-" * len(header))
+        for mode in ("indexed", "unindexed"):
+            tot = res["totals"][mode]
+            tgt = f"{tot['hits']}/{tot['targets']}"
+            fct = f"{tot['fact_hits']}/{tot['fact_total']}"
+            print(
+                f"{'TOTAL':<6} | {mode:<10} | {tgt:>5} | {fct:>5} | {tot['llm_calls']:>3d} | {tot['tool_calls']:>5d} | "
+                f"{tot['prompt_tokens']:>7d} | {tot['cached_tokens']:>7d} | {tot['peak_prompt_tokens']:>7d} | "
+                f"{tot['total_tokens']:>7d} | {tot['elapsed_s']:>7.1f}"
+            )

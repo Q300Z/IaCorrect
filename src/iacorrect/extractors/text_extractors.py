@@ -1,0 +1,127 @@
+"""Markdown and .properties extractors."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from iacorrect.extractors.base import (
+    ExtractedString,
+    ExtractedSymbol,
+    FileExtraction,
+    sha256_text,
+)
+
+
+class MarkdownExtractor:
+    extensions = (".md",)
+
+    def extract(self, rel_path: str, text: str, content_hash: str) -> FileExtraction:
+        lines = text.splitlines()
+        sections: list[tuple[str, int, int, list[str]]] = []
+        cur_title = Path(rel_path).name
+        cur_start = 1
+        cur_buf: list[str] = []
+        in_fence = False
+
+        for idx, line in enumerate(lines, start=1):
+            stripped = line.lstrip()
+            if stripped.startswith("```"):
+                in_fence = not in_fence
+                cur_buf.append(line)
+                continue
+            if not in_fence and stripped.startswith("#"):
+                if cur_buf:
+                    sections.append((cur_title, cur_start, idx - 1, cur_buf))
+                cur_title = stripped.lstrip("#").strip() or cur_title
+                cur_start = idx
+                cur_buf = [line]
+            else:
+                cur_buf.append(line)
+        if cur_buf:
+            sections.append((cur_title, cur_start, len(lines), cur_buf))
+
+        symbols = []
+        for title, start_l, end_l, buf in sections:
+            body = "\n".join(buf).strip()
+            if not body:
+                continue
+            symbols.append(
+                ExtractedSymbol(
+                    parent_name=rel_path,
+                    name=title[:120],
+                    symbol_type="doc_section",
+                    signature=title[:200],
+                    doc="",
+                    body_preview=body[:2000],
+                    start_line=start_l,
+                    end_line=end_l,
+                    content_hash=sha256_text(f"{title}\n{body}"),
+                )
+            )
+
+        return FileExtraction(
+            path=rel_path,
+            content_hash=content_hash,
+            language="markdown",
+            file_role="doc",
+            symbols=symbols,
+        )
+
+
+class PropertiesExtractor:
+    extensions = (".properties",)
+
+    def extract(self, rel_path: str, text: str, content_hash: str) -> FileExtraction:
+        ui_strings: list[ExtractedString] = []
+        lines = text.splitlines()
+        i = 0
+        while i < len(lines):
+            start_idx = i + 1
+            s = lines[i].strip()
+            if not s or s.startswith("#") or s.startswith("!"):
+                i += 1
+                continue
+            while s.endswith("\\") and i + 1 < len(lines):
+                i += 1
+                s = s[:-1] + lines[i].strip()
+            sep_idx = -1
+            for ch in ("=", ":"):
+                pos = s.find(ch)
+                if pos != -1 and (sep_idx == -1 or pos < sep_idx):
+                    sep_idx = pos
+            if sep_idx > 0:
+                k = s[:sep_idx].strip()
+                v = s[sep_idx + 1 :].strip()
+                if k and v:
+                    ui_strings.append(
+                        ExtractedString(line=start_idx, kind="i18n", key=k, text=v[:300])
+                    )
+            i += 1
+
+        fname = Path(rel_path).name
+        symbols = []
+        if ui_strings:
+            preview = "\n".join(f"{u.key}={u.text}" for u in ui_strings[:40])[:2000]
+            symbols.append(
+                ExtractedSymbol(
+                    parent_name=fname,
+                    name=fname,
+                    symbol_type="properties_file",
+                    signature=f"Properties {fname}",
+                    doc="",
+                    body_preview=preview,
+                    start_line=1,
+                    end_line=max(1, len(lines)),
+                    content_hash=sha256_text(preview),
+                )
+            )
+
+        return FileExtraction(
+            path=rel_path,
+            content_hash=content_hash,
+            language="properties",
+            file_role="config",
+            class_skeleton="\n".join(f"{u.key}={u.text}" for u in ui_strings[:25])[:1600],
+            symbols=symbols,
+            ui_strings=ui_strings,
+        )

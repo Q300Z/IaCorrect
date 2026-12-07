@@ -1,0 +1,365 @@
+"""End-to-end regression tests for indexing, incremental updates, analyze_issue, and benchmark."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from iacorrect.analyzer import analyze_issue
+from iacorrect.benchmark import run_benchmark
+from iacorrect.config import Settings
+from iacorrect.db import connect
+from iacorrect.indexer import index_repository
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-c", "core.quotePath=false", "-c", "commit.gpgsign=false", "-C", str(repo), *args],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+class _DeterministicEmbedder:
+    """Fast 16-dim deterministic embedder for E2E tests without ONNX download/CPU overhead."""
+
+    dim = 16
+
+    def __init__(self, model_name: str, cache_dir: Path) -> None:
+        self.model_name = model_name
+        self.cache_dir = cache_dir
+
+    def _vec(self, text: str) -> list[float]:
+        digest = hashlib.sha256(text.encode("utf-8", errors="replace")).digest()
+        vals = [(digest[i] / 127.5) - 1.0 for i in range(16)]
+        norm = sum(v * v for v in vals) ** 0.5 or 1.0
+        return [v / norm for v in vals]
+
+    def embed_passages(self, texts: list[str], batch_size: int = 64) -> list[list[float]]:
+        return [self._vec(t) for t in texts]
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._vec(text)
+
+
+class _ScriptedLLM:
+    """Deterministic mock LLM exercising Pass 1 JSON, summaries, and Pass 2 bounded tools."""
+
+    def __init__(self, base_url: str, model: str, timeout: float = 180.0) -> None:
+        self.base_url = base_url
+        self.model = model
+        self._pass2_turn = 0
+
+    def chat(
+        self,
+        system: str,
+        user: str,
+        max_tokens: int = 1024,
+        temperature: float = 0.1,
+        disable_thinking: bool = False,
+        usage=None,
+    ) -> str:
+        if usage is not None:
+            usage.add({"prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150})
+        return "Service métier gérant les jetons et la validation des utilisateurs."
+
+    def chat_json(
+        self,
+        system: str,
+        user: str,
+        max_tokens: int = 1024,
+        disable_thinking: bool = True,
+        usage=None,
+    ) -> dict:
+        if usage is not None:
+            usage.add({"prompt_tokens": 200, "completion_tokens": 80, "total_tokens": 280})
+        return {
+            "kind": "bug",
+            "problem": "Le refresh_token est perdu lors du rafraîchissement.",
+            "intent": "Conserver l'ancien refresh_token.",
+            "exact_terms": ["TokenService", "refreshToken", "TokenExtractor"],
+            "keywords": ["refresh", "token", "preserve", "extract"],
+            "semantic_query": "Preserve refresh token when server response omits it",
+            "likely_paths": ["src/main/java/com/demo"],
+        }
+
+    def chat_raw(
+        self,
+        messages: list[dict],
+        tools: list[dict] | None = None,
+        max_tokens: int = 1024,
+        temperature: float = 0.1,
+        disable_thinking: bool = True,
+    ) -> tuple[dict, dict]:
+        usage = {"prompt_tokens": 300, "completion_tokens": 60, "total_tokens": 360}
+        if tools is not None and self._pass2_turn == 0:
+            self._pass2_turn += 1
+            return (
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {
+                                "name": "find_implementations",
+                                "arguments": json.dumps({"type_name": "TokenExtractor"}),
+                            },
+                        },
+                        {
+                            "id": "call_2",
+                            "type": "function",
+                            "function": {
+                                "name": "read_symbol",
+                                "arguments": json.dumps(
+                                    {
+                                        "file_path": "src/main/java/com/demo/JsonTokenExtractor.java",
+                                        "symbol_name": "extract",
+                                    }
+                                ),
+                            },
+                        },
+                    ],
+                },
+                usage,
+            )
+        return (
+            {
+                "role": "assistant",
+                "content": (
+                    "## 1. Cause racine\n"
+                    "`src/main/java/com/demo/TokenService.java:L10-L15` appelle `JsonTokenExtractor.extract()`.\n"
+                    "## 2. Correctif\nConserver le champ `final` via une nouvelle instance.\n"
+                ),
+            },
+            usage,
+        )
+
+
+def _create_sample_repo(repo: Path) -> None:
+    (repo / "src/main/java/com/demo").mkdir(parents=True)
+    (repo / "src/test/java/com/demo").mkdir(parents=True)
+    (repo / "web").mkdir(parents=True)
+    (repo / "conf").mkdir(parents=True)
+    (repo / "db").mkdir(parents=True)
+
+    (repo / "src/main/java/com/demo/TokenModel.java").write_text(
+        """package com.demo;
+public class TokenModel {
+    private final String refreshToken;
+    public TokenModel(String refreshToken) { this.refreshToken = refreshToken; }
+    public String getRefreshToken() { return refreshToken; }
+}
+""",
+        encoding="utf-8",
+    )
+    (repo / "src/main/java/com/demo/TokenExtractor.java").write_text(
+        """package com.demo;
+public interface TokenExtractor {
+    TokenModel extract(String rawJson);
+}
+""",
+        encoding="utf-8",
+    )
+    (repo / "src/main/java/com/demo/JsonTokenExtractor.java").write_text(
+        """package com.demo;
+public class JsonTokenExtractor implements TokenExtractor {
+    @Override
+    public TokenModel extract(String rawJson) {
+        return new TokenModel(null);
+    }
+}
+""",
+        encoding="utf-8",
+    )
+    (repo / "src/main/java/com/demo/TokenService.java").write_text(
+        """package com.demo;
+public class TokenService {
+    private final TokenExtractor extractor = new JsonTokenExtractor();
+    public TokenModel refreshToken(String oldRefresh) {
+        return extractor.extract("{}");
+    }
+    public void revokeToken(String token) {
+        // revoke helper
+    }
+}
+""",
+        encoding="utf-8",
+    )
+    (repo / "src/test/java/com/demo/TokenServiceTest.java").write_text(
+        """package com.demo;
+public class TokenServiceTest {
+    public void testRefreshTokenPreserved() {
+        new TokenService().refreshToken("abc");
+    }
+}
+""",
+        encoding="utf-8",
+    )
+    (repo / "web/token.jsp").write_text(
+        """<%@ page import="com.demo.TokenService" %>
+<form action="/oauth/refresh"><input type="submit" value="Rafraichir le jeton" /></form>
+""",
+        encoding="utf-8",
+    )
+    (repo / "conf/spring.xml").write_text(
+        '<beans><bean id="tokenSvc" class="com.demo.TokenService" /></beans>',
+        encoding="utf-8",
+    )
+    (repo / "db/schema.sql").write_text(
+        "CREATE TABLE oauth_tokens (id INT PRIMARY KEY, refresh_token VARCHAR(255));",
+        encoding="utf-8",
+    )
+    (repo / "web/app.js").write_text(
+        "function triggerRefresh() { return fetch('/oauth/refresh'); }",
+        encoding="utf-8",
+    )
+
+
+class TestE2EPipeline(unittest.TestCase):
+    def test_full_incremental_dirty_delete_analyze_and_benchmark(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            repo = root / "repo"
+            repo.mkdir()
+            _git(repo, "init")
+            _git(repo, "config", "user.email", "e2e@example.com")
+            _git(repo, "config", "user.name", "E2E")
+
+            _create_sample_repo(repo)
+            _git(repo, "add", ".")
+            _git(repo, "commit", "-m", "feat: initial multi-language oauth token demo")
+
+            # Add 2 historical modification commits for co_changes & benchmark
+            (repo / "src/main/java/com/demo/TokenService.java").write_text(
+                """package com.demo;
+public class TokenService {
+    private final TokenExtractor extractor = new JsonTokenExtractor();
+    public TokenModel refreshToken(String oldRefresh) {
+        if (oldRefresh == null) { throw new IllegalArgumentException("missing"); }
+        return extractor.extract("{}");
+    }
+    public void revokeToken(String token) {
+        // revoke helper v2
+    }
+}
+""",
+                encoding="utf-8",
+            )
+            (repo / "src/main/java/com/demo/JsonTokenExtractor.java").write_text(
+                """package com.demo;
+public class JsonTokenExtractor implements TokenExtractor {
+    @Override
+    public TokenModel extract(String rawJson) {
+        if (rawJson == null) { return null; }
+        return new TokenModel(null);
+    }
+}
+""",
+                encoding="utf-8",
+            )
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-m", "fix: validate null refresh token input in TokenService")
+
+            settings = Settings(
+                project_root=root,
+                repo_dir=repo,
+                db_path=root / "data/test.db",
+                cache_dir=root / ".cache",
+                embedding_model="fake-embedder",
+                embedding_dim=16,
+            )
+
+            with (
+                patch("iacorrect.indexer.Embedder", _DeterministicEmbedder),
+                patch("iacorrect.indexer.LLMClient", _ScriptedLLM),
+                patch("iacorrect.analyzer.Embedder", _DeterministicEmbedder),
+                patch("iacorrect.analyzer.LLMClient", _ScriptedLLM),
+                patch("iacorrect.benchmark.Embedder", _DeterministicEmbedder),
+            ):
+                # 1. Full index + summaries
+                res1 = index_repository(settings, full=True, summarize=True, max_summaries=10)
+                self.assertEqual(res1["stats"]["files_total"], 9)
+                self.assertGreater(res1["stats"]["type_relations"], 0)
+                self.assertGreater(res1["stats"]["summary_vectors"], 0)
+
+                # 2. Incremental commit modifying 1 of 2 methods -> symbol reuse + summary invalidation
+                (repo / "src/main/java/com/demo/TokenService.java").write_text(
+                    """package com.demo;
+public class TokenService {
+    private final TokenExtractor extractor = new JsonTokenExtractor();
+    public TokenModel refreshToken(String oldRefresh) {
+        if (oldRefresh == null) { throw new IllegalArgumentException("missing"); }
+        return extractor.extract("{}");
+    }
+    public void revokeToken(String token) {
+        // modified only revokeToken
+        System.out.println(token);
+    }
+}
+""",
+                    encoding="utf-8",
+                )
+                _git(repo, "add", "-A")
+                _git(repo, "commit", "-m", "chore: update revokeToken logging")
+                res2 = index_repository(settings, full=False)
+                self.assertEqual(res2["upserted_files"], 1)
+                self.assertEqual(res2["reused_symbols"], 1)  # refreshToken reused
+                self.assertEqual(res2["embedded_symbols"], 2)  # class + revokeToken re-embedded
+
+                conn = connect(settings.db_path, read_only=True)
+                row = conn.execute(
+                    "SELECT summary FROM files WHERE path = 'src/main/java/com/demo/TokenService.java'"
+                ).fetchone()
+                self.assertIsNone(row["summary"])  # Stale summary invalidated!
+                conn.close()
+
+                # 3. Dirty working-tree file added & then deleted without committing -> no ghost rows
+                ghost = repo / "src/main/java/com/demo/GhostTemp.java"
+                ghost.write_text("package com.demo; public class GhostTemp {}", encoding="utf-8")
+                res3 = index_repository(settings, full=False)
+                self.assertEqual(res3["upserted_files"], 1)
+                ghost.unlink()
+                res4 = index_repository(settings, full=False)
+                self.assertEqual(res4["deleted_files"], 1)
+
+                conn = connect(settings.db_path, read_only=True)
+                self.assertIsNone(
+                    conn.execute("SELECT path FROM files WHERE path LIKE '%GhostTemp%'").fetchone()
+                )
+                conn.close()
+
+                # 4. E2E analyze_issue with Pass 1 + Hybrid Retrieval + Pass 2 bounded tools
+                analysis = analyze_issue(
+                    "Le refresh_token est perdu lors du rafraîchissement.",
+                    settings,
+                    top_k=8,
+                    max_tool_turns=2,
+                )
+                self.assertEqual(analysis["metrics"]["tool_calls"], 2)
+                self.assertEqual(analysis["metrics"]["llm_calls"], 3)
+                self.assertIn("TokenService.java", analysis["diagnosis"])
+                self.assertEqual(
+                    analysis["test_files"],
+                    ["src/test/java/com/demo/TokenServiceTest.java"],
+                )
+
+                # 5. Leak-free benchmark E2E across all 5 modes
+                bench = run_benchmark(settings, limit=5)
+                self.assertTrue(bench["cochange_leak_free"])
+                self.assertEqual(bench["cases_count"], 1)
+                self.assertEqual(
+                    set(bench["modes"].keys()),
+                    {"fts", "vector", "hybrid_rrf", "hybrid_graph", "sym_hybrid"},
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()

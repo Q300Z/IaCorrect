@@ -1,0 +1,81 @@
+"""Modular extractor registry dispatching by file extension."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from iacorrect.extractors.base import (
+    ExtractedRelation,
+    ExtractedString,
+    ExtractedSymbol,
+    FileExtraction,
+    FileExtractor,
+    classify_file_role,
+    read_text_robust,
+    sha256_text,
+)
+from iacorrect.extractors.html_extractor import HtmlExtractor
+from iacorrect.extractors.java_extractor import JavaExtractor
+from iacorrect.extractors.js_extractor import JsExtractor
+from iacorrect.extractors.jsp_extractor import JspExtractor
+from iacorrect.extractors.sql_extractor import SqlExtractor
+from iacorrect.extractors.text_extractors import MarkdownExtractor, PropertiesExtractor
+from iacorrect.extractors.xml_extractor import XmlExtractor
+
+_EXTRACTORS: tuple[FileExtractor, ...] = (
+    JavaExtractor(),
+    JspExtractor(),
+    XmlExtractor(),
+    SqlExtractor(),
+    HtmlExtractor(),
+    JsExtractor(),
+    MarkdownExtractor(),
+    PropertiesExtractor(),
+)
+
+REGISTRY: dict[str, FileExtractor] = {
+    ext: extractor for extractor in _EXTRACTORS for ext in extractor.extensions
+}
+
+
+def supported_extensions() -> tuple[str, ...]:
+    """Return all supported file extensions."""
+    return tuple(REGISTRY.keys())
+
+
+def get_extractor(rel_path: str) -> FileExtractor | None:
+    """Return matching extractor for a relative file path."""
+    low = rel_path.lower()
+    for ext, extractor in REGISTRY.items():
+        if low.endswith(ext):
+            return extractor
+    return None
+
+
+def extract_file(repo_dir: Path, rel_path: str) -> FileExtraction | None:
+    """Parse a repository file using the registered language extractor."""
+    extractor = get_extractor(rel_path)
+    if extractor is None:
+        return None
+    full_path = repo_dir / rel_path
+    if not full_path.is_file():
+        return None
+    text = read_text_robust(full_path)
+    content_hash = sha256_text(text)
+    return extractor.extract(rel_path, text, content_hash)
+
+
+__all__ = [
+    "REGISTRY",
+    "ExtractedRelation",
+    "ExtractedString",
+    "ExtractedSymbol",
+    "FileExtraction",
+    "FileExtractor",
+    "classify_file_role",
+    "extract_file",
+    "get_extractor",
+    "read_text_robust",
+    "sha256_text",
+    "supported_extensions",
+]
