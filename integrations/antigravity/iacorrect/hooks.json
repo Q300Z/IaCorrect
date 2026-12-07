@@ -1,0 +1,26 @@
+{
+  "iacorrect-session-context": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./scripts/session_status.sh",
+        "timeout": 5
+      }
+    ]
+  },
+  "iacorrect-auto-reindex": {
+    "enabled": false,
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./scripts/post_edit_reindex.sh",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

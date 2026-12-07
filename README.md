@@ -56,7 +56,50 @@ IaCorrect prend en charge plusieurs dépôts (Git et/ou SVN) via `iacorrect.toml
 - **Bases SQLite isolées** (`data/<projet>.db`) pour les projets indépendants (`--project <nom>`, `--all`).
 - **Dépendances inter-projets** (`depends_on = ["common-lib"]`) : la recherche hybride, la résolution d'imports/interfaces, le Repo Map et les outils Pass 2 traversent automatiquement `app-web` → `common-lib`.
 
-Consultez le guide détaillé en français : **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)** (installation, Ollama local / Podman ROCm & CUDA, cron SVN/Git, multi-projets, conseils legacy CP1252 / JSP / XML / SQL).
+Consultez les guides détaillés en français :
+
+- **[docs/USAGE.md](docs/USAGE.md)** : workflow quotidien, recherche hybride, analyse de tickets, multi-projets, intégrations et vérification qualité.
+- **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)** : installation, Ollama local / Podman ROCm & CUDA, cron SVN/Git, multi-projets, conseils legacy CP1252 / JSP / XML / SQL.
+
+---
+
+## Comment utiliser IaCorrect
+
+Le workflow quotidien s'articule autour de **3 étapes** :
+
+1. **Indexer** (complet la première fois, puis incrémental — avec `--summarize` optionnel pour les résumés métier) :
+   ```bash
+   .venv/bin/iacorrect index --full
+   .venv/bin/iacorrect index
+   ```
+2. **Chercher** (recherche hybride FTS5 + `sqlite-vec` + graphe de types, sans appel LLM) :
+   ```bash
+   .venv/bin/iacorrect search "refresh_token null overwrite" --mode hybrid_graph --top 10
+   ```
+3. **Analyser** (Pass 1 Query Plan + Retrieval hybride + Pass 2 outils bornés) :
+   ```bash
+   .venv/bin/iacorrect analyze "Le refresh_token est écrasé par null lors du renouvellement OAuth2"
+   ```
+
+Pour les projets liés dans `iacorrect.toml`, ajoutez `--project <nom> --with-deps` à `search` et `analyze` (ou `--all` pour `index` et `stats`). Voir **[docs/USAGE.md](docs/USAGE.md)** pour tous les exemples.
+
+---
+
+## Intégrations OpenCode & Antigravity CLI
+
+IaCorrect peut être branché directement dans vos agents de code :
+
+- **OpenCode** (`integrations/opencode/`) : copiez ou liez `integrations/opencode/.opencode/` dans votre projet cible :
+  ```bash
+  cp -r integrations/opencode/.opencode /chemin/vers/votre-projet/
+  # ou : ln -s "$(pwd)/integrations/opencode/.opencode" /chemin/vers/votre-projet/.opencode
+  ```
+  Documentation : [integrations/opencode/README.md](integrations/opencode/README.md).
+- **Antigravity CLI** (`integrations/antigravity/iacorrect/`) : installez le plugin via `agy` :
+  ```bash
+  agy plugin install ./integrations/antigravity/iacorrect
+  ```
+  Documentation : [integrations/antigravity/iacorrect/README.md](integrations/antigravity/iacorrect/README.md).
 
 ---
 
@@ -99,7 +142,7 @@ Consultez le guide détaillé en français : **[docs/CONFIGURATION.md](docs/CONF
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 
-# Suite de tests unitaires et E2E (15 tests)
+# Suite de tests unitaires et E2E (20 tests)
 .venv/bin/python -m unittest discover -s tests -v
 ```
 

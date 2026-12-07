@@ -1,0 +1,20 @@
+---
+name: iacorrect-analyze
+description: Run end-to-end issue analysis with IaCorrect to retrieve relevant code context and diagnose bugs or feature requests.
+---
+
+# IaCorrect Analyze
+
+Use this skill when triaging a bug report, stack trace, or feature request in an IaCorrect-indexed workspace.
+
+## Steps
+
+1. Resolve the CLI binary: prefer `.venv/bin/iacorrect` if present, otherwise `iacorrect`.
+2. Pass the issue description to `iacorrect analyze`:
+   ```bash
+   .venv/bin/iacorrect analyze "<issue description>" --top 10
+   ```
+3. Useful options:
+   - `--project <name>` or `--all` (with optional `--with-deps`) for multi-project workspaces configured via `iacorrect.toml`.
+   - `--top <N>` to adjust how many candidate files are included in the analysis context.
+4. Review the ranked files and diagnosis before editing code.

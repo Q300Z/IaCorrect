@@ -1,0 +1,36 @@
+# IaCorrect Antigravity CLI Plugin
+
+Integrates [IaCorrect](https://github.com/Q300Z/IaCorrect) codebase intelligence into Antigravity CLI with workspace index detection, agent rules, progressive-disclosure skills, and an optional post-edit reindex hook.
+
+## Contents
+
+- `plugin.json` — Plugin manifest and suggested prompts.
+- `hooks.json` — `iacorrect-session-context` (`SessionStart`, enabled) and `iacorrect-auto-reindex` (`PostToolUse`, disabled by default).
+- `scripts/session_status.sh` — Detects `iacorrect.toml` or `data/*.db` and injects a session hint.
+- `scripts/post_edit_reindex.sh` — Runs incremental `iacorrect index` after file edits when enabled.
+- `rules/AGENTS.md` — Instructs the agent to prefer `iacorrect search` / `iacorrect analyze` over broad recursive greps.
+- `skills/` — `iacorrect-search`, `iacorrect-analyze`, and `iacorrect-index` skills.
+
+## Validation & Installation
+
+Validate the plugin strictly:
+
+```bash
+agy plugin validate --strict ./integrations/antigravity/iacorrect
+```
+
+Install the plugin from the local directory:
+
+```bash
+agy plugin install ./integrations/antigravity/iacorrect
+```
+
+Verify installed plugins:
+
+```bash
+agy plugin list
+```
+
+## Enabling Optional Auto-Reindex Hook
+
+The `iacorrect-auto-reindex` hook in `hooks.json` is disabled by default (`"enabled": false`) to avoid running incremental indexing on every file edit unless desired. To enable it, set `"enabled": true` under `iacorrect-auto-reindex` in `hooks.json` (or enable it in your Antigravity plugin configuration).

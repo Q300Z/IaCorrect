@@ -2,6 +2,8 @@
 
 Ce guide détaille l'installation, la configuration du LLM local (**Ollama** ou `llama-server`), l'indexation d'un **projet unique** (SVN ou Git), ainsi que la gestion **multi-projets** avec dépendances inter-dépôts.
 
+> Pour les commandes quotidiennes (recherche hybride, analyse en 2 passes, benchmarks) et l'utilisation dans vos agents, consultez [USAGE.md](USAGE.md).
+
 ---
 
 ## 1. Installation
@@ -236,3 +238,11 @@ Pour améliorer le rappel sémantique sur des tickets rédigés en langage méti
 ```
 
 Les résumés déjà générés sont conservés en base SQLite et réutilisés tant que le fichier n'a pas changé ; seuls les fichiers nouveaux ou modifiés sont résumés lors des exécutions suivantes.
+
+---
+
+## 6. Utilisation & intégrations
+
+- **Guide d'utilisation pratique** : [USAGE.md](USAGE.md) (workflow en 3 étapes, modes de recherche, analyse Pass 1 / Pass 2, vérification qualité).
+- **Intégration OpenCode** : [integrations/opencode/README.md](../integrations/opencode/README.md)
+- **Intégration Antigravity CLI** : [integrations/antigravity/iacorrect/README.md](../integrations/antigravity/iacorrect/README.md)

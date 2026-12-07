@@ -1,0 +1,15 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "iacorrect",
+  "displayName": "IaCorrect Codebase Intelligence",
+  "version": "0.1.0",
+  "description": "Codebase intelligence plugin for Antigravity CLI using IaCorrect hybrid search, issue analysis, and incremental SQLite/FTS5/vector indexing.",
+  "author": "Q300Z",
+  "homepage": "https://github.com/Q300Z/IaCorrect",
+  "repository": "https://github.com/Q300Z/IaCorrect.git",
+  "suggestedPrompts": [
+    "Recherche dans l'index IaCorrect les fichiers et classes liés à l'authentification.",
+    "Analyse ce bug avec iacorrect analyze avant de proposer un correctif.",
+    "Vérifie l'état de l'index IaCorrect du workspace et mets-le à jour si nécessaire."
+  ]
+}
