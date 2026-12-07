@@ -47,7 +47,7 @@ class Settings:
     llm_base_url: str = field(
         default_factory=lambda: os.getenv("LLM_BASE_URL", "http://localhost:11434/v1")
     )
-    llm_model: str = field(default_factory=lambda: os.getenv("LLM_MODEL", "qwen3:32b"))
+    llm_model: str = field(default_factory=lambda: os.getenv("LLM_MODEL", "qwen4:32b"))
     embedding_model: str = field(
         default_factory=lambda: os.getenv(
             "EMBEDDING_MODEL",
@@ -174,7 +174,7 @@ class WorkspaceConfig:
         llm_base_url = str(
             llm_sec.get("base_url") or os.getenv("LLM_BASE_URL", "http://localhost:11434/v1")
         )
-        llm_model = str(llm_sec.get("model") or os.getenv("LLM_MODEL", "qwen3:32b"))
+        llm_model = str(llm_sec.get("model") or os.getenv("LLM_MODEL", "qwen4:32b"))
         embedding_model = str(
             emb_sec.get("model")
             or os.getenv("EMBEDDING_MODEL", "jinaai/jina-embeddings-v2-base-code")

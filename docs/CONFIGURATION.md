@@ -42,7 +42,7 @@ IaCorrect communique avec n'importe quelle API compatible OpenAI (`/v1/chat/comp
 curl -fsSL https://ollama.com/install.sh | sh
 
 # Téléchargement d'un modèle recommandé pour l'analyse de code
-ollama pull qwen3:32b
+ollama pull qwen4:32b
 # Ou alternative spécialisée code :
 # ollama pull qwen2.5-coder:32b
 ```
@@ -69,14 +69,14 @@ podman run -d --name ollama \
   docker.io/ollama/ollama:latest
 
 # Puis tirer le modèle dans le conteneur
-podman exec -it ollama ollama pull qwen3:32b
+podman exec -it ollama ollama pull qwen4:32b
 ```
 
 ### Modèles recommandés
 
 | Modèle | VRAM approximative (Q4) | Usage |
 |---|---:|---|
-| `qwen3:32b` | ~20 Go | Meilleur compromis raisonnement / analyse d'issues (Pass 1 & Pass 2) |
+| `qwen4:32b` | ~20 Go | Meilleur compromis raisonnement / analyse d'issues (Pass 1 & Pass 2) |
 | `qwen2.5-coder:32b` | ~20 Go | Très performant sur la lecture de code Java/SQL/JS |
 | `qwen2.5-coder:14b` | ~10 Go | Machines avec 12–16 Go de VRAM |
 
@@ -91,7 +91,7 @@ cp .env.example .env
 Variables principales dans `.env` :
 
 - `LLM_BASE_URL=http://localhost:11434/v1` (ou `http://localhost:8080/v1` pour `llama-server`)
-- `LLM_MODEL=qwen3:32b`
+- `LLM_MODEL=qwen4:32b`
 - `EMBEDDING_MODEL=jinaai/jina-embeddings-v2-base-code`
 - `IACORRECT_CONFIG=./iacorrect.toml` (pour le mode multi-projets)
 - `IACORRECT_REPO_DIR` et `IACORRECT_DB_PATH` (surcharges utiles en projet unique)
@@ -150,7 +150,7 @@ Structure de base :
 ```toml
 [llm]
 base_url = "http://localhost:11434/v1"
-model = "qwen3:32b"
+model = "qwen4:32b"
 
 [embeddings]
 model = "jinaai/jina-embeddings-v2-base-code"

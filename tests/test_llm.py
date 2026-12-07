@@ -42,7 +42,7 @@ class TestLlmClient(unittest.TestCase):
                 },
             )
 
-        client = LLMClient("http://mock.local/v1", "qwen3:32b")
+        client = LLMClient("http://mock.local/v1", "qwen4:32b")
         client._client = httpx.Client(
             base_url="http://mock.local/v1",
             transport=httpx.MockTransport(handler),
@@ -68,7 +68,7 @@ class TestLlmClient(unittest.TestCase):
                 json={"choices": [{"message": {"role": "assistant", "content": "still bad"}}]},
             )
 
-        client = LLMClient("http://mock.local/v1", "qwen3:32b")
+        client = LLMClient("http://mock.local/v1", "qwen4:32b")
         client._client = httpx.Client(
             base_url="http://mock.local/v1",
             transport=httpx.MockTransport(handler),

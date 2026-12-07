@@ -6,7 +6,7 @@
 [llm]
 # Ollama OpenAI-compatible endpoint (or http://localhost:8080/v1 for llama-server)
 base_url = "http://localhost:11434/v1"
-model = "qwen3:32b"
+model = "qwen4:32b"
 
 [embeddings]
 # Executed locally on CPU via fastembed (zero VRAM required)

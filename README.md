@@ -26,7 +26,7 @@ cp .env.example .env
 ### 2. Lancer Ollama et récupérer un modèle
 
 ```bash
-ollama pull qwen3:32b
+ollama pull qwen4:32b
 # Ollama expose par défaut l'API OpenAI sur http://localhost:11434/v1
 ```
 
