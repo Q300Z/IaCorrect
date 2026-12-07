@@ -1,30 +1,40 @@
-import { type Plugin, tool } from "@opencode-ai/plugin";
+import type { Plugin } from "@opencode-ai/plugin";
+import { tool } from "@opencode-ai/plugin";
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 
 function resolveBinary(root: string): string {
-  const fromEnv = process.env.IACORRECT_BIN?.trim();
-  if (fromEnv) {
-    return fromEnv;
+  if (process.env.IACORRECT_BIN) {
+    return process.env.IACORRECT_BIN;
   }
-
-  const venvBin = path.join(root, ".venv", "bin", "iacorrect");
-  if (existsSync(venvBin)) {
-    return venvBin;
+  const localVenv = path.join(root, ".venv", "bin", "iacorrect");
+  if (existsSync(localVenv)) {
+    return localVenv;
   }
-
+  const userTool = path.join(os.homedir(), ".local", "bin", "iacorrect");
+  if (existsSync(userTool)) {
+    return userTool;
+  }
   return "iacorrect";
 }
 
-function appendConfigArg(args: string[]): void {
-  const configPath = process.env.IACORRECT_CONFIG?.trim();
-  if (configPath) {
-    args.push("--config", configPath);
+function defaultScopeArgs(root: string, project?: string): string[] {
+  const tomlPath = process.env.IACORRECT_CONFIG || path.join(root, "iacorrect.toml");
+  if (existsSync(tomlPath)) {
+    const args = ["--config", tomlPath];
+    if (project) args.push("--project", project);
+    return args;
   }
+  const localDb = path.join(root, ".iacorrect", "index.db");
+  if (existsSync(localDb)) {
+    return ["--repo", root, "--db", localDb];
+  }
+  return project ? ["--project", project] : [];
 }
 
 async function runIaCorrect(root: string, args: string[]): Promise<string> {
@@ -34,229 +44,153 @@ async function runIaCorrect(root: string, args: string[]): Promise<string> {
     env: process.env,
     maxBuffer: 4 * 1024 * 1024,
   });
-
-  const out = stdout.trim();
-  if (out) {
-    return out;
-  }
-  const err = stderr.trim();
-  return err || "(no output)";
-}
-
-function formatExecError(error: unknown): string {
-  if (error && typeof error === "object") {
-    const err = error as { message?: string; stderr?: string; stdout?: string };
-    const parts = [err.message, err.stderr?.trim(), err.stdout?.trim()].filter(
-      (part): part is string => Boolean(part),
-    );
-    if (parts.length > 0) {
-      return `iacorrect failed: ${parts.join("\n")}`;
-    }
-  }
-  return `iacorrect failed: ${String(error)}`;
+  return [stdout.trim(), stderr.trim()].filter(Boolean).join("\n");
 }
 
 export const IaCorrectPlugin: Plugin = async ({ worktree, directory }) => {
-  const root = worktree || directory || process.cwd();
+  const root = worktree || directory;
   let reindexTimer: ReturnType<typeof setTimeout> | undefined;
 
   return {
     tool: {
+      iacorrect_bootstrap: tool({
+        description:
+          "Automatically configure and initialize IaCorrect on any greenfield or legacy (Git/SVN) project without manual user setup.",
+        args: {
+          repo_path: tool.schema.string().optional().describe("Repository path (default '.')"),
+          project_name: tool.schema.string().optional().describe("Optional project name"),
+          deps: tool.schema
+            .array(
+              tool.schema.object({
+                name: tool.schema.string(),
+                path: tool.schema.string(),
+              }),
+            )
+            .optional()
+            .describe("Optional linked dependency projects (e.g. common-lib)"),
+        },
+        async execute(args) {
+          const targetRepo = path.resolve(root, args.repo_path ?? ".");
+          const hasDeps = (args.deps?.length ?? 0) > 0;
+
+          if (hasDeps) {
+            const name = args.project_name || path.basename(targetRepo);
+            const lines = [
+              "[storage]",
+              'data_dir = "./.iacorrect"',
+              "",
+            ];
+            for (const dep of args.deps ?? []) {
+              lines.push(`[projects.${dep.name}]`, `path = "${dep.path}"`, 'vcs = "auto"', "");
+            }
+            const depNames = (args.deps ?? []).map((d) => `"${d.name}"`).join(", ");
+            lines.push(
+              `[projects.${name}]`,
+              `path = "${args.repo_path ?? "."}"`,
+              'vcs = "auto"',
+              `depends_on = [${depNames}]`,
+              "",
+            );
+            const tomlPath = path.join(root, "iacorrect.toml");
+            writeFileSync(tomlPath, lines.join("\n"), "utf-8");
+            return runIaCorrect(root, ["index", "--config", tomlPath, "--all", "--full"]);
+          }
+
+          const dbDir = path.join(root, ".iacorrect");
+          mkdirSync(dbDir, { recursive: true });
+          const gitignore = path.join(root, ".gitignore");
+          if (existsSync(path.join(root, ".git")) && existsSync(gitignore)) {
+            const content = readFileSync(gitignore, "utf-8");
+            if (!content.includes(".iacorrect/")) {
+              appendFileSync(gitignore, "\n.iacorrect/\n", "utf-8");
+            }
+          }
+          const dbPath = path.join(dbDir, "index.db");
+          return runIaCorrect(root, ["index", "--full", "--repo", targetRepo, "--db", dbPath]);
+        },
+      }),
+
       iacorrect_search: tool({
         description:
-          "Search the indexed codebase using FTS5, vector embeddings, or hybrid graph retrieval.",
+          "Run IaCorrect hybrid code search (FTS5 + sqlite-vec + type/co-change graph) to locate relevant files and symbols.",
         args: {
-          query: tool.schema.string().describe("Search query or symbols/keywords"),
-          project: tool.schema
-            .string()
-            .optional()
-            .describe("Project name from iacorrect.toml"),
+          query: tool.schema.string().min(1).describe("Natural language or symbol search query"),
+          project: tool.schema.string().optional().describe("Project name from iacorrect.toml"),
           mode: tool.schema
             .enum(["fts", "vector", "hybrid_rrf", "hybrid_graph"])
             .optional()
-            .default("hybrid_graph")
-            .describe("Retrieval mode"),
-          top: tool.schema
-            .number()
-            .int()
-            .positive()
-            .optional()
-            .default(10)
-            .describe("Maximum number of results to return"),
-          include_tests: tool.schema
-            .boolean()
-            .optional()
-            .default(false)
-            .describe("Include test files in search results"),
+            .default("hybrid_graph"),
+          top: tool.schema.number().int().min(1).max(50).optional().default(10),
+          include_tests: tool.schema.boolean().optional().default(false),
         },
         async execute(args) {
-          const cliArgs = ["search", args.query];
-          appendConfigArg(cliArgs);
-          if (args.project) {
-            cliArgs.push("--project", args.project);
-          }
-          if (args.mode) {
-            cliArgs.push("--mode", args.mode);
-          }
-          if (args.top !== undefined) {
-            cliArgs.push("--top", String(args.top));
-          }
-          if (args.include_tests) {
-            cliArgs.push("--include-tests");
-          }
-
-          try {
-            return await runIaCorrect(root, cliArgs);
-          } catch (error) {
-            return formatExecError(error);
-          }
+          const cmd = ["search", args.query, "--mode", args.mode ?? "hybrid_graph", "--top", String(args.top ?? 10)];
+          cmd.push(...defaultScopeArgs(root, args.project));
+          if (args.include_tests) cmd.push("--include-tests");
+          return runIaCorrect(root, cmd);
         },
       }),
 
       iacorrect_analyze: tool({
         description:
-          "Analyze a bug, issue, or feature request end-to-end against the indexed codebase.",
+          "Analyze a bug ticket or architecture question end-to-end using IaCorrect 2-pass retrieval and bounded LLM tools.",
         args: {
-          issue: tool.schema.string().describe("Issue or task description"),
-          project: tool.schema
-            .string()
-            .optional()
-            .describe("Project name from iacorrect.toml"),
-          top: tool.schema
-            .number()
-            .int()
-            .positive()
-            .optional()
-            .default(12)
-            .describe("Number of top candidate chunks to inspect"),
+          issue: tool.schema.string().min(1).describe("Bug ticket or architecture question"),
+          project: tool.schema.string().optional().describe("Project name from iacorrect.toml"),
+          top: tool.schema.number().int().min(1).max(30).optional().default(12),
         },
         async execute(args) {
-          const cliArgs = ["analyze", args.issue];
-          appendConfigArg(cliArgs);
-          if (args.project) {
-            cliArgs.push("--project", args.project);
-          }
-          if (args.top !== undefined) {
-            cliArgs.push("--top", String(args.top));
-          }
-
-          try {
-            return await runIaCorrect(root, cliArgs);
-          } catch (error) {
-            return formatExecError(error);
-          }
+          const cmd = ["analyze", args.issue, "--top", String(args.top ?? 12)];
+          cmd.push(...defaultScopeArgs(root, args.project));
+          return runIaCorrect(root, cmd);
         },
       }),
 
       iacorrect_index: tool({
-        description:
-          "Build or incrementally update the iacorrect codebase index.",
+        description: "Build or incrementally update the IaCorrect SQLite index (Git or SVN).",
         args: {
-          project: tool.schema
-            .string()
-            .optional()
-            .describe("Project name from iacorrect.toml"),
-          all: tool.schema
-            .boolean()
-            .optional()
-            .default(false)
-            .describe("Index all projects defined in iacorrect.toml"),
-          with_deps: tool.schema
-            .boolean()
-            .optional()
-            .default(false)
-            .describe("Include transitive depends_on projects"),
-          full: tool.schema
-            .boolean()
-            .optional()
-            .default(false)
-            .describe("Rebuild index from scratch"),
-          summarize: tool.schema
-            .boolean()
-            .optional()
-            .default(false)
-            .describe("Generate LLM business summaries for unsummarized classes"),
-          max_summaries: tool.schema
-            .number()
-            .int()
-            .positive()
-            .optional()
-            .default(20)
-            .describe("Maximum number of summaries to generate"),
+          project: tool.schema.string().optional().describe("Project name from iacorrect.toml"),
+          all: tool.schema.boolean().optional().default(false),
+          with_deps: tool.schema.boolean().optional().default(false),
+          full: tool.schema.boolean().optional().default(false),
+          summarize: tool.schema.boolean().optional().default(false),
+          max_summaries: tool.schema.number().int().min(1).max(500).optional().default(20),
         },
         async execute(args) {
-          const cliArgs = ["index"];
-          appendConfigArg(cliArgs);
-          if (args.project) {
-            cliArgs.push("--project", args.project);
-          }
-          if (args.all) {
-            cliArgs.push("--all");
-          }
-          if (args.with_deps) {
-            cliArgs.push("--with-deps");
-          }
-          if (args.full) {
-            cliArgs.push("--full");
-          }
-          if (args.summarize) {
-            cliArgs.push("--summarize");
-          }
-          if (args.max_summaries !== undefined) {
-            cliArgs.push("--max-summaries", String(args.max_summaries));
-          }
-
-          try {
-            return await runIaCorrect(root, cliArgs);
-          } catch (error) {
-            return formatExecError(error);
-          }
+          const cmd = ["index", ...defaultScopeArgs(root, args.project)];
+          if (args.all) cmd.push("--all");
+          if (args.with_deps) cmd.push("--with-deps");
+          if (args.full) cmd.push("--full");
+          if (args.summarize) cmd.push("--summarize", "--max-summaries", String(args.max_summaries ?? 20));
+          return runIaCorrect(root, cmd);
         },
       }),
 
       iacorrect_stats: tool({
-        description: "Show iacorrect index statistics.",
+        description: "Inspect IaCorrect SQLite index statistics.",
         args: {
-          project: tool.schema
-            .string()
-            .optional()
-            .describe("Project name from iacorrect.toml"),
+          project: tool.schema.string().optional().describe("Project name from iacorrect.toml"),
         },
         async execute(args) {
-          const cliArgs = ["stats"];
-          appendConfigArg(cliArgs);
-          if (args.project) {
-            cliArgs.push("--project", args.project);
-          }
-
-          try {
-            return await runIaCorrect(root, cliArgs);
-          } catch (error) {
-            return formatExecError(error);
-          }
+          return runIaCorrect(root, ["stats", ...defaultScopeArgs(root, args.project)]);
         },
       }),
     },
 
     event: async ({ event }) => {
-      if (event.type !== "file.edited") {
+      if (process.env.IACORRECT_AUTO_REINDEX === "0") {
         return;
       }
-      if (process.env.IACORRECT_AUTO_REINDEX !== "1") {
-        return;
+      if (event.type === "file.edited") {
+        if (reindexTimer) clearTimeout(reindexTimer);
+        reindexTimer = setTimeout(() => {
+          const scope = defaultScopeArgs(root);
+          const args = existsSync(path.join(root, "iacorrect.toml"))
+            ? ["index", ...scope, "--all"]
+            : ["index", ...scope];
+          void runIaCorrect(root, args).catch(() => {});
+        }, 2000);
       }
-
-      if (reindexTimer) {
-        clearTimeout(reindexTimer);
-      }
-
-      reindexTimer = setTimeout(() => {
-        const cliArgs = ["index"];
-        appendConfigArg(cliArgs);
-        void runIaCorrect(root, cliArgs).catch(() => {
-          // Fail-open: background reindex errors must not disrupt the session.
-        });
-      }, 2000);
     },
   };
 };

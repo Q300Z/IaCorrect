@@ -4,12 +4,12 @@
       {
         "type": "command",
         "command": "./scripts/session_status.sh",
-        "timeout": 5
+        "timeout": 10
       }
     ]
   },
   "iacorrect-auto-reindex": {
-    "enabled": false,
+    "enabled": true,
     "PostToolUse": [
       {
         "matcher": "write_file|edit_file",

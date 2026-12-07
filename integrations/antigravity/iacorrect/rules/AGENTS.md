@@ -1,7 +1,5 @@
-# IaCorrect Codebase Intelligence
+# IaCorrect Workspace Rules
 
-When an IaCorrect index is present in the workspace (`iacorrect.toml` or `data/*.db`):
-
-- Prefer `iacorrect search` (or `.venv/bin/iacorrect search`) over broad recursive `grep` / `rg` to locate relevant files, classes, and symbols using hybrid FTS5 + vector + graph ranking.
-- Use `iacorrect analyze "<issue>"` (or `.venv/bin/iacorrect analyze`) for end-to-end issue triage and context gathering before making broad edits.
-- Use `iacorrect stats` to inspect indexed projects and coverage, and `iacorrect index` for incremental updates after significant codebase changes.
+- **Auto-Bootstrap**: If no IaCorrect index (`iacorrect.toml`, `.iacorrect/index.db`, or `data/*.db`) exists in the workspace, activate skill `iacorrect-bootstrap` and initialize it automatically on your first exploration task—never ask the user to run setup commands manually.
+- **Search First**: Whenever an IaCorrect index is present, run `iacorrect search "<query>" --mode hybrid_graph --top 10` or `iacorrect analyze "<issue>"` before performing broad recursive `grep` or directory scans.
+- **Auto-Sync**: The `PostToolUse` hook automatically keeps the index up to date after `write_file` / `edit_file`.

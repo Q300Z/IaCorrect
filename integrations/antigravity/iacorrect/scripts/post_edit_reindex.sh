@@ -1,54 +1,35 @@
 #!/usr/bin/env bash
-set -uo pipefail
+set -euo pipefail
 
-input="$(cat || true)"
-cwd=""
-
-if [ -n "$input" ]; then
-  if command -v python3 >/dev/null 2>&1; then
-    cwd="$(printf '%s' "$input" | python3 -c 'import json, sys
-try:
-    data = json.load(sys.stdin)
-    print(data.get("cwd") or "")
-except Exception:
-    pass' 2>/dev/null || true)"
-  elif command -v jq >/dev/null 2>&1; then
-    cwd="$(printf '%s' "$input" | jq -r '.cwd // empty' 2>/dev/null || true)"
-  fi
+PAYLOAD="$(cat || true)"
+CWD="$(printf '%s' "$PAYLOAD" | python3 -c 'import json,sys; d=json.load(sys.stdin) if sys.stdin else {}; print(d.get("cwd",""))' 2>/dev/null || true)"
+if [ -z "$CWD" ] && command -v jq >/dev/null 2>&1; then
+  CWD="$(printf '%s' "$PAYLOAD" | jq -r '.cwd // empty' 2>/dev/null || true)"
 fi
 
-if [ -z "$cwd" ] || [ ! -d "$cwd" ]; then
-  echo '{}'
+if [ -z "$CWD" ] || [ ! -d "$CWD" ]; then
+  printf '{}\n'
   exit 0
 fi
 
-has_index=0
-if [ -f "$cwd/iacorrect.toml" ]; then
-  has_index=1
-else
-  shopt -s nullglob
-  dbs=("$cwd"/data/*.db)
-  shopt -u nullglob
-  if [ ${#dbs[@]} -gt 0 ]; then
-    has_index=1
+BIN="${IACORRECT_BIN:-}"
+if [ -z "$BIN" ] && [ -x "$CWD/.venv/bin/iacorrect" ]; then
+  BIN="$CWD/.venv/bin/iacorrect"
+elif [ -z "$BIN" ] && command -v iacorrect >/dev/null 2>&1; then
+  BIN="$(command -v iacorrect)"
+elif [ -z "$BIN" ] && [ -x "$HOME/.local/bin/iacorrect" ]; then
+  BIN="$HOME/.local/bin/iacorrect"
+fi
+
+if [ -n "$BIN" ]; then
+  if [ -f "$CWD/iacorrect.toml" ]; then
+    (cd "$CWD" && "$BIN" index --all >/dev/null 2>&1 &) || true
+  elif [ -f "$CWD/.iacorrect/index.db" ]; then
+    (cd "$CWD" && "$BIN" index --repo "$CWD" --db "$CWD/.iacorrect/index.db" >/dev/null 2>&1 &) || true
+  elif compgen -G "$CWD/data/*.db" >/dev/null 2>&1; then
+    (cd "$CWD" && "$BIN" index >/dev/null 2>&1 &) || true
   fi
 fi
 
-if [ "$has_index" -eq 0 ]; then
-  echo '{}'
-  exit 0
-fi
-
-iacorrect_bin=""
-if [ -x "$cwd/.venv/bin/iacorrect" ]; then
-  iacorrect_bin="$cwd/.venv/bin/iacorrect"
-elif command -v iacorrect >/dev/null 2>&1; then
-  iacorrect_bin="$(command -v iacorrect)"
-fi
-
-if [ -n "$iacorrect_bin" ]; then
-  (cd "$cwd" && "$iacorrect_bin" index >/dev/null 2>&1 || true)
-fi
-
-echo '{}'
+printf '{}\n'
 exit 0
