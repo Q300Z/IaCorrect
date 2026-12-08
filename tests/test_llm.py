@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import unittest
+from unittest.mock import patch
 
 import httpx
 
+from iacorrect.cli import _confirm_summarize_parallel
 from iacorrect.llm import LLMClient, UsageAccumulator, extract_json_object, strip_thinking
 
 
@@ -75,6 +77,20 @@ class TestLlmClient(unittest.TestCase):
         )
         with client, self.assertRaises(ValueError):
             client.chat_json("sys", "usr")
+
+    def test_confirm_summarize_parallel_prompt(self) -> None:
+        with patch("builtins.input", return_value="y"):
+            self.assertTrue(
+                _confirm_summarize_parallel("qwen2.5-coder:7b", "http://localhost:11434/v1", 4)
+            )
+        with patch("builtins.input", return_value="n"):
+            self.assertFalse(
+                _confirm_summarize_parallel("qwen2.5-coder:7b", "http://localhost:11434/v1", 4)
+            )
+        with patch("builtins.input", side_effect=EOFError):
+            self.assertFalse(
+                _confirm_summarize_parallel("qwen2.5-coder:7b", "http://localhost:11434/v1", 4)
+            )
 
 
 if __name__ == "__main__":

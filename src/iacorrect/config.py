@@ -48,6 +48,15 @@ class Settings:
         default_factory=lambda: os.getenv("LLM_BASE_URL", "http://localhost:11434/v1")
     )
     llm_model: str = field(default_factory=lambda: os.getenv("LLM_MODEL", "qwen4:32b"))
+    summary_llm_base_url: str = field(
+        default_factory=lambda: os.getenv(
+            "SUMMARY_LLM_BASE_URL", os.getenv("LLM_BASE_URL", "http://localhost:11434/v1")
+        )
+    )
+    summary_llm_model: str = field(
+        default_factory=lambda: os.getenv("SUMMARY_LLM_MODEL", "qwen2.5-coder:7b")
+    )
+    summary_workers: int = field(default_factory=lambda: int(os.getenv("SUMMARY_WORKERS", "4")))
     embedding_model: str = field(
         default_factory=lambda: os.getenv(
             "EMBEDDING_MODEL",
@@ -140,6 +149,9 @@ class WorkspaceConfig:
     llm_base_url: str
     llm_model: str
     embedding_model: str
+    summary_llm_base_url: str = "http://localhost:11434/v1"
+    summary_llm_model: str = "qwen2.5-coder:7b"
+    summary_workers: int = 4
     projects: dict[str, ProjectConfig] = field(default_factory=dict)
 
     @classmethod
@@ -175,6 +187,13 @@ class WorkspaceConfig:
             llm_sec.get("base_url") or os.getenv("LLM_BASE_URL", "http://localhost:11434/v1")
         )
         llm_model = str(llm_sec.get("model") or os.getenv("LLM_MODEL", "qwen4:32b"))
+        summary_llm_base_url = str(
+            llm_sec.get("summary_base_url") or os.getenv("SUMMARY_LLM_BASE_URL", llm_base_url)
+        )
+        summary_llm_model = str(
+            llm_sec.get("summary_model") or os.getenv("SUMMARY_LLM_MODEL", "qwen2.5-coder:7b")
+        )
+        summary_workers = int(llm_sec.get("summary_workers") or os.getenv("SUMMARY_WORKERS", "4"))
         embedding_model = str(
             emb_sec.get("model")
             or os.getenv("EMBEDDING_MODEL", "jinaai/jina-embeddings-v2-base-code")
@@ -209,6 +228,9 @@ class WorkspaceConfig:
             cache_dir=cache_dir,
             llm_base_url=llm_base_url,
             llm_model=llm_model,
+            summary_llm_base_url=summary_llm_base_url,
+            summary_llm_model=summary_llm_model,
+            summary_workers=summary_workers,
             embedding_model=embedding_model,
             projects=projects,
         )
@@ -252,5 +274,8 @@ class WorkspaceConfig:
             cache_dir=self.cache_dir,
             llm_base_url=self.llm_base_url,
             llm_model=self.llm_model,
+            summary_llm_base_url=self.summary_llm_base_url,
+            summary_llm_model=self.summary_llm_model,
+            summary_workers=self.summary_workers,
             embedding_model=self.embedding_model,
         )

@@ -45,6 +45,26 @@ def _resolve_settings(
     return settings
 
 
+def _confirm_summarize_parallel(model: str, base_url: str, workers: int) -> bool:
+    """Prompt user to confirm Ollama parallelization setup before running --summarize."""
+    print(
+        "\n[IaCorrect] Phase d'optimisation par résumés (--summarize) :\n"
+        f"  • Modèle cible : {model}\n"
+        f"  • Endpoint     : {base_url}\n"
+        f"  • Parallélisme : {workers} worker(s)\n"
+        "\n"
+        "Avant de continuer, assurez-vous que votre serveur Ollama est configuré pour la parallélisation :\n"
+        f"  OLLAMA_NUM_PARALLEL={workers} ollama serve\n"
+        f"  ollama pull {model}\n",
+        file=sys.stderr,
+    )
+    try:
+        answer = input("Confirmer et lancer la génération des résumés ? [y/N] ").strip().lower()
+    except EOFError:
+        return False
+    return answer in ("y", "yes", "o", "oui")
+
+
 def main() -> None:
     logging.basicConfig(
         level=logging.INFO,
@@ -82,6 +102,23 @@ def main() -> None:
         help="Generate business summaries for unsummarized Java classes via LLM",
     )
     p_idx.add_argument("--max-summaries", type=int, default=60)
+    p_idx.add_argument(
+        "--summary-model",
+        default=None,
+        help="Override LLM model for --summarize (default: SUMMARY_LLM_MODEL or qwen2.5-coder:7b)",
+    )
+    p_idx.add_argument(
+        "--workers",
+        type=int,
+        default=None,
+        help="Parallel workers for --summarize (default: SUMMARY_WORKERS or 4)",
+    )
+    p_idx.add_argument(
+        "-y",
+        "--yes",
+        action="store_true",
+        help="Skip interactive Ollama parallelization confirmation on --summarize",
+    )
 
     sub.add_parser("stats", parents=[common], help="Show index statistics")
 
@@ -119,12 +156,35 @@ def main() -> None:
         ws = None
 
     if args.command == "index":
+        if args.summarize and not args.yes:
+            ref_settings = (
+                ws.settings_for_project(next(iter(ws.projects)))
+                if args.all_projects and ws is not None and ws.projects
+                else _resolve_settings(ws, args.project, args.repo, args.db)
+            )
+            target_model = args.summary_model or ref_settings.summary_llm_model
+            target_workers = (
+                args.workers if args.workers is not None else ref_settings.summary_workers
+            )
+            if not _confirm_summarize_parallel(
+                target_model, ref_settings.summary_llm_base_url, target_workers
+            ):
+                print("Opération annulée.", file=sys.stderr)
+                return
+
+        def _apply_summary_overrides(s: Settings) -> Settings:
+            if args.summary_model:
+                s.summary_llm_model = args.summary_model
+            if args.workers is not None:
+                s.summary_workers = max(1, args.workers)
+            return s
+
         if args.all_projects:
             if ws is None:
                 parser.error("--all requires --config or iacorrect.toml in current directory")
             results = {}
             for pname in ws.projects:
-                s = ws.settings_for_project(pname)
+                s = _apply_summary_overrides(ws.settings_for_project(pname))
                 results[pname] = index_repository(
                     s,
                     full=args.full,
@@ -133,7 +193,7 @@ def main() -> None:
                 )
             print(json.dumps(results, indent=2, ensure_ascii=False))
         else:
-            s = _resolve_settings(ws, args.project, args.repo, args.db)
+            s = _apply_summary_overrides(_resolve_settings(ws, args.project, args.repo, args.db))
             res = index_repository(
                 s,
                 full=args.full,

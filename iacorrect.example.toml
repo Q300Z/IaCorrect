@@ -7,6 +7,9 @@
 # Ollama OpenAI-compatible endpoint (or http://localhost:8080/v1 for llama-server)
 base_url = "http://localhost:11434/v1"
 model = "qwen4:32b"
+# Petit modèle rapide & parallélisme pour --summarize (configurez OLLAMA_NUM_PARALLEL=4)
+summary_model = "qwen2.5-coder:7b"
+summary_workers = 4
 
 [embeddings]
 # Executed locally on CPU via fastembed (zero VRAM required)

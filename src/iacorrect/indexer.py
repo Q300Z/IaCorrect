@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -513,7 +514,7 @@ def _generate_class_summaries(
     own_llm: LLMClient | None = None
     active_llm: LLMClientProtocol
     if llm is None:
-        own_llm = LLMClient(settings.llm_base_url, settings.llm_model)
+        own_llm = LLMClient(settings.summary_llm_base_url, settings.summary_llm_model)
         active_llm = own_llm
     else:
         active_llm = llm
@@ -554,11 +555,13 @@ def _generate_class_summaries(
                         break
             idx += 1
 
+        workers = max(1, settings.summary_workers)
         logger.info(
-            "Generating summaries for %d files across %d modules via %s...",
+            "Generating summaries for %d files across %d modules via %s (%d workers)...",
             len(selected),
             len(buckets),
-            settings.llm_model,
+            settings.summary_llm_model,
+            workers,
         )
         system_prompt = (
             "You are a software architect. Summarize the business and technical role of this file "
@@ -566,9 +569,7 @@ def _generate_class_summaries(
             "and protocol/API concepts. No bullet points, no markdown."
         )
 
-        generated = 0
-        batch_items: list[tuple[str, str, str, str, list[str]]] = []
-
+        tasks: list[tuple[str, str, str, list[str], str]] = []
         for r in selected:
             fpath = r["path"]
             pkg = r["package_name"] or ""
@@ -599,21 +600,43 @@ def _generate_class_summaries(
                 + "Main methods:\n"
                 + "\n".join(sig_lines)
             )
+            sym_names = [s["name"] for s in syms]
+            tasks.append((fpath, pkg, skel, sym_names, user_prompt))
+
+        generated = 0
+        batch_items: list[tuple[str, str, str, str, list[str]]] = []
+
+        def _call_one(
+            item: tuple[str, str, str, list[str], str],
+        ) -> tuple[str, str, str, str, list[str]]:
+            fp, pk, sk, snames, uprompt = item
             summary = active_llm.chat(
                 system=system_prompt,
-                user=user_prompt,
+                user=uprompt,
                 max_tokens=220,
                 temperature=0.1,
                 disable_thinking=True,
             )
-            sym_names = [s["name"] for s in syms]
-            batch_items.append((fpath, pkg, skel, summary, sym_names))
-            generated += 1
+            return (fp, pk, sk, summary, snames)
 
-            if len(batch_items) >= 10:
-                _flush_summaries(conn, embedder, batch_items)
-                batch_items.clear()
-                logger.info("  Summarized %d/%d files...", generated, len(selected))
+        if workers == 1:
+            for t in tasks:
+                batch_items.append(_call_one(t))
+                generated += 1
+                if len(batch_items) >= 10:
+                    _flush_summaries(conn, embedder, batch_items)
+                    batch_items.clear()
+                    logger.info("  Summarized %d/%d files...", generated, len(tasks))
+        else:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = [pool.submit(_call_one, t) for t in tasks]
+                for fut in as_completed(futures):
+                    batch_items.append(fut.result())
+                    generated += 1
+                    if len(batch_items) >= 10:
+                        _flush_summaries(conn, embedder, batch_items)
+                        batch_items.clear()
+                        logger.info("  Summarized %d/%d files...", generated, len(tasks))
 
         if batch_items:
             _flush_summaries(conn, embedder, batch_items)
