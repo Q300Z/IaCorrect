@@ -10,7 +10,10 @@ import signal
 import sqlite3
 import sys
 import threading
+import tomllib
+from collections.abc import Callable
 from pathlib import Path
+from urllib.parse import urlparse
 
 import httpx
 
@@ -70,6 +73,59 @@ def _open_readonly(s: Settings) -> sqlite3.Connection:
     """Open the index read-only, with a clear error if it does not exist."""
     _require_index(s)
     return connect(s.db_path, read_only=True)
+
+
+def _bounded_int(low: int, high: int | None, name: str) -> Callable[[str], int]:
+    """argparse type factory: integer within [low, high], with an explicit error message."""
+
+    def parse(value: str) -> int:
+        try:
+            number = int(value)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{name} attend un entier (ex. : {low})") from None
+        if number < low or (high is not None and number > high):
+            span = f"{low}" if high is None else f"{low} et {high}"
+            raise argparse.ArgumentTypeError(
+                f"{name} doit valoir entre {span} (reçu : {number})"
+            )
+        return number
+
+    return parse
+
+
+def _http_url(value: str) -> str:
+    """argparse type factory: http(s) URL with a host (LLM/embedding server)."""
+    parsed = urlparse(value)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise argparse.ArgumentTypeError(
+            f"URL invalide : {value!r}\n"
+            "  Attendu http(s)://hôte[:port][/chemin] (ex. : http://localhost:11434/v1)"
+        )
+    return value
+
+
+def _validate_target_paths(args: argparse.Namespace) -> None:
+    """Check that user-provided paths exist, before any heavy work."""
+    config = getattr(args, "config", None)
+    if config is not None and not config.is_file():
+        raise CliError(
+            f"Fichier de configuration introuvable : {config}\n"
+            "  Attendu : un fichier TOML (ex. : iacorrect.toml). Vérifiez --config."
+        )
+    repo = getattr(args, "repo", None)
+    if repo is not None and not repo.is_dir():
+        raise CliError(
+            f"Répertoire de dépôt introuvable : {repo}\n"
+            "  Attendu : un dossier local existant (ex. : --repo ~/mon-projet)."
+        )
+    db = getattr(args, "db", None)
+    if db is not None:
+        parent = db.parent if str(db.parent) else Path(".")
+        if not parent.is_dir():
+            raise CliError(
+                f"Répertoire du fichier index introuvable : {parent}\n"
+                "  Créez-le ou vérifiez --db (ex. : --db .iacorrect/index.db)."
+            )
 
 
 def _load_workspace(config_path: Path | None, need_ws: bool) -> WorkspaceConfig | None:
@@ -189,7 +245,9 @@ def main() -> None:
     _install_signal_handlers()
 
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--config", type=Path, default=None, help="Path to iacorrect.toml")
+    common.add_argument(
+        "--config", type=Path, default=None, help="Path to iacorrect.toml (ex. : ./iacorrect.toml)"
+    )
     common.add_argument("--project", type=str, default=None, help="Project name in iacorrect.toml")
     common.add_argument(
         "--all", dest="all_projects", action="store_true", help="All workspace projects"
@@ -199,24 +257,39 @@ def main() -> None:
         action="store_true",
         help="Include transitive depends_on projects",
     )
-    common.add_argument("--repo", type=Path, default=None, help="Override repository path")
-    common.add_argument("--db", type=Path, default=None, help="Override SQLite DB path")
-    common.add_argument("--llm-url", default=None, help="Override LLM base URL (Ollama/llama.cpp)")
-    common.add_argument("--llm-model", default=None, help="Override LLM model for analysis")
     common.add_argument(
-        "--embedding-model", default=None, help="Override fastembed embedding model"
+        "--repo", type=Path, default=None, help="Override repository path (ex. : ~/mon-projet)"
+    )
+    common.add_argument(
+        "--db", type=Path, default=None, help="Override SQLite DB path (ex. : .iacorrect/index.db)"
+    )
+    common.add_argument(
+        "--llm-url",
+        type=_http_url,
+        default=None,
+        help="Override LLM base URL (ex. : http://localhost:11434/v1)",
+    )
+    common.add_argument(
+        "--llm-model", default=None, help="Override LLM model for analysis (ex. : qwen4:32b)"
+    )
+    common.add_argument(
+        "--embedding-model",
+        default=None,
+        help="Override fastembed embedding model "
+        "(ex. : jinaai/jina-embeddings-v2-base-code)",
     )
     common.add_argument(
         "--max-ram-mb",
-        type=int,
+        type=_bounded_int(128, None, "--max-ram-mb"),
         default=None,
-        help="Max process RSS in MiB before MemoryGuard aborts/kills (default: 70%% of host RAM)",
+        help="Max process RSS in MiB before MemoryGuard aborts/kills "
+        "(default: 70%% of host RAM, ex. : 4096)",
     )
     common.add_argument(
         "--min-free-ram-mb",
-        type=int,
+        type=_bounded_int(0, None, "--min-free-ram-mb"),
         default=None,
-        help="Minimum free host RAM in MiB to preserve (default: 1024)",
+        help="Minimum free host RAM in MiB to preserve (default: 1024, ex. : 1024)",
     )
 
     parser = argparse.ArgumentParser(
@@ -234,9 +307,15 @@ def main() -> None:
         action="store_true",
         help="Generate business summaries for unsummarized Java classes via LLM",
     )
-    p_idx.add_argument("--max-summaries", type=int, default=60)
+    p_idx.add_argument(
+        "--max-summaries",
+        type=_bounded_int(0, 100000, "--max-summaries"),
+        default=60,
+        help="Max classes to summarize (default: 60, ex. : 60)",
+    )
     p_idx.add_argument(
         "--summary-url",
+        type=_http_url,
         default=None,
         help="Override LLM base URL for --summarize (default: SUMMARY_LLM_BASE_URL or LLM_BASE_URL)",
     )
@@ -247,15 +326,16 @@ def main() -> None:
     )
     p_idx.add_argument(
         "--workers",
-        type=int,
+        type=_bounded_int(1, 64, "--workers"),
         default=None,
-        help="Parallel workers for --summarize (default: SUMMARY_WORKERS or 4)",
+        help="Parallel workers for --summarize (default: SUMMARY_WORKERS or 4, ex. : 4)",
     )
     p_idx.add_argument(
         "--max-cochange-files",
-        type=int,
+        type=_bounded_int(1, None, "--max-cochange-files"),
         default=None,
-        help="Ignore commits touching more than N files for co_changes (default: 15)",
+        help="Ignore commits touching more than N files for co_changes "
+        "(default: 15, ex. : 15)",
     )
     p_idx.add_argument(
         "-y",
@@ -267,13 +347,20 @@ def main() -> None:
     sub.add_parser("stats", parents=[common], help="Show index statistics")
 
     p_search = sub.add_parser("search", parents=[common], help="Run hybrid search")
-    p_search.add_argument("query", help="Search query")
+    p_search.add_argument("query", help="Search query (ex. : \"refresh token null overwrite\")")
     p_search.add_argument(
         "--mode",
         choices=("fts", "vector", "hybrid_rrf", "hybrid_graph"),
         default="hybrid_graph",
+        help="Search mode: fts | vector | hybrid_rrf | hybrid_graph (default: hybrid_graph)",
     )
-    p_search.add_argument("--top", type=int, default=10)
+    p_search.add_argument(
+        "--top",
+        type=_bounded_int(1, 200, "--top"),
+        default=10,
+        metavar="N",
+        help="Number of results (default: 10, ex. : 10)",
+    )
     p_search.add_argument("--include-tests", "--all-roles", action="store_true")
     p_search.add_argument("--json", action="store_true", help="Output search hits as JSON")
     p_search.add_argument(
@@ -283,23 +370,41 @@ def main() -> None:
     p_analyze = sub.add_parser(
         "analyze", parents=[common], help="Analyze an issue end-to-end with LLM"
     )
-    p_analyze.add_argument("issue", help="Issue description")
-    p_analyze.add_argument("--top", type=int, default=12)
+    p_analyze.add_argument("issue", help="Issue description (ex. : \"Le token se vide après refresh\")")
+    p_analyze.add_argument(
+        "--top",
+        type=_bounded_int(1, 200, "--top"),
+        default=12,
+        metavar="N",
+        help="Number of context files (default: 12, ex. : 12)",
+    )
     p_analyze.add_argument(
         "--max-tool-turns",
-        type=int,
+        type=_bounded_int(1, 20, "--max-tool-turns"),
         default=3,
-        help="Max Pass 2 indexed tool-calling turns (default: 3)",
+        help="Max Pass 2 indexed tool-calling turns (default: 3, ex. : 3)",
     )
 
     p_bench = sub.add_parser("benchmark", help="Run Recall@K benchmark on real commits")
-    p_bench.add_argument("--limit", type=int, default=40)
+    p_bench.add_argument(
+        "--limit",
+        type=_bounded_int(1, 10000, "--limit"),
+        default=40,
+        metavar="N",
+        help="Max commits to evaluate (default: 40, ex. : 40)",
+    )
 
     p_cmp = sub.add_parser(
         "compare",
         help="Compare indexed (iacorrect) vs unindexed OpenCode-style agent",
     )
-    p_cmp.add_argument("--max-turns", type=int, default=12)
+    p_cmp.add_argument(
+        "--max-turns",
+        type=_bounded_int(1, 100, "--max-turns"),
+        default=12,
+        metavar="N",
+        help="Max agent turns (default: 12, ex. : 12)",
+    )
 
     p_comp = sub.add_parser(
         "completion",
@@ -309,14 +414,21 @@ def main() -> None:
 
     args = parser.parse_args()
 
-    if args.command in ("index", "stats", "search", "analyze"):
-        need_ws = bool(args.project or args.all_projects or args.with_deps)
-        ws = _load_workspace(args.config, need_ws=need_ws)
-    else:
-        ws = None
-
     try:
+        _validate_target_paths(args)
+        if args.command in ("index", "stats", "search", "analyze"):
+            need_ws = bool(args.project or args.all_projects or args.with_deps)
+            ws = _load_workspace(args.config, need_ws=need_ws)
+        else:
+            ws = None
         _dispatch(parser, args, ws)
+    except tomllib.TOMLDecodeError as exc:
+        print(
+            f"\n[IaCorrect] Configuration TOML invalide : {exc}\n"
+            "  Vérifiez la syntaxe du fichier iacorrect.toml (ex. : sections [projects.NOM]).",
+            file=sys.stderr,
+        )
+        sys.exit(1)
     except MemoryLimitExceeded as exc:
         print(f"\n[IaCorrect MEMORY GUARD] Opération interrompue : {exc}", file=sys.stderr)
         sys.exit(137)
