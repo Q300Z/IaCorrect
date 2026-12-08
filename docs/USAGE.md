@@ -329,6 +329,11 @@ les modes (`--mode`) et les noms de projets de `iacorrect.toml` (`--project`).
 - **Voisins vectoriels inévitables** : la recherche *nearest-neighbor* retourne
   toujours un voisin, même hors périmètre — d'où le garde-fou de pertinence (§3 :
   `sim=` affiché, avertissement automatique, `--min-sim`).
+- **Preuve lexicale partielle** : une requête dont un terme matche authentiquement
+  du code (ex. « Active Directory » → classes Azure AD de scribejava, preuves FTS
+  réelles) ne déclenche pas l'alerte même si l'autre moitié de la requête est hors
+  périmètre (ex. « LDAP »). Le garde-fou évalue la meilleure preuve par fichier,
+  pas la requête entière : le recoupement final revient à l'agent.
 
 ### Bonnes pratiques
 

@@ -55,10 +55,14 @@ function resolveRoot(context: unknown): string {
   for (const candidate of candidates) {
     if (hasProjectMarker(candidate)) return candidate;
   }
-  // 2) Otherwise walk up from the working directory (Code Mode may report the home dir).
+  // 2) Explicit escape hatch: IACORRECT_ROOT (honored by the CLI too) wins over
+  //    cwd guessing — useful for headless / Code-Mode contexts without worktree info.
+  const envRoot = process.env.IACORRECT_ROOT;
+  if (envRoot && envRoot.length > 0) return path.resolve(envRoot);
+  // 3) Otherwise walk up from the working directory (Code Mode may report the home dir).
   const found = findProjectRootNear(process.cwd());
   if (found) return found;
-  // 3) Last resort: first candidate (the CLI now fails with an explicit "Index introuvable").
+  // 4) Last resort: first candidate (the CLI now fails with an explicit "Index introuvable").
   return candidates[0] ?? process.cwd();
 }
 
