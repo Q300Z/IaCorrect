@@ -19,6 +19,14 @@ model = "jinaai/jina-embeddings-v2-base-code"
 # Each project gets an isolated SQLite database: <data_dir>/<project>.db
 data_dir = "./data"
 
+[memory]
+# Protections anti-OOM (MemoryGuard) et streaming par lots
+# max_ram_mb = 4096
+max_ram_percent = 70.0
+min_free_ram_mb = 1024
+embed_batch_size = 16
+index_batch_files = 100
+
 # -----------------------------------------------------------------------------
 # Example 1: Legacy SVN monolith (Java / JSP / XML / SQL)
 # -----------------------------------------------------------------------------

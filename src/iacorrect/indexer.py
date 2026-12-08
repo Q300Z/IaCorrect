@@ -23,6 +23,7 @@ from iacorrect.extractors import (
     supported_extensions,
 )
 from iacorrect.llm import LLMClient
+from iacorrect.memory_guard import MemoryGuard
 from iacorrect.protocols import EmbedderProtocol, LLMClientProtocol
 from iacorrect.vcs import detect_vcs
 
@@ -240,10 +241,13 @@ def index_repository(
     max_summaries: int = 60,
     embedder: EmbedderProtocol | None = None,
     llm: LLMClientProtocol | None = None,
+    memory_guard: MemoryGuard | None = None,
 ) -> dict:
     """Index or incrementally update the repository in SQLite."""
     vcs = detect_vcs(settings.repo_dir)
     head_rev = vcs.head_revision()
+    if memory_guard is not None:
+        memory_guard.check_now("index start")
 
     active_embedder: EmbedderProtocol = (
         embedder if embedder is not None else Embedder(settings.embedding_model, settings.cache_dir)
@@ -361,70 +365,10 @@ def index_repository(
                 len(deleted_paths),
             )
 
-    # Extract AST / metadata & reuse unchanged symbol embeddings
-    extractions: list[FileExtraction] = []
-    cached_vecs_by_file: dict[str, dict[str, bytes]] = {}
-
-    for rel_path in sorted(candidate_paths):
-        ext = extract_file(settings.repo_dir, rel_path)
-        if ext is None:
-            continue
-        existing = conn.execute(
-            "SELECT content_hash FROM files WHERE path = ?", (rel_path,)
-        ).fetchone()
-        if existing and existing["content_hash"] == ext.content_hash and not full:
-            continue
-
-        cached: dict[str, bytes] = {}
-        for vr in conn.execute(
-            """
-            SELECT m.content_hash, v.embedding
-            FROM vec_item_map m
-            JOIN vec_symbols v ON v.item_id = m.item_id
-            WHERE m.file_path = ? AND m.item_type = 'symbol'
-            """,
-            (rel_path,),
-        ):
-            cached[vr["content_hash"]] = vr["embedding"]
-        cached_vecs_by_file[rel_path] = cached
-        extractions.append(ext)
-
-    # Compute embeddings and VCS co-change logs OUTSIDE the SQLite write transaction!
-    texts_to_embed: list[str] = []
-    embed_targets: list[tuple[int, int]] = []
-    reused_count = 0
-
-    for ext_idx, ext in enumerate(extractions):
-        cached = cached_vecs_by_file.get(ext.path, {})
-        for sym_idx, sym in enumerate(ext.symbols):
-            if sym.content_hash in cached:
-                reused_count += 1
-            else:
-                texts_to_embed.append(_build_symbol_embed_text(ext, sym))
-                embed_targets.append((ext_idx, sym_idx))
-
-    computed_vecs: dict[tuple[int, int], bytes] = {}
-    if texts_to_embed:
-        logger.info(
-            "Computing %d symbol embeddings (reused %d)...",
-            len(texts_to_embed),
-            reused_count,
-        )
-        vectors = active_embedder.embed_passages(texts_to_embed, batch_size=64)
-        for target, vec in zip(embed_targets, vectors, strict=True):
-            computed_vecs[target] = pack_vector(vec)
-
-    cochange_commits: list[list[str]] = []
-    if last_rev != head_rev:
-        cochange_commits = vcs.cochange_commits(
-            last_rev, head_rev, max_files=settings.max_cochange_files
-        )
-
-    # Atomic write to SQLite
+    # Stream extraction, embedding, and SQLite writes in bounded file batches
     now_iso = datetime.now(UTC).isoformat()
-    co_pairs = 0
     actually_deleted = 0
-    if deleted_paths or extractions or last_rev != head_rev or current_dirty != prev_dirty:
+    if deleted_paths:
         with conn:
             for dpath in sorted(deleted_paths):
                 exists_row = conn.execute("SELECT 1 FROM files WHERE path = ?", (dpath,)).fetchone()
@@ -433,6 +377,76 @@ def index_repository(
                     conn.execute("DELETE FROM files WHERE path = ?", (dpath,))
                     actually_deleted += 1
 
+    sorted_candidates = sorted(candidate_paths)
+    batch_files = max(1, settings.index_batch_files)
+    embed_bs = max(1, settings.embed_batch_size)
+    total_upserted = 0
+    total_embedded = 0
+    total_reused = 0
+
+    for start_idx in range(0, len(sorted_candidates), batch_files):
+        if memory_guard is not None:
+            memory_guard.check_now("index batch extract")
+
+        batch_paths = sorted_candidates[start_idx : start_idx + batch_files]
+        extractions: list[FileExtraction] = []
+        cached_vecs_by_file: dict[str, dict[str, bytes]] = {}
+
+        for rel_path in batch_paths:
+            ext = extract_file(settings.repo_dir, rel_path)
+            if ext is None:
+                continue
+            existing = conn.execute(
+                "SELECT content_hash FROM files WHERE path = ?", (rel_path,)
+            ).fetchone()
+            if existing and existing["content_hash"] == ext.content_hash and not full:
+                continue
+
+            cached: dict[str, bytes] = {}
+            for vr in conn.execute(
+                """
+                SELECT m.content_hash, v.embedding
+                FROM vec_item_map m
+                JOIN vec_symbols v ON v.item_id = m.item_id
+                WHERE m.file_path = ? AND m.item_type = 'symbol'
+                """,
+                (rel_path,),
+            ):
+                cached[vr["content_hash"]] = vr["embedding"]
+            cached_vecs_by_file[rel_path] = cached
+            extractions.append(ext)
+
+        if not extractions:
+            continue
+
+        texts_to_embed: list[str] = []
+        embed_targets: list[tuple[int, int]] = []
+        batch_reused = 0
+
+        for ext_idx, ext in enumerate(extractions):
+            cached = cached_vecs_by_file.get(ext.path, {})
+            for sym_idx, sym in enumerate(ext.symbols):
+                if sym.content_hash in cached:
+                    batch_reused += 1
+                else:
+                    texts_to_embed.append(_build_symbol_embed_text(ext, sym))
+                    embed_targets.append((ext_idx, sym_idx))
+
+        computed_vecs: dict[tuple[int, int], bytes] = {}
+        if texts_to_embed:
+            logger.info(
+                "Computing %d symbol embeddings (reused %d)...",
+                len(texts_to_embed),
+                batch_reused,
+            )
+            vectors = active_embedder.embed_passages(texts_to_embed, batch_size=embed_bs)
+            for target, vec in zip(embed_targets, vectors, strict=True):
+                computed_vecs[target] = pack_vector(vec)
+
+        if memory_guard is not None:
+            memory_guard.check_now("index batch write")
+
+        with conn:
             for ext_idx, ext in enumerate(extractions):
                 _delete_file_data(conn, ext.path, purge_cochanges=False)
                 conn.execute(
@@ -559,6 +573,19 @@ def index_repository(
                             (item_id, vec_blob, str(sym_id), ext.path),
                         )
 
+        total_upserted += len(extractions)
+        total_embedded += len(texts_to_embed)
+        total_reused += batch_reused
+
+    cochange_commits: list[list[str]] = []
+    if last_rev != head_rev:
+        cochange_commits = vcs.cochange_commits(
+            last_rev, head_rev, max_files=settings.max_cochange_files
+        )
+
+    co_pairs = 0
+    if deleted_paths or total_upserted or last_rev != head_rev or current_dirty != prev_dirty:
+        with conn:
             if cochange_commits:
                 co_pairs = _apply_co_changes(conn, cochange_commits, settings.max_cochange_files)
 
@@ -584,16 +611,17 @@ def index_repository(
             active_embedder,
             max_summaries=max_summaries,
             llm=llm,
+            memory_guard=memory_guard,
         )
 
     stats = get_stats(conn)
     conn.close()
     return {
         "head_commit": head_rev,
-        "upserted_files": len(extractions),
+        "upserted_files": total_upserted,
         "deleted_files": actually_deleted,
-        "embedded_symbols": len(texts_to_embed),
-        "reused_symbols": reused_count,
+        "embedded_symbols": total_embedded,
+        "reused_symbols": total_reused,
         "cochange_pairs_updated": co_pairs,
         "summaries_generated": summaries_generated,
         "stats": stats,
@@ -606,6 +634,7 @@ def _generate_class_summaries(
     embedder: EmbedderProtocol,
     max_summaries: int = 60,
     llm: LLMClientProtocol | None = None,
+    memory_guard: MemoryGuard | None = None,
 ) -> int:
     """Generate concise business+technical summaries balanced across all modules."""
     own_llm: LLMClient | None = None
@@ -720,6 +749,8 @@ def _generate_class_summaries(
                 batch_items.append(_call_one(t))
                 generated += 1
                 if len(batch_items) >= 10:
+                    if memory_guard is not None:
+                        memory_guard.check_now("summarize batch")
                     _flush_summaries(conn, embedder, batch_items)
                     batch_items.clear()
                     logger.info("  Summarized %d/%d files...", generated, len(tasks))
@@ -730,11 +761,15 @@ def _generate_class_summaries(
                     batch_items.append(fut.result())
                     generated += 1
                     if len(batch_items) >= 10:
+                        if memory_guard is not None:
+                            memory_guard.check_now("summarize batch")
                         _flush_summaries(conn, embedder, batch_items)
                         batch_items.clear()
                         logger.info("  Summarized %d/%d files...", generated, len(tasks))
 
         if batch_items:
+            if memory_guard is not None:
+                memory_guard.check_now("summarize batch")
             _flush_summaries(conn, embedder, batch_items)
 
         return generated

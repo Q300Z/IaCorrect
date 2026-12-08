@@ -15,6 +15,7 @@ from iacorrect.config import Settings, WorkspaceConfig
 from iacorrect.db import connect
 from iacorrect.embeddings import Embedder
 from iacorrect.indexer import get_stats, index_repository
+from iacorrect.memory_guard import MemoryGuard, MemoryLimitExceeded
 from iacorrect.retriever import HybridRetriever
 from iacorrect.workspace import WorkspaceRetriever
 
@@ -43,6 +44,14 @@ def _resolve_settings(
     if db is not None:
         settings.db_path = db.expanduser().resolve()
     return settings
+
+
+def _apply_memory_overrides(s: Settings, args: argparse.Namespace) -> Settings:
+    if getattr(args, "max_ram_mb", None) is not None:
+        s.max_ram_mb = max(64, int(args.max_ram_mb))
+    if getattr(args, "min_free_ram_mb", None) is not None:
+        s.min_free_ram_mb = max(0, int(args.min_free_ram_mb))
+    return s
 
 
 def _confirm_summarize_parallel(model: str, base_url: str, workers: int) -> bool:
@@ -89,6 +98,18 @@ def main() -> None:
     common.add_argument("--llm-model", default=None, help="Override LLM model for analysis")
     common.add_argument(
         "--embedding-model", default=None, help="Override fastembed embedding model"
+    )
+    common.add_argument(
+        "--max-ram-mb",
+        type=int,
+        default=None,
+        help="Max process RSS in MiB before MemoryGuard aborts/kills (default: 70%% of host RAM)",
+    )
+    common.add_argument(
+        "--min-free-ram-mb",
+        type=int,
+        default=None,
+        help="Minimum free host RAM in MiB to preserve (default: 1024)",
     )
 
     parser = argparse.ArgumentParser(
@@ -177,6 +198,18 @@ def main() -> None:
     else:
         ws = None
 
+    try:
+        _dispatch(parser, args, ws)
+    except MemoryLimitExceeded as exc:
+        print(f"\n[IaCorrect MEMORY GUARD] Opération interrompue : {exc}", file=sys.stderr)
+        sys.exit(137)
+
+
+def _dispatch(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+    ws: WorkspaceConfig | None,
+) -> None:
     if args.command == "index":
         if args.summarize and not args.yes:
             ref_settings = (
@@ -209,29 +242,45 @@ def main() -> None:
                 s.summary_workers = max(1, args.workers)
             if getattr(args, "max_cochange_files", None) is not None:
                 s.max_cochange_files = max(2, args.max_cochange_files)
-            return s
+            return _apply_memory_overrides(s, args)
 
         if args.all_projects:
             if ws is None:
                 parser.error("--all requires --config or iacorrect.toml in current directory")
             results = {}
-            for pname in ws.projects:
-                s = _apply_overrides(ws.settings_for_project(pname))
-                results[pname] = index_repository(
+            embedders: dict[tuple[str, Path], Embedder] = {}
+            guard_settings = _apply_overrides(
+                ws.settings_for_project(next(iter(ws.projects)))
+                if ws.projects
+                else Settings.from_toml()
+            )
+            with MemoryGuard.from_settings(guard_settings, hard_kill=True) as guard:
+                for pname in ws.projects:
+                    s = _apply_overrides(ws.settings_for_project(pname))
+                    key = (s.embedding_model, s.cache_dir)
+                    shared_embedder = embedders.get(key)
+                    if shared_embedder is None:
+                        shared_embedder = Embedder(s.embedding_model, s.cache_dir)
+                        embedders[key] = shared_embedder
+                    results[pname] = index_repository(
+                        s,
+                        full=args.full,
+                        summarize=args.summarize,
+                        max_summaries=args.max_summaries,
+                        embedder=shared_embedder,
+                        memory_guard=guard,
+                    )
+            print(json.dumps(results, indent=2, ensure_ascii=False))
+        else:
+            s = _apply_overrides(_resolve_settings(ws, args.project, args.repo, args.db))
+            with MemoryGuard.from_settings(s, hard_kill=True) as guard:
+                res = index_repository(
                     s,
                     full=args.full,
                     summarize=args.summarize,
                     max_summaries=args.max_summaries,
+                    memory_guard=guard,
                 )
-            print(json.dumps(results, indent=2, ensure_ascii=False))
-        else:
-            s = _apply_overrides(_resolve_settings(ws, args.project, args.repo, args.db))
-            res = index_repository(
-                s,
-                full=args.full,
-                summarize=args.summarize,
-                max_summaries=args.max_summaries,
-            )
             print(json.dumps(res, indent=2, ensure_ascii=False))
 
     elif args.command == "stats":
@@ -256,30 +305,31 @@ def main() -> None:
                 conn.close()
 
     elif args.command == "search":
-        s = _resolve_settings(ws, args.project, args.repo, args.db)
-        embedder = Embedder(s.embedding_model, s.cache_dir)
-        if ws is not None and args.project and args.with_deps:
-            with WorkspaceRetriever(ws, args.project, embedder) as retriever:
-                hits = retriever.search_files(
-                    lexical_query=args.query,
-                    semantic_query=args.query,
-                    mode=args.mode,
-                    top_k=args.top,
-                    include_tests=args.include_tests,
-                )
-        else:
-            conn = connect(s.db_path, read_only=True)
-            try:
-                retriever_single = HybridRetriever(conn, embedder)
-                hits = retriever_single.search_files(
-                    lexical_query=args.query,
-                    semantic_query=args.query,
-                    mode=args.mode,
-                    top_k=args.top,
-                    include_tests=args.include_tests,
-                )
-            finally:
-                conn.close()
+        s = _apply_memory_overrides(_resolve_settings(ws, args.project, args.repo, args.db), args)
+        with MemoryGuard.from_settings(s, hard_kill=True):
+            embedder = Embedder(s.embedding_model, s.cache_dir)
+            if ws is not None and args.project and args.with_deps:
+                with WorkspaceRetriever(ws, args.project, embedder) as retriever:
+                    hits = retriever.search_files(
+                        lexical_query=args.query,
+                        semantic_query=args.query,
+                        mode=args.mode,
+                        top_k=args.top,
+                        include_tests=args.include_tests,
+                    )
+            else:
+                conn = connect(s.db_path, read_only=True)
+                try:
+                    retriever_single = HybridRetriever(conn, embedder)
+                    hits = retriever_single.search_files(
+                        lexical_query=args.query,
+                        semantic_query=args.query,
+                        mode=args.mode,
+                        top_k=args.top,
+                        include_tests=args.include_tests,
+                    )
+                finally:
+                    conn.close()
 
         for i, h in enumerate(hits, start=1):
             proj_tag = f"[{h.project}] " if h.project else ""
@@ -288,24 +338,32 @@ def main() -> None:
             )
 
     elif args.command == "analyze":
-        s = _resolve_settings(ws, args.project, args.repo, args.db)
+        s = _apply_memory_overrides(_resolve_settings(ws, args.project, args.repo, args.db), args)
         if args.llm_url:
             s.llm_base_url = args.llm_url
         if args.llm_model:
             s.llm_model = args.llm_model
         if args.embedding_model:
             s.embedding_model = args.embedding_model
-        if ws is not None and args.project and args.with_deps:
-            res = analyze_issue(
-                args.issue,
-                s,
-                top_k=args.top,
-                max_tool_turns=args.max_tool_turns,
-                workspace=ws,
-                project_name=args.project,
-            )
-        else:
-            res = analyze_issue(args.issue, s, top_k=args.top)
+        with MemoryGuard.from_settings(s, hard_kill=True) as guard:
+            if ws is not None and args.project and args.with_deps:
+                res = analyze_issue(
+                    args.issue,
+                    s,
+                    top_k=args.top,
+                    max_tool_turns=args.max_tool_turns,
+                    workspace=ws,
+                    project_name=args.project,
+                    memory_guard=guard,
+                )
+            else:
+                res = analyze_issue(
+                    args.issue,
+                    s,
+                    top_k=args.top,
+                    max_tool_turns=args.max_tool_turns,
+                    memory_guard=guard,
+                )
         print("=== PASS 1 (LLM Query Plan) ===")
         print(json.dumps(res["pass1"], indent=2, ensure_ascii=False))
         print("\n=== CANDIDATES ===")

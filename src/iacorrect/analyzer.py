@@ -13,6 +13,7 @@ from iacorrect.db import build_fts_query, connect
 from iacorrect.embeddings import Embedder
 from iacorrect.fs_tools import read_source_slice, safe_resolve
 from iacorrect.llm import LLMClient, UsageAccumulator
+from iacorrect.memory_guard import MemoryGuard
 from iacorrect.protocols import EmbedderProtocol, LLMClientProtocol
 from iacorrect.retriever import HybridRetriever, RetrievalHit
 from iacorrect.workspace import WorkspaceRetriever
@@ -302,10 +303,13 @@ def analyze_issue(
     project_name: str | None = None,
     embedder: EmbedderProtocol | None = None,
     llm: LLMClientProtocol | None = None,
+    memory_guard: MemoryGuard | None = None,
 ) -> dict:
     """Pass 1 (Repo Map -> JSON) -> Hybrid Retrieval -> Fresh Read + Skeletons -> Pass 2 (bounded tools)."""
     t0 = time.perf_counter()
     usage = UsageAccumulator()
+    if memory_guard is not None:
+        memory_guard.check_now("analyze start")
 
     active_embedder: EmbedderProtocol = (
         embedder if embedder is not None else Embedder(settings.embedding_model, settings.cache_dir)
@@ -523,6 +527,8 @@ def analyze_issue(
             + "\n\n## Extraits de code frais & squelettes\n"
             + "\n\n".join(snippets)
         )
+        if memory_guard is not None:
+            memory_guard.check_now("analyze pass2")
 
         messages: list[dict] = [
             {"role": "system", "content": pass2_system},

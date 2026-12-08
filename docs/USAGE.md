@@ -28,6 +28,7 @@ Options globales disponibles sur `index`, `stats`, `search` et `analyze` :
 - `--db <chemin>` : surcharge ponctuelle du fichier SQLite.
 - `--llm-url <url>` / `--llm-model <modèle>` / `--embedding-model <modèle>` : surcharge ponctuelle du LLM principal et du modèle d'embedding.
 - `--summary-url <url>` / `--summary-model <modèle>` / `--workers <N>` : surcharge du modèle léger et du parallélisme pour `--summarize`.
+- `--max-ram-mb <MiB>` / `--min-free-ram-mb <MiB>` : plafonds RAM du watchdog `MemoryGuard` (tue le processus avant qu'il sature la mémoire du PC).
 
 ---
 

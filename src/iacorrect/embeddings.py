@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import struct
 from pathlib import Path
 
@@ -16,10 +17,11 @@ def pack_vector(vec: list[float]) -> bytes:
 class Embedder:
     """Wrapper around fastembed.TextEmbedding with automatic e5 prefixing and dim detection."""
 
-    def __init__(self, model_name: str, cache_dir: Path) -> None:
+    def __init__(self, model_name: str, cache_dir: Path, threads: int | None = None) -> None:
         self.model_name = model_name
         self.cache_dir = cache_dir
         self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self._threads = threads if threads is not None else min(4, os.cpu_count() or 2)
         self._is_e5 = "e5" in model_name.lower()
         self._model: TextEmbedding | None = None
         self._dim: int | None = None
@@ -29,6 +31,7 @@ class Embedder:
             self._model = TextEmbedding(
                 model_name=self.model_name,
                 cache_dir=str(self.cache_dir),
+                threads=self._threads,
             )
         return self._model
 
@@ -43,7 +46,7 @@ class Embedder:
                 self._dim = len(self.embed_query("dimension check"))
         return self._dim
 
-    def embed_passages(self, texts: list[str], batch_size: int = 64) -> list[list[float]]:
+    def embed_passages(self, texts: list[str], batch_size: int = 16) -> list[list[float]]:
         """Embed document/symbol passages in batches."""
         if not texts:
             return []

@@ -35,6 +35,22 @@ def _default_project_root() -> Path:
     return Path(raw).expanduser().resolve() if raw else Path.cwd().resolve()
 
 
+def _default_cache_dir() -> Path:
+    env_cache = os.getenv("IACORRECT_CACHE_DIR")
+    if env_cache:
+        return Path(env_cache).expanduser().resolve()
+    xdg_cache = os.getenv("XDG_CACHE_HOME")
+    base_cache = Path(xdg_cache) if xdg_cache else Path.home() / ".cache"
+    return (base_cache / "iacorrect" / "fastembed").expanduser().resolve()
+
+
+def _env_int(name: str, default: int | None) -> int | None:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    return int(raw)
+
+
 @dataclass
 class Settings:
     """Central configuration for indexing, retrieval, and LLM analysis."""
@@ -66,6 +82,19 @@ class Settings:
     embedding_dim: int = 768
     max_file_bytes: int = 1_000_000
     max_cochange_files: int = 15
+    max_ram_mb: int | None = field(default_factory=lambda: _env_int("IACORRECT_MAX_RAM_MB", None))
+    max_ram_percent: float = field(
+        default_factory=lambda: float(os.getenv("IACORRECT_MAX_RAM_PERCENT", "70.0"))
+    )
+    min_free_ram_mb: int = field(
+        default_factory=lambda: int(os.getenv("IACORRECT_MIN_FREE_RAM_MB", "1024"))
+    )
+    embed_batch_size: int = field(
+        default_factory=lambda: max(1, int(os.getenv("IACORRECT_EMBED_BATCH_SIZE", "16")))
+    )
+    index_batch_files: int = field(
+        default_factory=lambda: max(1, int(os.getenv("IACORRECT_INDEX_BATCH_FILES", "100")))
+    )
 
     excluded_dirs: frozenset[str] = frozenset(
         {
@@ -132,12 +161,7 @@ class Settings:
         self.db_path = Path(self.db_path).expanduser().resolve()
 
         if self.cache_dir is None:
-            env_cache = os.getenv("IACORRECT_CACHE_DIR")
-            xdg_cache = os.getenv("XDG_CACHE_HOME")
-            base_cache = Path(xdg_cache) if xdg_cache else Path.home() / ".cache"
-            self.cache_dir = (
-                Path(env_cache) if env_cache else base_cache / "iacorrect" / "fastembed"
-            )
+            self.cache_dir = _default_cache_dir()
         self.cache_dir = Path(self.cache_dir).expanduser().resolve()
 
     @classmethod
@@ -164,6 +188,11 @@ class Settings:
                 summary_llm_model=ws.summary_llm_model,
                 summary_workers=ws.summary_workers,
                 embedding_model=ws.embedding_model,
+                max_ram_mb=ws.max_ram_mb,
+                max_ram_percent=ws.max_ram_percent,
+                min_free_ram_mb=ws.min_free_ram_mb,
+                embed_batch_size=ws.embed_batch_size,
+                index_batch_files=ws.index_batch_files,
             )
         return cls()
 
@@ -193,6 +222,11 @@ class WorkspaceConfig:
     summary_llm_base_url: str = "http://localhost:11434/v1"
     summary_llm_model: str = "qwen2.5-coder:7b"
     summary_workers: int = 4
+    max_ram_mb: int | None = None
+    max_ram_percent: float = 70.0
+    min_free_ram_mb: int = 1024
+    embed_batch_size: int = 16
+    index_batch_files: int = 100
     projects: dict[str, ProjectConfig] = field(default_factory=dict)
 
     @classmethod
@@ -206,6 +240,7 @@ class WorkspaceConfig:
         llm_sec = data.get("llm") or {}
         emb_sec = data.get("embeddings") or {}
         storage_sec = data.get("storage") or {}
+        mem_sec = data.get("memory") or {}
 
         raw_data_dir = storage_sec.get("data_dir") or "./data"
         data_dir = Path(raw_data_dir).expanduser()
@@ -222,7 +257,7 @@ class WorkspaceConfig:
             else:
                 cache_dir = cache_dir.resolve()
         else:
-            cache_dir = (root_dir / ".cache" / "fastembed").resolve()
+            cache_dir = _default_cache_dir()
 
         llm_base_url = str(
             llm_sec.get("base_url") or os.getenv("LLM_BASE_URL", "http://localhost:11434/v1")
@@ -238,6 +273,36 @@ class WorkspaceConfig:
         embedding_model = str(
             emb_sec.get("model")
             or os.getenv("EMBEDDING_MODEL", "jinaai/jina-embeddings-v2-base-code")
+        )
+        raw_max_ram = mem_sec.get("max_ram_mb")
+        max_ram_mb = (
+            int(raw_max_ram) if raw_max_ram is not None else _env_int("IACORRECT_MAX_RAM_MB", None)
+        )
+        max_ram_percent = float(
+            mem_sec.get("max_ram_percent")
+            if mem_sec.get("max_ram_percent") is not None
+            else os.getenv("IACORRECT_MAX_RAM_PERCENT", "70.0")
+        )
+        min_free_ram_mb = int(
+            mem_sec.get("min_free_ram_mb")
+            if mem_sec.get("min_free_ram_mb") is not None
+            else os.getenv("IACORRECT_MIN_FREE_RAM_MB", "1024")
+        )
+        embed_batch_size = max(
+            1,
+            int(
+                mem_sec.get("embed_batch_size")
+                if mem_sec.get("embed_batch_size") is not None
+                else os.getenv("IACORRECT_EMBED_BATCH_SIZE", "16")
+            ),
+        )
+        index_batch_files = max(
+            1,
+            int(
+                mem_sec.get("index_batch_files")
+                if mem_sec.get("index_batch_files") is not None
+                else os.getenv("IACORRECT_INDEX_BATCH_FILES", "100")
+            ),
         )
 
         projects: dict[str, ProjectConfig] = {}
@@ -273,6 +338,11 @@ class WorkspaceConfig:
             summary_llm_model=summary_llm_model,
             summary_workers=summary_workers,
             embedding_model=embedding_model,
+            max_ram_mb=max_ram_mb,
+            max_ram_percent=max_ram_percent,
+            min_free_ram_mb=min_free_ram_mb,
+            embed_batch_size=embed_batch_size,
+            index_batch_files=index_batch_files,
             projects=projects,
         )
 
@@ -319,4 +389,9 @@ class WorkspaceConfig:
             summary_llm_model=self.summary_llm_model,
             summary_workers=self.summary_workers,
             embedding_model=self.embedding_model,
+            max_ram_mb=self.max_ram_mb,
+            max_ram_percent=self.max_ram_percent,
+            min_free_ram_mb=self.min_free_ram_mb,
+            embed_batch_size=self.embed_batch_size,
+            index_batch_files=self.index_batch_files,
         )
