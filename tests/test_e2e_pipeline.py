@@ -234,6 +234,11 @@ class TestE2EPipeline(unittest.TestCase):
             _git(repo, "config", "user.name", "E2E")
 
             _create_sample_repo(repo)
+            (repo / ".gitignore").write_text("generated/\n*.gen.java\n", encoding="utf-8")
+            (repo / "generated").mkdir(parents=True)
+            (repo / "generated/IgnoredGen.java").write_text(
+                "package gen; public class IgnoredGen {}", encoding="utf-8"
+            )
             _git(repo, "add", ".")
             _git(repo, "commit", "-m", "feat: initial multi-language oauth token demo")
 

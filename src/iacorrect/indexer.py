@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import fnmatch
 import itertools
 import json
 import logging
 import os
 import sqlite3
+import subprocess
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,7 +29,33 @@ from iacorrect.vcs import detect_vcs
 logger = logging.getLogger(__name__)
 
 
-def _is_supported_file(rel_path: str, settings: Settings) -> bool:
+def _is_git_ignored(repo_dir: Path, rel_path: str) -> bool:
+    """Check whether rel_path is ignored by .gitignore (via git check-ignore or fnmatch fallback)."""
+    if (repo_dir / ".git").exists():
+        res = subprocess.run(
+            ["git", "-C", str(repo_dir), "check-ignore", "-q", "--", rel_path],
+            capture_output=True,
+        )
+        return res.returncode == 0
+    gi = repo_dir / ".gitignore"
+    if not gi.is_file():
+        return False
+    norm = rel_path.replace("\\", "/")
+    for raw in gi.read_text(encoding="utf-8", errors="replace").splitlines():
+        pat = raw.strip()
+        if not pat or pat.startswith("#") or pat.startswith("!"):
+            continue
+        pat_clean = pat.lstrip("/").rstrip("/")
+        if (
+            fnmatch.fnmatch(norm, pat_clean)
+            or fnmatch.fnmatch(Path(norm).name, pat_clean)
+            or norm.startswith(f"{pat_clean}/")
+        ):
+            return True
+    return False
+
+
+def _is_supported_file(rel_path: str, settings: Settings, check_gitignore: bool = True) -> bool:
     p = Path(rel_path)
     if any(part in settings.excluded_dirs for part in p.parts):
         return False
@@ -37,13 +65,38 @@ def _is_supported_file(rel_path: str, settings: Settings) -> bool:
     if name.endswith(supported_extensions()):
         full = settings.repo_dir / rel_path
         if full.is_file() and full.stat().st_size <= settings.max_file_bytes:
-            return True
+            return not (check_gitignore and _is_git_ignored(settings.repo_dir, rel_path))
     return False
 
 
 def _walk_repo(settings: Settings) -> list[str]:
-    """Walk repository pruning excluded directories in-place."""
-    files: list[str] = []
+    """Walk repository respecting .gitignore and pruning excluded directories."""
+    if (settings.repo_dir / ".git").exists():
+        out = subprocess.run(
+            [
+                "git",
+                "-c",
+                "core.quotePath=false",
+                "-C",
+                str(settings.repo_dir),
+                "ls-files",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        files = [
+            line.strip()
+            for line in out.splitlines()
+            if line.strip() and _is_supported_file(line.strip(), settings, check_gitignore=False)
+        ]
+        files.sort()
+        return files
+
+    files = []
     root_str = str(settings.repo_dir)
     exts = supported_extensions()
 
@@ -59,6 +112,8 @@ def _walk_repo(settings: Settings) -> list[str]:
             if full.stat().st_size > settings.max_file_bytes:
                 continue
             rel = full.relative_to(settings.repo_dir).as_posix()
+            if _is_git_ignored(settings.repo_dir, rel):
+                continue
             files.append(rel)
     files.sort()
     return files
