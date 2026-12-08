@@ -417,6 +417,7 @@ public class TokenService {
             self.assertEqual(res1["upserted_files"], 2)
             self.assertEqual(res1["deleted_files"], 0)
             self.assertEqual(res1["summaries_generated"], 2)
+            self.assertEqual(res1["summaries_eligible_remaining"], 0)
 
             conn = connect(settings.db_path, read_only=True)
             paths = {r["path"] for r in conn.execute("SELECT path FROM files")}

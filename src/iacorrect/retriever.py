@@ -50,7 +50,7 @@ class HybridRetriever:
             SELECT s.file_path, s.name, f.package_name
             FROM symbols s
             JOIN files f ON f.path = s.file_path
-            WHERE s.symbol_type = 'class'
+            WHERE s.symbol_type IN ('class', 'vue_component', 'js_class', 'py_class')
             """
         ):
             fp = r["file_path"]

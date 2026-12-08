@@ -20,6 +20,11 @@ _TEMPLATE_BLOCK_RE = re.compile(r"<template\b[^>]*>(.*)</template>", re.DOTALL |
 _VUE_MACRO_RE = re.compile(
     r"\b(defineProps|defineEmits|defineExpose|definePageMeta|defineModel|defineSlots)\b"
 )
+_VUE_MACRO_DECL_RE = re.compile(
+    r"^\s*(?:const\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*)?(defineProps|defineEmits|defineExpose|defineModel|defineSlots)\b[^\n]*",
+    re.M,
+)
+_SLOT_TAG_RE = re.compile(r'<slot\b(?:\s+[^>]*?\bname\s*=\s*["\']([^"\']+)["\'])?[^>]*>', re.I)
 _PASCAL_TAG_RE = re.compile(r"<([A-Z][A-Za-z0-9_]*)(?:\s|>|/>)")
 _ATTR_ROUTE_RE = re.compile(r'(?:\bto|\bhref|\baction)\s*=\s*["\']([^"\']+)["\']', re.I)
 _HEADING_RE = re.compile(r"<(?:h1|h2|h3|title)\b[^>]*>(.*?)</(?:h1|h2|h3|title)>", re.DOTALL | re.I)
@@ -60,6 +65,27 @@ class VueExtractor:
                 macro = macro_m.group(1)
                 if macro not in macros:
                     macros.append(macro)
+            for decl_m in _VUE_MACRO_DECL_RE.finditer(script_body):
+                abs_line = line_offset + script_body[: decl_m.start()].count("\n") + 1
+                if abs_line in seen_starts:
+                    continue
+                seen_starts.add(abs_line)
+                macro_name = decl_m.group(2)
+                var_name = decl_m.group(1) or macro_name
+                sig = decl_m.group(0).strip()[:260]
+                symbols.append(
+                    ExtractedSymbol(
+                        parent_name=component_name,
+                        name=var_name,
+                        symbol_type=f"vue_{macro_name.replace('define', '').lower()}",
+                        signature=sig,
+                        doc="",
+                        body_preview=sig,
+                        start_line=abs_line,
+                        end_line=abs_line,
+                        content_hash=sha256_text(sig),
+                    )
+                )
 
         child_components: list[str] = []
         routes: list[str] = [u.text for u in ui_strings if u.kind == "route"]
@@ -83,6 +109,23 @@ class VueExtractor:
                             target_type=tag,
                         )
                     )
+
+            for s_m in _SLOT_TAG_RE.finditer(tpl_body):
+                slot_name = s_m.group(1) or "default"
+                line = tpl_offset + tpl_body[: s_m.start()].count("\n") + 1
+                symbols.append(
+                    ExtractedSymbol(
+                        parent_name=component_name,
+                        name=f"slot:{slot_name}",
+                        symbol_type="vue_slot",
+                        signature=f'<slot name="{slot_name}">',
+                        doc="",
+                        body_preview=s_m.group(0)[:400],
+                        start_line=line,
+                        end_line=line,
+                        content_hash=sha256_text(s_m.group(0)),
+                    )
+                )
 
             for r_m in _ATTR_ROUTE_RE.finditer(tpl_body):
                 val = r_m.group(1).strip()

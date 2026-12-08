@@ -74,8 +74,29 @@ def _ensure_iacorrect_gitignored(repo_dir: Path, db_path: Path) -> None:
     gi.write_text(f"{existing}{prefix}.iacorrect/\n", encoding="utf-8")
 
 
-def _is_minified_js(full_path: Path) -> bool:
-    """Detect minified or generated JS bundles by inspecting line lengths in the first 32 KiB."""
+_VENDOR_PATH_MARKERS = (
+    "/draco/",
+    "/vendor/",
+    "/third_party/",
+    "/third-party/",
+    "/plugins/vendor/",
+)
+_GENERATED_JS_MARKERS = (
+    "wasmBinaryFile",
+    "draco_decoder",
+    "var Module=",
+    "var Module =",
+    "/* eslint-disable */",
+    "@generated",
+    "DO NOT EDIT",
+)
+
+
+def _is_minified_js(full_path: Path, rel_path: str = "") -> bool:
+    """Detect minified, vendorized, or generated JS bundles."""
+    norm = rel_path.replace("\\", "/").lower()
+    if any(marker in f"/{norm}" for marker in _VENDOR_PATH_MARKERS):
+        return True
     if not full_path.name.lower().endswith((".js", ".mjs", ".cjs")):
         return False
     try:
@@ -84,6 +105,8 @@ def _is_minified_js(full_path: Path) -> bool:
             sample = fh.read(32_768).decode("utf-8", errors="replace")
     except OSError:
         return False
+    if any(marker in sample[:2048] for marker in _GENERATED_JS_MARKERS):
+        return True
     lines = [line for line in sample.splitlines() if line]
     if not lines:
         return False
@@ -107,7 +130,7 @@ def _is_supported_file(rel_path: str, settings: Settings, check_gitignore: bool 
         if (
             full.is_file()
             and full.stat().st_size <= settings.max_file_bytes
-            and not _is_minified_js(full)
+            and not _is_minified_js(full, rel_path)
         ):
             return not (check_gitignore and _is_git_ignored(settings.repo_dir, rel_path))
     return False
@@ -155,9 +178,9 @@ def _walk_repo(settings: Settings) -> list[str]:
             if not low.endswith(exts):
                 continue
             full = Path(dirpath) / fname
-            if full.stat().st_size > settings.max_file_bytes or _is_minified_js(full):
-                continue
             rel = full.relative_to(settings.repo_dir).as_posix()
+            if full.stat().st_size > settings.max_file_bytes or _is_minified_js(full, rel):
+                continue
             if _is_git_ignored(settings.repo_dir, rel):
                 continue
             files.append(rel)
@@ -623,8 +646,9 @@ def index_repository(
                 )
 
     summaries_generated = 0
+    summaries_remaining = 0
     if summarize:
-        summaries_generated = _generate_class_summaries(
+        summaries_generated, summaries_remaining = _generate_class_summaries(
             conn,
             settings,
             active_embedder,
@@ -643,6 +667,7 @@ def index_repository(
         "reused_symbols": total_reused,
         "cochange_pairs_updated": co_pairs,
         "summaries_generated": summaries_generated,
+        "summaries_eligible_remaining": summaries_remaining,
         "stats": stats,
     }
 
@@ -654,7 +679,7 @@ def _generate_class_summaries(
     max_summaries: int = 60,
     llm: LLMClientProtocol | None = None,
     memory_guard: MemoryGuard | None = None,
-) -> int:
+) -> tuple[int, int]:
     """Generate concise business+technical summaries balanced across all modules."""
     own_llm: LLMClient | None = None
     active_llm: LLMClientProtocol
@@ -681,7 +706,7 @@ def _generate_class_summaries(
 
         if not rows:
             logger.info("No unsummarized code files remaining.")
-            return 0
+            return 0, 0
 
         by_module: dict[str, list[sqlite3.Row]] = {}
         for r in rows:
@@ -710,7 +735,9 @@ def _generate_class_summaries(
         system_prompt = (
             "You are a software architect. Summarize the business and technical role of this file "
             "in 2 to 3 concise sentences in English, preserving exact key technical terms, class names, "
-            "and protocol/API concepts. No bullet points, no markdown."
+            "and protocol/API concepts. Base your summary strictly on the provided imports, signatures, "
+            "and code snippets; never guess the domain from the project or file name if not shown. "
+            "No bullet points, no markdown."
         )
 
         tasks: list[tuple[str, str, str, list[str], str]] = []
@@ -718,9 +745,14 @@ def _generate_class_summaries(
             fpath = r["path"]
             pkg = r["package_name"] or ""
             skel = r["class_skeleton"] or ""
+            imp_rows = conn.execute(
+                "SELECT imported_symbol FROM file_imports WHERE file_path = ? LIMIT 15",
+                (fpath,),
+            ).fetchall()
+            imports_txt = ", ".join(ir["imported_symbol"] for ir in imp_rows)
             syms = conn.execute(
                 """
-                SELECT name, symbol_type, signature, doc, LENGTH(body_preview) AS blen
+                SELECT name, symbol_type, signature, doc, body_preview, LENGTH(body_preview) AS blen
                 FROM symbols
                 WHERE file_path = ? AND symbol_type != 'method_chunk'
                 ORDER BY
@@ -733,15 +765,20 @@ def _generate_class_summaries(
                 """,
                 (fpath,),
             ).fetchall()
-            sig_lines = [
-                f"- {s['signature'] or s['name']}"
-                + (f" // {s['doc'].splitlines()[0][:100]}" if s["doc"] else "")
-                for s in syms
-            ]
+            sig_lines = []
+            for s in syms:
+                line = f"- {s['signature'] or s['name']}"
+                if s["doc"]:
+                    line += f" // {s['doc'].splitlines()[0][:100]}"
+                if s["body_preview"]:
+                    snippet = " ".join(s["body_preview"].splitlines()[:4])[:220]
+                    line += f"\n  {snippet}"
+                sig_lines.append(line)
             user_prompt = (
                 f"File: {fpath}\nPackage: {pkg}\n"
+                + (f"Imports: {imports_txt}\n" if imports_txt else "")
                 + (f"Skeleton:\n{skel[:700]}\n" if skel else "")
-                + "Main methods:\n"
+                + "Main symbols & snippets:\n"
                 + "\n".join(sig_lines)
             )
             sym_names = [s["name"] for s in syms]
@@ -791,7 +828,8 @@ def _generate_class_summaries(
                 memory_guard.check_now("summarize batch")
             _flush_summaries(conn, embedder, batch_items)
 
-        return generated
+        remaining = max(0, len(rows) - generated)
+        return generated, remaining
     finally:
         if own_llm is not None and hasattr(own_llm, "close"):
             own_llm.close()

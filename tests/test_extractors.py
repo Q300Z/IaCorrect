@@ -17,6 +17,7 @@ from iacorrect.extractors.html_extractor import HtmlExtractor
 from iacorrect.extractors.java_extractor import JavaExtractor
 from iacorrect.extractors.js_extractor import JsExtractor
 from iacorrect.extractors.jsp_extractor import JspExtractor
+from iacorrect.extractors.python_extractor import PythonExtractor
 from iacorrect.extractors.sql_extractor import SqlExtractor
 from iacorrect.extractors.text_extractors import MarkdownExtractor, PropertiesExtractor
 from iacorrect.extractors.vue_extractor import VueExtractor
@@ -227,6 +228,7 @@ const saveClient = (data) => {
     <h1>Showroom Ergonomie</h1>
     <NuxtLink to="/admin/chairs">Catalogue</NuxtLink>
     <ChairViewer :model-id="activeId" />
+    <slot name="actions" />
   </header>
 </template>
 
@@ -235,6 +237,7 @@ import { ref } from 'vue'
 import { useChairStore } from '~/stores/chair'
 
 const props = defineProps<{ activeId: string }>()
+const emit = defineEmits<{ select: [id: string] }>()
 const loadChair = async (id: string) => {
   return await $fetch('/api/chairs/' + id)
 }
@@ -252,6 +255,9 @@ const loadChair = async (id: string) => {
         sym_names = {s.name for s in ext.symbols}
         self.assertIn("ShowroomPanel", sym_names)
         self.assertIn("loadChair", sym_names)
+        self.assertIn("props", sym_names)
+        self.assertIn("emit", sym_names)
+        self.assertIn("slot:actions", sym_names)
         load_sym = next(s for s in ext.symbols if s.name == "loadChair")
         self.assertGreaterEqual(load_sym.start_line, 14)
         ui_texts = {u.text for u in ext.ui_strings}
@@ -276,6 +282,34 @@ export default defineNuxtRouteMiddleware(async (to) => {
         self.assertIn("/api/auth/me", {u.text for u in ext.ui_strings})
         self.assertEqual(classify_file_role("components/SiteHeader.spec.ts"), "test")
         self.assertEqual(classify_file_role("src/__tests__/auth.test.js"), "test")
+
+    def test_python_ast_extractor(self) -> None:
+        py = '''import os
+from pathlib import Path
+
+class BaseService:
+    pass
+
+class IndexService(BaseService):
+    """Handles repository indexing."""
+    async def run(self, repo: Path) -> int:
+        return 1
+
+def helper_fn(x: int) -> int:
+    return x + 1
+'''
+        ext = PythonExtractor().extract("src/iacorrect/service.py", py, sha256_text(py))
+        self.assertEqual(ext.language, "python")
+        self.assertEqual(ext.file_role, "code")
+        self.assertIn("os", ext.imports)
+        self.assertIn("pathlib.Path", ext.imports)
+        self.assertIn(
+            ("extends", "BaseService"), {(r.relation, r.target_type) for r in ext.relations}
+        )
+        sym_names = {s.name for s in ext.symbols}
+        self.assertEqual(sym_names, {"BaseService", "IndexService", "run", "helper_fn"})
+        self.assertEqual(classify_file_role("tests/test_service.py"), "test")
+        self.assertIn(".py", supported_extensions())
 
 
 if __name__ == "__main__":
