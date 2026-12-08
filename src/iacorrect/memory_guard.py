@@ -125,9 +125,7 @@ def get_process_rss_bytes() -> int:
             ]
             psapi.GetProcessMemoryInfo.restype = ctypes.c_bool
             handle = kernel32.GetCurrentProcess()
-            if handle and psapi.GetProcessMemoryInfo(
-                handle, ctypes.byref(counters), counters.cb
-            ):
+            if handle and psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
                 return int(counters.WorkingSetSize)
         except Exception:
             pass

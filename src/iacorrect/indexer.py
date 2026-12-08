@@ -445,9 +445,10 @@ def index_repository(
         spath = row["path"]
         # Support check first (pure CPU, no I/O): unsupported rows (e.g. bin/
         # after an exclusion change) skip the filesystem stat entirely.
-        if not _is_supported_file(spath, settings, check_gitignore=False) or not (
-            settings.repo_dir / spath
-        ).is_file():
+        if (
+            not _is_supported_file(spath, settings, check_gitignore=False)
+            or not (settings.repo_dir / spath).is_file()
+        ):
             stale_paths.append(spath)
     if stale_paths:
         with conn:

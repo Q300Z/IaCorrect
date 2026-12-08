@@ -28,8 +28,9 @@ def _run_main(argv: list[str]) -> tuple[int, str]:
 
 class TestGracefulShutdown(unittest.TestCase):
     def test_keyboard_interrupt_clean_exit_130(self) -> None:
-        with tempfile.TemporaryDirectory() as td, mock.patch.object(
-            cli, "_dispatch", side_effect=KeyboardInterrupt
+        with (
+            tempfile.TemporaryDirectory() as td,
+            mock.patch.object(cli, "_dispatch", side_effect=KeyboardInterrupt),
         ):
             code, err = _run_main(["stats", "--repo", td])
         self.assertEqual(code, 130)
