@@ -270,6 +270,20 @@ Compare le pipeline indexé (`iacorrect`) face à un agent sans index (style Ope
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 
-# Suite de tests unitaires et E2E (34 tests)
+# Suite de tests unitaires et E2E (43 tests)
 .venv/bin/python -m unittest discover -s tests -v
 ```
+
+### Autocomplétion bash
+
+```bash
+# Session courante
+eval "$(.venv/bin/iacorrect completion bash)"
+
+# Installation permanente (utilisateur)
+mkdir -p ~/.local/share/bash-completion/completions
+.venv/bin/iacorrect completion bash > ~/.local/share/bash-completion/completions/iacorrect
+```
+
+Complète les sous-commandes, les options, les chemins (`--config`, `--repo`, `--db`),
+les modes (`--mode`) et les noms de projets de `iacorrect.toml` (`--project`).
