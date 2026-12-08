@@ -56,6 +56,24 @@ def _is_git_ignored(repo_dir: Path, rel_path: str) -> bool:
     return False
 
 
+def _ensure_iacorrect_gitignored(repo_dir: Path, db_path: Path) -> None:
+    """Ensure .iacorrect/ is ignored in Git when storing the DB inside the repository."""
+    if not (repo_dir / ".git").exists():
+        return
+    try:
+        in_iacorrect = db_path.resolve().is_relative_to((repo_dir / ".iacorrect").resolve())
+    except OSError:
+        return
+    if not in_iacorrect:
+        return
+    gi = repo_dir / ".gitignore"
+    existing = gi.read_text(encoding="utf-8", errors="replace") if gi.is_file() else ""
+    if any(line.strip() in (".iacorrect", ".iacorrect/") for line in existing.splitlines()):
+        return
+    prefix = "" if not existing or existing.endswith("\n") else "\n"
+    gi.write_text(f"{existing}{prefix}.iacorrect/\n", encoding="utf-8")
+
+
 def _is_minified_js(full_path: Path) -> bool:
     """Detect minified or generated JS bundles by inspecting line lengths in the first 32 KiB."""
     if not full_path.name.lower().endswith((".js", ".mjs", ".cjs")):
@@ -280,6 +298,7 @@ def index_repository(
     if full:
         unlink_sqlite_db(settings.db_path)
 
+    _ensure_iacorrect_gitignored(settings.repo_dir, settings.db_path)
     conn = connect(settings.db_path)
     init_schema(conn, emb_dim)
 

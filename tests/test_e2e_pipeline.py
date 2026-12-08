@@ -455,6 +455,28 @@ public class TokenService {
                 )
             self.assertFalse(bad_settings.db_path.exists())
 
+            # Verify Git repo indexing inside .iacorrect/ auto-adds .iacorrect/ to .gitignore once
+            git_repo = root / "git_auto_gi"
+            git_repo.mkdir()
+            _git(git_repo, "init")
+            _git(git_repo, "config", "user.email", "test@example.com")
+            _git(git_repo, "config", "user.name", "Tester")
+            (git_repo / "App.java").write_text("class App {}", encoding="utf-8")
+            _git(git_repo, "add", ".")
+            _git(git_repo, "commit", "-m", "init")
+
+            gi_settings = Settings(
+                project_root=git_repo,
+                repo_dir=git_repo,
+                db_path=git_repo / ".iacorrect" / "index.db",
+                cache_dir=root / "ext_cache",
+            )
+            emb = _DeterministicEmbedder("fake", gi_settings.cache_dir)
+            index_repository(gi_settings, full=True, embedder=emb)
+            index_repository(gi_settings, full=False, embedder=emb)
+            gi_text = (git_repo / ".gitignore").read_text(encoding="utf-8")
+            self.assertEqual(gi_text.splitlines().count(".iacorrect/"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

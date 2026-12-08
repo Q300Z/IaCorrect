@@ -3,6 +3,7 @@ iacorrect.toml
 .venv/
 repos/
 data/
+.iacorrect/
 .cache/
 __pycache__/
 *.pyc
