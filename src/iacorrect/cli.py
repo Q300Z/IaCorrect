@@ -47,8 +47,10 @@ def _resolve_settings(
 
 
 def _ensure_default_toml(settings: Settings) -> Path | None:
-    """Create a starter iacorrect.toml in project_root if none exists yet."""
-    toml_path = settings.project_root / "iacorrect.toml"
+    """Create a portable starter iacorrect.toml in repo_dir only when CWD == repo_dir."""
+    if settings.project_root.resolve() != settings.repo_dir.resolve():
+        return None
+    toml_path = settings.repo_dir / "iacorrect.toml"
     if toml_path.exists():
         return None
     proj_name = settings.repo_dir.name or "default"
@@ -72,8 +74,8 @@ def _ensure_default_toml(settings: Settings) -> Path | None:
         f"exclude_dirs = []\n"
         f"exclude_patterns = []\n\n"
         f"[projects.{proj_name}]\n"
-        f'path = "{settings.repo_dir}"\n'
-        f'db_path = "{settings.db_path}"\n'
+        f'path = "."\n'
+        f'db_path = ".iacorrect/index.db"\n'
         f'vcs = "auto"\n'
     )
     toml_path.write_text(content, encoding="utf-8")
@@ -201,7 +203,7 @@ def main() -> None:
         default="hybrid_graph",
     )
     p_search.add_argument("--top", type=int, default=10)
-    p_search.add_argument("--include-tests", action="store_true")
+    p_search.add_argument("--include-tests", "--all-roles", action="store_true")
     p_search.add_argument("--json", action="store_true", help="Output search hits as JSON")
     p_search.add_argument(
         "--explain", action="store_true", help="Show matched symbol signature/details"
@@ -390,12 +392,26 @@ def _dispatch(
             print(json.dumps(payload, indent=2, ensure_ascii=False))
         else:
             if not hits:
-                print("Aucun résultat trouvé.")
-                if not args.include_tests:
+                indexed_count = 0
+                if s.db_path.is_file():
+                    c_chk = connect(s.db_path, read_only=True)
+                    try:
+                        indexed_count = int(
+                            c_chk.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+                        )
+                    finally:
+                        c_chk.close()
+                if indexed_count == 0:
                     print(
-                        "Astuce : relancez avec --include-tests pour inclure les tests, "
-                        "la documentation et les fichiers de configuration."
+                        "L'index est vide (0 fichier indexé) — vérifiez les exclusions ou extensions supportées."
                     )
+                else:
+                    print("Aucun résultat trouvé.")
+                    if not args.include_tests:
+                        print(
+                            "Astuce : relancez avec --include-tests (ou --all-roles) pour inclure "
+                            "les tests, la documentation et les fichiers de configuration."
+                        )
             for i, h in enumerate(hits, start=1):
                 proj_tag = f"[{h.project}] " if h.project else ""
                 loc = (

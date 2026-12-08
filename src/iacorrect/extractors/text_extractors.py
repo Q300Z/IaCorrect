@@ -78,7 +78,7 @@ class TextConfigExtractor:
         low = fname.lower()
         lines = text.splitlines()
         role = "doc" if low.endswith(".txt") else "config"
-        lang = "shell" if low.endswith(".sh") or low == "makefile" else "config"
+        lang = "shell" if low.endswith(".sh") or low in ("makefile", "gnumakefile") else "config"
         preview = "\n".join(lines[:120])[:2000]
         sym = ExtractedSymbol(
             parent_name=fname,
@@ -88,7 +88,7 @@ class TextConfigExtractor:
             doc="",
             body_preview=preview,
             start_line=1,
-            end_line=max(1, len(lines)),
+            end_line=max(1, min(len(lines), 120)),
             content_hash=sha256_text(preview),
         )
         return FileExtraction(
