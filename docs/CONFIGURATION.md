@@ -27,6 +27,12 @@ uv sync
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
+> **Windows (PowerShell)** : `uv sync` est identique ; la vérification devient
+> `.venv\Scripts\python.exe -m unittest discover -s tests -v`.
+> Note : `test_system_and_process_memory_readers` est un échec connu sous
+> Windows (documenté dans les notes du workspace de production) ; voir la
+> section dépannage de ce guide.
+
 > Les embeddings (`jinaai/jina-embeddings-v2-base-code`, 768 dimensions, 8 192 tokens de contexte) tournent **100 % sur CPU** via `fastembed` : aucune VRAM n'est consommée pour la vectorisation.
 
 ---
@@ -46,6 +52,11 @@ ollama pull qwen4:32b
 # Ou alternative spécialisée code :
 # ollama pull qwen2.5-coder:32b
 ```
+
+> **Windows** : installer Ollama via l'installeur officiel
+> [OllamaSetup.exe](https://ollama.com/download/windows) (ou `winget install Ollama.Ollama`),
+> puis `ollama pull qwen4:32b` dans PowerShell. Le serveur écoute aussi sur
+> `http://localhost:11434`.
 
 Par défaut, Ollama écoute sur `http://localhost:11434`, ce qui correspond à l'endpoint OpenAI `http://localhost:11434/v1`.
 
@@ -88,6 +99,8 @@ Copiez le modèle fourni et adaptez-le si nécessaire :
 cp .env.example .env
 ```
 
+> **Windows (PowerShell)** : `Copy-Item .env.example .env` (ou `copy .env.example .env` en `cmd.exe`).
+
 Variables principales dans `.env` (centralisables aussi dans `iacorrect.toml` via `[llm]` et `[index]`, chargés par `Settings.from_toml()`) :
 
 - `LLM_BASE_URL=http://localhost:11434/v1` (ou `http://localhost:8080/v1` pour `llama-server`)
@@ -120,6 +133,8 @@ svn checkout https://svn.example.org/repos/legacy-erp/trunk repos/legacy-erp
 git clone https://github.com/org/my-service.git repos/my-service
 ```
 
+> **Windows (PowerShell)** : `mkdir repos, data` (ou `New-Item -ItemType Directory -Force repos, data`).
+
 ### Indexation initiale et incrémentale
 
 ```bash
@@ -129,6 +144,9 @@ git clone https://github.com/org/my-service.git repos/my-service
 # Mise à jour incrémentale (diff depuis le dernier commit / révision + working tree)
 .venv/bin/iacorrect index
 ```
+
+> **Windows (PowerShell)** : `.venv\Scripts\iacorrect.exe index --full` puis
+> `.venv\Scripts\iacorrect.exe index`.
 
 ### Automatisation par `cron`
 
@@ -141,6 +159,16 @@ Pour garder l'index synchronisé automatiquement toutes les nuits (ou toutes les
 
 > Pour un dépôt Git, remplacez `svn update ./repos/legacy-erp` par `git -C ./repos/my-service pull --ff-only`.
 
+> **Windows** : pas de `cron` natif — équivalent via le **Planificateur de tâches**
+> (Task Scheduler). Créer une tâche quotidienne à 02:00 avec l'action :
+>
+> ```
+> Programme : powershell.exe
+> Arguments : -NoProfile -Command "Set-Location C:\chemin\vers\IaCorrect; svn update .\repos\legacy-erp; .\.venv\Scripts\iacorrect.exe index *>> .\data\cron-index.log"
+> ```
+>
+> (`*>>` redirige stdout **et** stderr, équivalent de `>> … 2>&1`.)
+
 ---
 
 ## 4. Configuration multi-projets (`iacorrect.toml`)
@@ -150,6 +178,8 @@ Copiez le modèle fourni :
 ```bash
 cp iacorrect.example.toml iacorrect.toml
 ```
+
+> **Windows (PowerShell)** : `Copy-Item iacorrect.example.toml iacorrect.toml`.
 
 Structure de base :
 
@@ -263,3 +293,18 @@ Les résumés déjà générés sont conservés en base SQLite et réutilisés t
 - **Guide d'utilisation pratique** : [USAGE.md](USAGE.md) (workflow en 3 étapes, modes de recherche, analyse Pass 1 / Pass 2, vérification qualité).
 - **Intégration OpenCode** : [integrations/opencode/README.md](../integrations/opencode/README.md)
 - **Intégration Antigravity CLI** : [integrations/antigravity/iacorrect/README.md](../integrations/antigravity/iacorrect/README.md)
+
+---
+
+## 7. Dépannage
+
+### Windows
+
+- **Chemin de la CLI** : sous Windows elle se trouve dans `.venv\Scripts\iacorrect.exe`
+  (et non `.venv/bin/iacorrect`). Exemples : `.venv\Scripts\iacorrect.exe index`,
+  `.venv\Scripts\iacorrect.exe search "..."`, `.venv\Scripts\python.exe -m unittest discover -s tests -v`.
+- **`test_system_and_process_memory_readers` en échec** : échec connu de ce test
+  sous Windows (lecture de la mémoire hôte via `ctypes`) ; non bloquant pour
+  l'indexation ni pour la recherche.
+- **Hooks Git / Antigravity** : les scripts `.sh` requièrent Git Bash ou WSL ;
+  voir `scripts/setup_integrations.ps1` pour l'installation OpenCode côté Windows.

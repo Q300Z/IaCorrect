@@ -23,6 +23,11 @@ uv sync
 cp .env.example .env
 ```
 
+> **Windows (PowerShell)** : `uv sync` est identique ; copier la configuration avec
+> `Copy-Item .env.example .env` (ou `copy .env.example .env` en `cmd.exe`).
+> Sous Windows, la CLI se trouve dans `.venv\Scripts\iacorrect.exe` (et non `.venv/bin/iacorrect`) —
+> les exemples ci-dessous donnent l'équivalent pour chaque commande.
+
 ### 2. Lancer Ollama et récupérer un modèle
 
 ```bash
@@ -46,6 +51,16 @@ git clone https://github.com/scribejava/scribejava.git repos/scribejava
 # Analyse de ticket bout-en-bout (Pass 1 Query Plan + Pass 2 outils bornés)
 .venv/bin/iacorrect analyze "Le refresh_token est écrasé par null lors du renouvellement OAuth2"
 ```
+
+> **Windows (PowerShell)** : `mkdir repos, data` (ou `New-Item -ItemType Directory -Force repos, data`),
+> puis préfixer les commandes par `.venv\Scripts\iacorrect.exe` :
+>
+> ```powershell
+> git clone https://github.com/scribejava/scribejava.git repos/scribejava
+> .venv\Scripts\iacorrect.exe index --full
+> .venv\Scripts\iacorrect.exe search "refresh_token null overwrite" --mode hybrid_graph --top 10
+> .venv\Scripts\iacorrect.exe analyze "Le refresh_token est écrasé par null lors du renouvellement OAuth2"
+> ```
 
 ---
 
@@ -94,6 +109,10 @@ IaCorrect peut être branché directement dans vos agents de code :
   cp -r integrations/opencode/.opencode /chemin/vers/votre-projet/
   # ou : ln -s "$(pwd)/integrations/opencode/.opencode" /chemin/vers/votre-projet/.opencode
   ```
+  ```powershell
+  # Windows (PowerShell)
+  Copy-Item integrations/opencode/.opencode /chemin/vers/votre-projet/ -Recurse -Force
+  ```
   Documentation : [integrations/opencode/README.md](integrations/opencode/README.md).
 - **Antigravity CLI** (`integrations/antigravity/iacorrect/`) : installez le plugin via `agy` :
   ```bash
@@ -124,6 +143,10 @@ IaCorrect peut être branché directement dans vos agents de code :
 ---
 
 ## Commandes CLI & Tests
+
+> **Windows (PowerShell)** : remplacer partout `.venv/bin/` par `.venv\Scripts\` et ajouter `.exe`
+> (ex. `.venv\Scripts\iacorrect.exe index`, `.venv\Scripts\ruff.exe check src tests`,
+> `.venv\Scripts\python.exe -m unittest discover -s tests -v`).
 
 ```bash
 # Indexation complète ou incrémentale

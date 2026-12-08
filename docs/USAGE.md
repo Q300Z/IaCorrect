@@ -215,6 +215,11 @@ cp -r integrations/opencode/.opencode /chemin/vers/votre-projet/
 ln -s "$(pwd)/integrations/opencode/.opencode" /chemin/vers/votre-projet/.opencode
 ```
 
+```powershell
+# Windows (PowerShell) : copier la configuration OpenCode dans votre projet
+Copy-Item integrations/opencode/.opencode /chemin/vers/votre-projet/ -Recurse -Force
+```
+
 Consultez [integrations/opencode/README.md](../integrations/opencode/README.md) pour le détail des commandes et outils exposés dans OpenCode.
 
 ### Antigravity CLI (`integrations/antigravity/iacorrect/`)
