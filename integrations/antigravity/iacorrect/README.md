@@ -5,7 +5,7 @@ Integrates [IaCorrect](https://github.com/Q300Z/IaCorrect) codebase intelligence
 ## Contents
 
 - `plugin.json` — Plugin manifest and suggested prompts.
-- `hooks.json` — `iacorrect-session-context` (`SessionStart`, enabled) and `iacorrect-auto-reindex` (`PostToolUse`, enabled by default).
+- `hooks.json` — `iacorrect-session-context` (`SessionStart`, enabled) and `iacorrect-auto-reindex` (`PostToolUse`, disabled by default).
 - `scripts/session_status.sh` — Detects `iacorrect.toml` or `data/*.db` and injects a session hint.
 - `scripts/post_edit_reindex.sh` — Runs incremental `iacorrect index` after file edits when enabled.
 - `rules/AGENTS.md` — Instructs the agent to prefer `iacorrect search` / `iacorrect analyze` over broad recursive greps.
@@ -33,4 +33,4 @@ agy plugin list
 
 ## Auto-Reindex Hook
 
-The `iacorrect-auto-reindex` hook in `hooks.json` is enabled by default (`"enabled": true`) to keep the index updated incrementally after file edits. To disable it, set `"enabled": false` under `iacorrect-auto-reindex` in `hooks.json`.
+The `iacorrect-auto-reindex` (`PostToolUse`) hook in `hooks.json` is disabled by default (`"enabled": false`) so indexing only runs on commit/pull (via `scripts/install_git_hooks.sh`) or session start. To enable per-edit reindexing, set `"enabled": true` under `iacorrect-auto-reindex` in `hooks.json`.

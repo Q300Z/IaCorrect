@@ -9,7 +9,7 @@
     ]
   },
   "iacorrect-auto-reindex": {
-    "enabled": true,
+    "enabled": false,
     "PostToolUse": [
       {
         "matcher": "write_file|edit_file",
