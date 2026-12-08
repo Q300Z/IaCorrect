@@ -34,3 +34,19 @@ agy plugin list
 ## Auto-Reindex Hook
 
 The `iacorrect-auto-reindex` (`PostToolUse`) hook in `hooks.json` is disabled by default (`"enabled": false`) so indexing only runs on commit/pull (via `scripts/install_git_hooks.sh`, or `scripts/install_git_hooks.ps1` on Windows) or session start. To enable per-edit reindexing, set `"enabled": true` under `iacorrect-auto-reindex` in `hooks.json`.
+
+## Windows
+
+The hooks are bash scripts, so native Windows support requires **Git Bash in `PATH`**
+(`hooks.json` hard-codes the `./scripts/*.sh` entry points; no PowerShell equivalent is
+provided because the hook command itself is not platform-switchable).
+
+Inside Git Bash, the scripts are Windows-aware:
+
+- they detect the CLI at `.venv/Scripts/iacorrect.exe` as well as `.venv/bin/iacorrect`
+  (and `~/.local/bin/iacorrect[.exe]`),
+- they parse the hook payload with `python3`, falling back to `python` (then `jq`), so a
+  `uv`-managed Python on Windows works out of the box.
+
+If no interpreter is available, hooks degrade gracefully: they print `{}` and exit `0`
+(no crash, no session context / no reindex — use the CLI manually instead).
