@@ -927,8 +927,9 @@ def _generate_class_summaries(
                     batch_items.clear()
                     _log_progress()
         else:
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                futures = [pool.submit(_call_one, t) for t in tasks]
+            pool = ThreadPoolExecutor(max_workers=workers)
+            futures = [pool.submit(_call_one, t) for t in tasks]
+            try:
                 for fut in as_completed(futures):
                     result = fut.result()
                     if result is None:
@@ -942,6 +943,14 @@ def _generate_class_summaries(
                         _flush_summaries(conn, embedder, batch_items)
                         batch_items.clear()
                         _log_progress()
+            except BaseException:
+                # Ctrl+C / kill: drop queued tasks so shutdown is not blocked by
+                # hundreds of pending LLM calls (only in-flight ones may finish).
+                for fut in futures:
+                    fut.cancel()
+                pool.shutdown(wait=False, cancel_futures=True)
+                raise
+            pool.shutdown(wait=True)
 
         if failed:
             logger.warning(

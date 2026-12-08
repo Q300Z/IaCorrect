@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import logging
+import signal
 import sqlite3
 import sys
+import threading
 from pathlib import Path
 
 import httpx
@@ -30,6 +33,25 @@ class CliError(RuntimeError):
 
 class IndexMissingError(CliError):
     """Raised when the index database does not exist yet for the requested target."""
+
+
+class ShutdownRequested(RuntimeError):
+    """Raised internally when the process receives SIGTERM (service stop, kill)."""
+
+
+def _install_signal_handlers() -> None:
+    """Turn SIGTERM into a clean ShutdownRequested so main() can exit gracefully.
+
+    SIGINT (Ctrl+C) already raises KeyboardInterrupt, handled in main().
+    """
+    if threading.current_thread() is not threading.main_thread():
+        return  # signal.signal only works in the main thread
+
+    def _on_term(_signum: int, _frame: object) -> None:
+        raise ShutdownRequested("SIGTERM reçu — arrêt demandé")
+
+    with contextlib.suppress(ValueError, OSError):  # platform without SIGTERM
+        signal.signal(signal.SIGTERM, _on_term)
 
 
 def _require_index(s: Settings) -> None:
@@ -148,12 +170,23 @@ def _confirm_summarize_parallel(model: str, base_url: str, workers: int) -> bool
     return answer in ("y", "yes", "o", "oui")
 
 
+def _interrupt_hint(command: str | None) -> str:
+    """Extra advice appended to interruption messages (resume story for index)."""
+    if command == "index":
+        return (
+            "  L'indexation est transactionnelle et incrémentale : aucune corruption.\n"
+            "  Relancez `iacorrect index` pour reprendre là où vous vous êtes arrêté."
+        )
+    return ""
+
+
 def main() -> None:
     logging.basicConfig(
         level=logging.INFO,
         format="%(levelname)s %(name)s: %(message)s",
         stream=sys.stderr,
     )
+    _install_signal_handlers()
 
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--config", type=Path, default=None, help="Path to iacorrect.toml")
@@ -287,6 +320,16 @@ def main() -> None:
     except MemoryLimitExceeded as exc:
         print(f"\n[IaCorrect MEMORY GUARD] Opération interrompue : {exc}", file=sys.stderr)
         sys.exit(137)
+    except ShutdownRequested as exc:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)  # second kill = immediate termination
+        hint = _interrupt_hint(args.command)
+        print(f"\n[IaCorrect] {exc}\n{hint}", file=sys.stderr)
+        sys.exit(143)
+    except KeyboardInterrupt:
+        signal.signal(signal.SIGINT, signal.SIG_DFL)  # second Ctrl+C = immediate termination
+        hint = _interrupt_hint(args.command)
+        print(f"\n[IaCorrect] Interrompu par l'utilisateur (Ctrl+C).\n{hint}", file=sys.stderr)
+        sys.exit(130)
     except CliError as exc:
         print(f"\n[IaCorrect] {exc}", file=sys.stderr)
         sys.exit(1)
