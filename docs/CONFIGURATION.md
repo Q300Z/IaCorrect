@@ -95,11 +95,12 @@ Variables principales dans `.env` (centralisables aussi dans `iacorrect.toml` vi
 - `EMBEDDING_MODEL=jinaai/jina-embeddings-v2-base-code`
 - `SUMMARY_LLM_BASE_URL` / `SUMMARY_LLM_MODEL` / `SUMMARY_WORKERS` : modèle léger et nombre de workers parallèles pour `index --summarize`
 - `IACORRECT_CONFIG=./iacorrect.toml` (pour le mode multi-projets)
+- `IACORRECT_ROOT` : racine du projet pour la recherche automatique de `.env` et `iacorrect.toml` (par défaut le répertoire courant `.`)
 - `IACORRECT_REPO_DIR` et `IACORRECT_DB_PATH` (surcharges utiles en projet unique ; par défaut le répertoire courant `.` et `.iacorrect/index.db`)
 - `IACORRECT_CACHE_DIR` (par défaut `~/.cache/iacorrect/fastembed` afin de ne pas polluer le dépôt analysé)
 - `IACORRECT_MAX_RAM_MB`, `IACORRECT_MAX_RAM_PERCENT` (défaut `70`), `IACORRECT_MIN_FREE_RAM_MB` (défaut `1024`), `IACORRECT_EMBED_BATCH_SIZE` (défaut `16`), `IACORRECT_INDEX_BATCH_FILES` (défaut `100`) : protection anti-OOM (`MemoryGuard`) et indexation en streaming par lots (également configurables via `[memory]` dans `iacorrect.toml`).
 
-> **Respect de `.gitignore` et des dossiers générés** : lors de l'indexation, IaCorrect respecte automatiquement le `.gitignore` du dépôt (via `git ls-files` en Git, ou filtrage `.gitignore` en SVN / dossier simple), exclut les dossiers générés (`node_modules`, `.nuxt`, `.output`, `.next`, `dist`, `vendor`, `.cache`, `.iacorrect`, etc.), les fichiers `CACHEDIR.TAG` et les bundles JS minifiés.
+> **Respect de `.gitignore` et des dossiers générés** : lors de l'indexation, IaCorrect respecte automatiquement le `.gitignore` du dépôt (via `git ls-files` en Git, ou filtrage `.gitignore` en SVN / dossier simple), exclut les dossiers générés (`node_modules`, `.nuxt`, `.output`, `output`, `.next`, `.svelte-kit`, `.turbo`, `dist`, `target`, `build`, `coverage`, `vendor`, `third_party`, `.cache`, `.iacorrect`, `__pycache__`, `.venv`, `venv`, `.idea`, `.vscode`, `.mvn`, `.gradle`, etc.), les fichiers `CACHEDIR.TAG` et les bundles JS minifiés. Des exclusions supplémentaires sont configurables via `[index]` (voir la section 4).
 
 ---
 
@@ -162,7 +163,18 @@ model = "jinaai/jina-embeddings-v2-base-code"
 
 [storage]
 data_dir = "./data"
+
+[index]
+# Dossiers et motifs supplémentaires à exclure lors de l'indexation
+# (s'ajoutent aux exclusions par défaut : node_modules, dist, output, .venv, etc.)
+exclude_dirs = ["gen", "fixtures"]
+# Motifs fnmatch appliqués au chemin ET au nom du fichier (ex. "secrets/*", "*.keys")
+exclude_patterns = ["secrets/*", "*.keys"]
 ```
+
+> **Résolution sans `--project` ni `--all`** : si un `iacorrect.toml` est présent dans le répertoire courant, `Settings.from_toml()` ne charge que la configuration globale (`[llm]`, `[embeddings]`, `[storage]`, `[memory]`, `[index]`) et cible le répertoire courant (`.` et `.iacorrect/index.db`). Un projet du fichier n'est utilisé automatiquement que s'il est **unique** et pointe déjà sur le répertoire courant (chemin absolu ou `.`). Avec **plusieurs projets** déclarés, indicatez `--project <nom>` (ou `--all` pour tout indexer) afin d'éviter toute ambiguïté.
+
+> **`iacorrect.toml` auto-généré** : lors d'un premier `iacorrect index` exécuté **depuis le répertoire du dépôt** (`CWD == repo_dir`), IaCorrect crée un `iacorrect.toml` de démarrage à cet endroit (avec chemins relatifs portables : `path = "."`, `db_path = ".iacorrect/index.db"`). Rien n'est écrit depuis un autre répertoire, pour ne pas polluer votre CWD.
 
 ### A. Projets indépendants
 
@@ -231,7 +243,7 @@ Les anciens projets Java/JSP/SQL contiennent souvent un mélange d'UTF-8 et de W
 - **`.xml`** : extraction ciblée pour Spring, Struts, MyBatis/iBATIS (`xml_query` avec numéros de ligne exacts), `web.xml` et `pom.xml`.
 - **`.sql` / `.pls` / `.pkb` / `.pks`** : extraction des DDL et packages PL/SQL.
 
-Les répertoires générés ou lourds (`.git`, `.svn`, `target`, `build`, `node_modules`, `vendor`, `.idea`, `.mvn`, `.gradle`) et binaires (`.class`, `.jar`, `.war`, images, archives) sont exclus par défaut.
+Les répertoires générés ou lourds (`.git`, `.svn`, `target`, `build`, `output`, `coverage`, `node_modules`, `vendor`, `third_party`, `.idea`, `.mvn`, `.gradle`, `.venv`, `__pycache__`, etc.) et binaires (`.class`, `.jar`, `.war`, images, archives) sont exclus par défaut ; complétez la liste via `[index].exclude_dirs` / `[index].exclude_patterns` (voir la section 4).
 
 ### Résumés métier incrémentaux (`--summarize`)
 

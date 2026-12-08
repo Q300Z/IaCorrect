@@ -27,6 +27,13 @@ min_free_ram_mb = 1024
 embed_batch_size = 16
 index_batch_files = 100
 
+[index]
+# Dossiers et motifs supplémentaires à exclure lors de l'indexation
+# (s'ajoutent aux exclusions par défaut : node_modules, dist, output, .venv, etc.)
+exclude_dirs = []
+# Motifs fnmatch appliqués au chemin ET au nom du fichier (ex. "secrets/*", "*.keys")
+exclude_patterns = []
+
 # -----------------------------------------------------------------------------
 # Example 1: Legacy SVN monolith (Java / JSP / XML / SQL)
 # -----------------------------------------------------------------------------

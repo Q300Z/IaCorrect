@@ -46,7 +46,7 @@ Options globales disponibles sur `index`, `stats`, `search` et `analyze` :
 
 - En **Git**, l'indexation incrémentale s'appuie sur le diff depuis le dernier commit indexé ainsi que sur les modifications locales non commitées.
 - En **SVN**, elle s'appuie sur le journal de révisions (`svn log --xml`) et l'état local du working copy.
-- En **dossier simple** (sans `.git` ni `.svn`, ou dépôt Git sans commit initial), IaCorrect bascule automatiquement sur le scan incrémental par empreinte (`content_hash`) et prend en charge les projets **Python (`.py`)**, **Vue / Nuxt (`.vue`)**, JS/TS, Java, SQL, JSP, HTML, XML, Markdown et `.properties`.
+- En **dossier simple** (sans `.git` ni `.svn`, ou dépôt Git sans commit initial), IaCorrect bascule automatiquement sur le scan incrémental par empreinte (`content_hash`) et prend en charge les projets **Python (`.py`)**, **Vue / Nuxt (`.vue`)**, JS/TS, Java, SQL, JSP, HTML, XML, Markdown, `.properties`, ainsi que les fichiers de configuration et texte (`.toml`, `.yaml`/`.yml`, `.sh`, `.gradle`, `.kts`, `.txt`, `Makefile`/`GNUmakefile`).
 - Pour automatiser la réindexation uniquement lors des commits et `git pull`, installez les hooks `post-commit` et `post-merge` : `./scripts/install_git_hooks.sh /chemin/vers/repo`.
 
 ### Générer des résumés métier (`--summarize`)
@@ -104,7 +104,8 @@ La commande `search` interroge l'index local sans appeler le LLM :
 ### Options utiles
 
 - `--top <N>` : nombre de résultats retournés (défaut : `10`).
-- `--include-tests` : inclut les fichiers de tests dans les résultats (exclus par défaut).
+- `--include-tests` (alias `--all-roles`) : inclut dans les résultats les fichiers dont le rôle n'est pas `code` — tests, documentation (`.md`, `.txt`) et configuration (`.toml`, `.yaml`, `Makefile`, etc.), exclus de la recherche par défaut.
+- Si aucun résultat n'est trouvé, IaCorrect affiche un message explicite : une astuce `--include-tests` si l'index contient des fichiers non `code`, ou un avertissement « index vide » si aucun fichier n'a été indexé (exclus par `exclude_dirs`/`exclude_patterns` ou extension non supportée).
 - `--explain` : affiche la signature du symbole correspondant sous chaque résultat.
 - `--json` : retourne les résultats complets au format JSON (`file_path`, `start_line`, `end_line`, `symbol_name`, `signature`, `score`, `sources`).
 - `--project <nom>` : cible un projet dans `iacorrect.toml`.
@@ -264,6 +265,6 @@ Compare le pipeline indexé (`iacorrect`) face à un agent sans index (style Ope
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 
-# Suite de tests unitaires et E2E (20 tests)
+# Suite de tests unitaires et E2E (34 tests)
 .venv/bin/python -m unittest discover -s tests -v
 ```
