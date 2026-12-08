@@ -307,4 +307,5 @@ Les résumés déjà générés sont conservés en base SQLite et réutilisés t
   sous Windows (lecture de la mémoire hôte via `ctypes`) ; non bloquant pour
   l'indexation ni pour la recherche.
 - **Hooks Git / Antigravity** : les scripts `.sh` requièrent Git Bash ou WSL ;
-  voir `scripts/setup_integrations.ps1` pour l'installation OpenCode côté Windows.
+  équivalents Windows : `scripts\install_git_hooks.ps1` (hooks Git) et
+  `scripts\setup_integrations.ps1` (intégration OpenCode).

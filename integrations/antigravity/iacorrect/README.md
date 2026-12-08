@@ -33,4 +33,4 @@ agy plugin list
 
 ## Auto-Reindex Hook
 
-The `iacorrect-auto-reindex` (`PostToolUse`) hook in `hooks.json` is disabled by default (`"enabled": false`) so indexing only runs on commit/pull (via `scripts/install_git_hooks.sh`) or session start. To enable per-edit reindexing, set `"enabled": true` under `iacorrect-auto-reindex` in `hooks.json`.
+The `iacorrect-auto-reindex` (`PostToolUse`) hook in `hooks.json` is disabled by default (`"enabled": false`) so indexing only runs on commit/pull (via `scripts/install_git_hooks.sh`, or `scripts/install_git_hooks.ps1` on Windows) or session start. To enable per-edit reindexing, set `"enabled": true` under `iacorrect-auto-reindex` in `hooks.json`.

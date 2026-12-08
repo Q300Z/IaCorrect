@@ -47,7 +47,7 @@ Options globales disponibles sur `index`, `stats`, `search` et `analyze` :
 - En **Git**, l'indexation incrémentale s'appuie sur le diff depuis le dernier commit indexé ainsi que sur les modifications locales non commitées.
 - En **SVN**, elle s'appuie sur le journal de révisions (`svn log --xml`) et l'état local du working copy.
 - En **dossier simple** (sans `.git` ni `.svn`, ou dépôt Git sans commit initial), IaCorrect bascule automatiquement sur le scan incrémental par empreinte (`content_hash`) et prend en charge les projets **Python (`.py`)**, **Vue / Nuxt (`.vue`)**, JS/TS, Java, SQL, JSP, HTML, XML, Markdown, `.properties`, ainsi que les fichiers de configuration et texte (`.toml`, `.yaml`/`.yml`, `.sh`, `.gradle`, `.kts`, `.txt`, `Makefile`/`GNUmakefile`).
-- Pour automatiser la réindexation uniquement lors des commits et `git pull`, installez les hooks `post-commit` et `post-merge` : `./scripts/install_git_hooks.sh /chemin/vers/repo`.
+- Pour automatiser la réindexation uniquement lors des commits et `git pull`, installez les hooks `post-commit` et `post-merge` : `./scripts/install_git_hooks.sh /chemin/vers/repo` (Windows : `.\scripts\install_git_hooks.ps1 -RepoDir C:\chemin\vers\repo`).
 
 ### Générer des résumés métier (`--summarize`)
 
