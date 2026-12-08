@@ -64,6 +64,9 @@ if ($InstallOpenCode) {
     }
 
     New-Item -ItemType Directory -Force -Path $DestDir | Out-Null
+    # NB : -Force inclut les fichiers cachés dans le wildcard \* (équivalent de
+    # cp -r .opencode/. côté bash) — aucun fichier caché n'existe actuellement
+    # dans .opencode/, mais la parité est garantie pour l'avenir.
     Copy-Item -Path (Join-Path $RepoRoot "integrations\opencode\.opencode\*") -Destination $DestDir -Recurse -Force
     Copy-Item -Path (Join-Path $RepoRoot "integrations\opencode\package.json") -Destination $DestDir -Force
 
