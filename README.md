@@ -78,6 +78,21 @@ Consultez les guides détaillés en français :
 
 ---
 
+## Comment ça marche (en bref)
+
+IaCorrect transforme un dépôt de code en base de connaissances interrogeable. Pipeline en 4 étapes :
+
+1. **Indexation (AST)** : des extracteurs par langage parsent chaque fichier et en extraient la *structure* — classes, méthodes, signatures, imports, relations de types — plutôt que le texte brut. Chaque symbole est stocké avec un extrait borné de son corps.
+2. **Vectorisation (embeddings)** : un modèle local (`jina-embeddings-v2-base-code`, 100 % CPU) convertit symboles et textes en vecteurs de 768 nombres (« embeddings »), stockés dans SQLite via `sqlite-vec`. Deux contenus sémantiquement proches ont des vecteurs proches — c'est ce qui permet de retrouver du code avec des mots qui n'y figurent pas.
+3. **Résumés métier (optionnel, `--summarize`)** : un LLM local décrit chaque fichier en 2-3 phrases. Il ne lit jamais le fichier entier : seulement un squelette borné (~9 Ko : signatures + extraits des 20 symboles les plus représentatifs). Le résumé est réutilisé tant que le fichier ne change pas.
+4. **Recherche hybride** : une requête combine 4 signaux — texte intégral (FTS5), similarité vectorielle des symboles, similarité avec les résumés métier, graphe de types et co-changes git — fusionnés par RRF. Résultat : des citations `fichier:ligne` vérifiables, en ~1 s quelle que soit la taille du dépôt (mesuré : 0 hallucination sur 31 citations vérifiées en conditions réelles).
+
+> En une phrase : **l'AST compresse le code en structure, le LLM compresse la structure en métier, les vecteurs comparent le métier à votre question.**
+
+Un lexique des termes techniques figure en fin de README.
+
+---
+
 ## Comment utiliser IaCorrect
 
 Le workflow quotidien s'articule autour de **3 étapes** :
@@ -201,6 +216,30 @@ Mesuré sur 3 tickets français (`T1` OAuth2 `refresh_token`, `T2` validation OI
 | `T3` | `unindexed` | **3/3** | **3/3** | 12 | 18 | 99 883 | 74 419 | 13 746 | 102 257 | 85.5s |
 | **TOTAL** | **`indexed`** | **6/8** | **6/9** | **8** | **4** | **51 342** | **7 476** | **8 317** | **58 181** | **188.5s** |
 | **TOTAL** | **`unindexed`** | **8/8** | **9/9** | **36** | **62** | **356 271** | **256 009** | **23 122** | **364 317** | **308.3s** |
+
+---
+
+## Lexique
+
+Les termes techniques utilisés dans ce README et la documentation :
+
+| Terme | Définition simple |
+|---|---|
+| **AST** (*Abstract Syntax Tree*, arbre de syntaxe abstraite) | Représentation structurée du code produite par un parseur : permet de « voir » classes et méthodes comme des objets, plutôt que comme du texte brut. |
+| **Embedding** (vecteur) | Représentation d'un contenu (symbole, texte) par une liste de 768 nombres captant son sens. Deux contenus proches en signification ont des vecteurs proches — d'où la recherche « sémantique ». |
+| **Vectoriel / recherche sémantique** | Recherche par proximité de sens entre vecteurs, au lieu de correspondance de mots exacts. |
+| **`sqlite-vec`** | Extension SQLite qui stocke et compare les vecteurs (recherche de similarité cosinus). |
+| **FTS5** (*Full-Text Search 5*) | Moteur de recherche plein texte intégré à SQLite : correspondance lexicale exacte, très rapide. |
+| **Recherche hybride** | Combinaison de plusieurs signaux (FTS5 + vectoriel + graphe) pour compenser les limites de chacun : le lexical rattrape le flou du sémantique et inversement. |
+| **RRF** (*Reciprocal Rank Fusion*) | Algorithme qui fusionne plusieurs classements en un classement unique, en combinant les positions relatives de chaque résultat. |
+| **Résumé métier** | Description en 2-3 phrases d'un fichier générée par un LLM (`--summarize`), servant de signal de recherche supplémentaire (canal `vec_summaries`). |
+| **`type_relations`** | Relations de types extraites de l'AST (héritage, implémentation, appels) : le « graphe » qui permet de remonter/descendre entre classes. |
+| **`co_changes`** | Historique git des fichiers modifiés ensemble dans les mêmes commits : signal « ces fichiers vont probablement évoluer ensemble ». |
+| **Repo Map** | Vue d'ensemble équilibrée des modules d'un dépôt, fournie en contexte au LLM pour orienter l'analyse. |
+| **Pass 1 / Pass 2** | Les deux phases de `analyze` : Pass 1 = planification de la requête (Query Plan), Pass 2 = exécution d'outils bornés (lecture de symboles, références) pour vérifier les faits. |
+| **Recall@K** | Part des éléments réellement pertinents retrouvés dans les K premiers résultats (K = 5, 10, 20…). Plus il est élevé, meilleure est la recherche. |
+| **MRR** (*Mean Reciprocal Rank*) | Moyenne de l'inverse du rang du premier résultat pertinent : proche de 1 si le bon résultat arrive tôt. |
+| **WAL** (*Write-Ahead Logging*) | Mode de fonctionnement de SQLite permettant lectures et écritures concurrentes sans blocage. |
 
 ---
 
