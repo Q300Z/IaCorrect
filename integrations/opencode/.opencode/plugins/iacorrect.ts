@@ -1,5 +1,6 @@
 import { Plugin } from "@opencode/plugin";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { defaultScopeArgs, runIaCorrect } from "../lib/iacorrect-runner.js";
 
@@ -12,9 +13,52 @@ const IACORRECT_RULES = [
 
 type AnyArgs = Record<string, unknown>;
 
+const PROJECT_MARKERS = [
+  ".git",
+  "iacorrect.toml",
+  ".iacorrect",
+  "package.json",
+  "pyproject.toml",
+  "setup.py",
+  "pom.xml",
+  "build.gradle",
+  "build.gradle.kts",
+  "Cargo.toml",
+  "go.mod",
+  "CMakeLists.txt",
+];
+
+function hasProjectMarker(dir: string): boolean {
+  return PROJECT_MARKERS.some((marker) => existsSync(path.join(dir, marker)));
+}
+
+/** Walk upward from `start` until a directory with a project marker is found (home is the ceiling). */
+function findProjectRootNear(start: string): string | undefined {
+  const home = os.homedir();
+  let current = path.resolve(start);
+  for (;;) {
+    if (hasProjectMarker(current)) return current;
+    if (current === home) return undefined;
+    const parent = path.dirname(current);
+    if (parent === current) return undefined; // filesystem root reached
+    current = parent;
+  }
+}
+
 function resolveRoot(context: unknown): string {
   const ctx = context as { worktree?: string; directory?: string } | undefined;
-  return ctx?.worktree || ctx?.directory || process.cwd();
+  const candidates = [ctx?.worktree, ctx?.directory, process.cwd()].filter(
+    (candidate): candidate is string => typeof candidate === "string" && candidate.length > 0,
+  );
+  // 1) A context candidate that really looks like a project wins.
+  for (const candidate of candidates) {
+    if (hasProjectMarker(candidate)) return candidate;
+  }
+  // 2) Otherwise walk up from the working directory (Code Mode may report the home dir).
+  const found = findProjectRootNear(process.cwd());
+  if (found) return found;
+  // 3) Last resort: first candidate (the CLI now fails with an explicit "Index introuvable").
+  return candidates[0] ?? process.cwd();
 }
 
 function ensureIacorrectDir(root: string): void {
