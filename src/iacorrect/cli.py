@@ -5,8 +5,11 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import sqlite3
 import sys
 from pathlib import Path
+
+import httpx
 
 from iacorrect.analyzer import analyze_issue
 from iacorrect.benchmark import run_benchmark
@@ -18,6 +21,32 @@ from iacorrect.indexer import get_stats, index_repository
 from iacorrect.memory_guard import MemoryGuard, MemoryLimitExceeded
 from iacorrect.retriever import HybridRetriever
 from iacorrect.workspace import WorkspaceRetriever
+
+
+class CliError(RuntimeError):
+    """User-facing CLI error with an actionable message (printed as-is, no traceback)."""
+
+
+class IndexMissingError(CliError):
+    """Raised when the index database does not exist yet for the requested target."""
+
+
+def _require_index(s: Settings) -> None:
+    """Fail fast with an explicit, actionable message when the target index is missing."""
+    if not s.db_path.is_file():
+        raise IndexMissingError(
+            f"Index introuvable : {s.db_path}\n"
+            "  Lancez l'indexation avant cette commande :\n"
+            "    iacorrect index          (incrémentale)\n"
+            "    iacorrect index --full   (complète)\n"
+            "  Options --repo / --db / --config selon votre cible."
+        )
+
+
+def _open_readonly(s: Settings) -> sqlite3.Connection:
+    """Open the index read-only, with a clear error if it does not exist."""
+    _require_index(s)
+    return connect(s.db_path, read_only=True)
 
 
 def _load_workspace(config_path: Path | None, need_ws: bool) -> WorkspaceConfig | None:
@@ -36,7 +65,15 @@ def _resolve_settings(
     db: Path | None,
 ) -> Settings:
     if ws is not None and project is not None:
-        settings = ws.settings_for_project(project)
+        try:
+            settings = ws.settings_for_project(project)
+        except ValueError:
+            available = ", ".join(sorted(ws.projects)) or "(aucun projet défini)"
+            raise CliError(
+                f"Projet inconnu : '{project}'.\n"
+                f"  Projets disponibles : {available}\n"
+                "  Vérifiez [projects.*] dans iacorrect.toml (ou utilisez --all)."
+            ) from None
     else:
         settings = Settings.from_toml()
     if repo is not None:
@@ -243,6 +280,25 @@ def main() -> None:
     except MemoryLimitExceeded as exc:
         print(f"\n[IaCorrect MEMORY GUARD] Opération interrompue : {exc}", file=sys.stderr)
         sys.exit(137)
+    except CliError as exc:
+        print(f"\n[IaCorrect] {exc}", file=sys.stderr)
+        sys.exit(1)
+    except sqlite3.DatabaseError as exc:
+        print(
+            f"\n[IaCorrect] Erreur SQLite : {exc}\n"
+            "  Index manquant, illisible ou verrouillé. Si l'index n'existe pas encore :\n"
+            "    iacorrect index [--full]",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    except httpx.HTTPError as exc:
+        print(
+            f"\n[IaCorrect] Échec de communication avec le serveur LLM : {exc}\n"
+            "  Vérifiez que le serveur est démarré et accessible (URL dans iacorrect.toml\n"
+            "  ou --llm-url) et que le modèle est disponible (ex. : ollama pull <modèle>).",
+            file=sys.stderr,
+        )
+        sys.exit(1)
 
 
 def _dispatch(
@@ -332,7 +388,7 @@ def _dispatch(
             all_stats = {}
             for pname in ws.projects:
                 s = ws.settings_for_project(pname)
-                conn = connect(s.db_path, read_only=True)
+                conn = _open_readonly(s)
                 try:
                     all_stats[pname] = get_stats(conn)
                 finally:
@@ -340,7 +396,7 @@ def _dispatch(
             print(json.dumps(all_stats, indent=2, ensure_ascii=False))
         else:
             s = _resolve_settings(ws, args.project, args.repo, args.db)
-            conn = connect(s.db_path, read_only=True)
+            conn = _open_readonly(s)
             try:
                 print(json.dumps(get_stats(conn), indent=2, ensure_ascii=False))
             finally:
@@ -348,6 +404,9 @@ def _dispatch(
 
     elif args.command == "search":
         s = _apply_memory_overrides(_resolve_settings(ws, args.project, args.repo, args.db), args)
+        if not (ws is not None and args.project and args.with_deps):
+            # Check before loading the embedding model (~600 MB) to fail fast.
+            _require_index(s)
         with MemoryGuard.from_settings(s, hard_kill=True):
             embedder = Embedder(s.embedding_model, s.cache_dir)
             if ws is not None and args.project and args.with_deps:
@@ -360,7 +419,7 @@ def _dispatch(
                         include_tests=args.include_tests,
                     )
             else:
-                conn = connect(s.db_path, read_only=True)
+                conn = _open_readonly(s)
                 try:
                     retriever_single = HybridRetriever(conn, embedder)
                     hits = retriever_single.search_files(
@@ -434,6 +493,8 @@ def _dispatch(
             s.llm_model = args.llm_model
         if args.embedding_model:
             s.embedding_model = args.embedding_model
+        if not (ws is not None and args.project and args.with_deps):
+            _require_index(s)
         with MemoryGuard.from_settings(s, hard_kill=True) as guard:
             if ws is not None and args.project and args.with_deps:
                 res = analyze_issue(
