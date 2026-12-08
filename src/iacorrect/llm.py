@@ -112,8 +112,8 @@ class LLMClient:
         transport, 429 et 5xx. Les 4xx non retentables (400, 401, 404…)
         sont propagés immédiatement.
         """
-        last: Exception | None = None
-        for attempt in range(self.max_retries + 1):
+        attempt = 0
+        while True:
             try:
                 resp = self._client.post("/chat/completions", json=payload)
                 resp.raise_for_status()
@@ -121,7 +121,6 @@ class LLMClient:
             except (httpx.TimeoutException, httpx.TransportError, httpx.HTTPStatusError) as exc:
                 status = getattr(getattr(exc, "response", None), "status_code", None)
                 retryable = status is None or status in _RETRYABLE_STATUS
-                last = exc
                 if not retryable or attempt >= self.max_retries:
                     raise
                 delay = min(60.0, 2.0**attempt) + random.uniform(0.0, 1.0)
@@ -134,7 +133,7 @@ class LLMClient:
                     delay,
                 )
                 time.sleep(delay)
-        raise last if last is not None else RuntimeError("retry loop exhausted")
+                attempt += 1
 
     def health_check(self) -> dict:
         resp = self._client.get("/models")

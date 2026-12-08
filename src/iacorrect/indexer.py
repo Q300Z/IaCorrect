@@ -443,9 +443,11 @@ def index_repository(
     stale_paths = []
     for row in conn.execute("SELECT path FROM files"):
         spath = row["path"]
-        if not (settings.repo_dir / spath).is_file() or not _is_supported_file(
-            spath, settings, check_gitignore=False
-        ):
+        # Support check first (pure CPU, no I/O): unsupported rows (e.g. bin/
+        # after an exclusion change) skip the filesystem stat entirely.
+        if not _is_supported_file(spath, settings, check_gitignore=False) or not (
+            settings.repo_dir / spath
+        ).is_file():
             stale_paths.append(spath)
     if stale_paths:
         with conn:
@@ -810,6 +812,15 @@ def _generate_class_summaries(
             idx += 1
 
         workers = max(1, settings.summary_workers)
+        if len(selected) > 1000:
+            logger.warning(
+                "%d files to summarize — with %d worker(s) this phase may run for hours "
+                "(duration grows with file count and LLM latency). Use a smaller "
+                "--max-summaries to cap it; the remaining files will be summarized by "
+                "subsequent runs.",
+                len(selected),
+                workers,
+            )
         logger.info(
             "Generating summaries for %d files across %d modules via %s (%d workers)...",
             len(selected),
@@ -886,7 +897,7 @@ def _generate_class_summaries(
                     temperature=0.1,
                     disable_thinking=True,
                 )
-            except Exception as exc:  # noqa: BLE001 — résilience : une erreur LLM ne tue pas la phase
+            except Exception as exc:  # résilience : une erreur LLM ne tue pas la phase
                 first_line = str(exc).splitlines()[0][:120] if str(exc) else "-"
                 logger.warning("Summary failed for %s (%s: %s)", fp, type(exc).__name__, first_line)
                 return None
@@ -934,7 +945,7 @@ def _generate_class_summaries(
 
         if failed:
             logger.warning(
-                "%d/%d summaries failed (erreurs LLM) — ils restent non résuméés et seront retentés au prochain run.",
+                "%d/%d summaries failed (erreurs LLM) — ils restent non résumés et seront retentés au prochain run.",
                 failed,
                 len(tasks),
             )

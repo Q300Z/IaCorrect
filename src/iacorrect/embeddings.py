@@ -65,11 +65,9 @@ class Embedder:
             return [vec.tolist() for vec in model.embed(prepared, batch_size=batch_size)]
         t0 = time.perf_counter()
         last_log = t0
-        done = 0
         out: list[list[float]] = []
-        for vec in model.embed(prepared, batch_size=batch_size):
+        for done, vec in enumerate(model.embed(prepared, batch_size=batch_size), 1):
             out.append(vec.tolist())
-            done += 1
             now = time.perf_counter()
             if now - last_log >= _PROGRESS_LOG_INTERVAL_S:
                 elapsed = now - t0
