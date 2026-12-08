@@ -168,6 +168,10 @@ def main() -> None:
     )
     p_search.add_argument("--top", type=int, default=10)
     p_search.add_argument("--include-tests", action="store_true")
+    p_search.add_argument("--json", action="store_true", help="Output search hits as JSON")
+    p_search.add_argument(
+        "--explain", action="store_true", help="Show matched symbol signature/details"
+    )
 
     p_analyze = sub.add_parser(
         "analyze", parents=[common], help="Analyze an issue end-to-end with LLM"
@@ -331,11 +335,37 @@ def _dispatch(
                 finally:
                     conn.close()
 
-        for i, h in enumerate(hits, start=1):
-            proj_tag = f"[{h.project}] " if h.project else ""
-            print(
-                f"{i:2d}. {proj_tag}{h.file_path}  (score={h.score:.4f}, via={','.join(h.sources)})"
-            )
+        if getattr(args, "json", False):
+            payload = [
+                {
+                    "project": h.project,
+                    "file_path": h.file_path,
+                    "start_line": h.start_line if h.symbol_id is not None else None,
+                    "end_line": h.end_line if h.symbol_id is not None else None,
+                    "symbol_name": h.symbol_name,
+                    "parent_name": h.parent_name,
+                    "symbol_type": h.symbol_type,
+                    "signature": h.signature,
+                    "score": round(h.score, 6),
+                    "sources": h.sources,
+                }
+                for h in hits
+            ]
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
+        else:
+            for i, h in enumerate(hits, start=1):
+                proj_tag = f"[{h.project}] " if h.project else ""
+                loc = (
+                    f"{h.file_path}:{h.start_line}-{h.end_line}"
+                    if h.symbol_id is not None
+                    else h.file_path
+                )
+                sym_tag = f" ({h.symbol_name})" if h.symbol_name else ""
+                print(
+                    f"{i:2d}. {proj_tag}{loc}{sym_tag}  (score={h.score:.4f}, via={','.join(h.sources)})"
+                )
+                if getattr(args, "explain", False) and h.signature:
+                    print(f"      sig: {h.signature[:120]}")
 
     elif args.command == "analyze":
         s = _apply_memory_overrides(_resolve_settings(ws, args.project, args.repo, args.db), args)
