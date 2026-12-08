@@ -17,8 +17,8 @@ When `iacorrect.toml`, `.iacorrect/index.db`, or `data/*.db` does not exist yet:
    - **Single project** (`.git` or `.svn` at root):
      Run `iacorrect index --full --repo . --db .iacorrect/index.db`.
      If `.git` exists, ensure `.iacorrect/` is in `.gitignore`.
-   - **Multi-project / linked dependencies** (e.g. sibling `common-lib` + `app-web`):
-     Create `iacorrect.toml` defining each `[projects.<name>]` and `depends_on = [...]`, then run:
+   - **Multi-project / linked dependencies or continuity across disks** (e.g. `common-lib` + `app-web`, or `backend` on disk A + `frontend` on disk B):
+     Create or update `iacorrect.toml` defining each `[projects.<name>]` with its relative or **absolute** `path` (even on another disk/mount) and `depends_on = [...]` (e.g. `frontend` with `depends_on = ["backend"]`), then run:
      `iacorrect index --config iacorrect.toml --all --full`
 3. **Verify**:
    Run `iacorrect stats --db .iacorrect/index.db` (or `--config iacorrect.toml --all`) and proceed directly with `iacorrect search` / `iacorrect analyze`.

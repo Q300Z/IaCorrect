@@ -15,6 +15,6 @@ Use this skill when triaging a bug report, stack trace, or feature request in an
    .venv/bin/iacorrect analyze "<issue description>" --top 10
    ```
 3. Useful options:
-   - `--project <name>` or `--all` (with optional `--with-deps`) for multi-project workspaces configured via `iacorrect.toml`.
+   - `--project <name> --with-deps` (always include `--with-deps` when `iacorrect.toml` links related projects via `depends_on`, such as frontend + backend across different disks) or `--all`.
    - `--top <N>` to adjust how many candidate files are included in the analysis context.
 4. Review the ranked files and diagnosis before editing code.

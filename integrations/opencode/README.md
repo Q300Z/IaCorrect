@@ -4,7 +4,7 @@ Portable OpenCode plugin, slash commands, and skill for [`iacorrect`](https://gi
 
 ## Contents
 
-- `.opencode/plugins/iacorrect.ts` — Registers `iacorrect_search`, `iacorrect_analyze`, `iacorrect_index`, and `iacorrect_stats` tools, plus optional debounced auto-reindexing on `file.edited`.
+- `.opencode/plugins/iacorrect.ts` — Registers `iacorrect_bootstrap`, `iacorrect_search`, `iacorrect_analyze`, `iacorrect_index`, and `iacorrect_stats` tools, plus debounced auto-reindexing on `file.edited`.
 - `.opencode/commands/iacorrect-search.md` — `/iacorrect-search` command.
 - `.opencode/commands/iacorrect-analyze.md` — `/iacorrect-analyze` command.
 - `.opencode/commands/iacorrect-index.md` — `/iacorrect-index` command.
@@ -13,7 +13,7 @@ Portable OpenCode plugin, slash commands, and skill for [`iacorrect`](https://gi
 
 ## Prerequisites
 
-1. `iacorrect` installed in your project virtualenv (`.venv/bin/iacorrect`), on `PATH`, or pointed to via `IACORRECT_BIN`.
+1. `iacorrect` installed in your project virtualenv (`.venv/bin/iacorrect`), `~/.local/bin/iacorrect`, on `PATH`, or pointed to via `IACORRECT_BIN`.
 2. An indexed repository (or run `/iacorrect-index` after installing).
 
 ## Installation
@@ -51,9 +51,9 @@ cd ~/.config/opencode && bun install
 
 | Variable | Description | Default |
 | --- | --- | --- |
-| `IACORRECT_BIN` | Explicit path to the `iacorrect` executable | `<root>/.venv/bin/iacorrect` if present, else `iacorrect` |
+| `IACORRECT_BIN` | Explicit path to the `iacorrect` executable | `<root>/.venv/bin/iacorrect`, `~/.local/bin/iacorrect`, or `iacorrect` |
 | `IACORRECT_CONFIG` | Path to `iacorrect.toml` passed via `--config` | Auto-discovered by `iacorrect` in working directory |
-| `IACORRECT_AUTO_REINDEX` | Set to `1` to trigger debounced (2s) background `iacorrect index` on `file.edited` events | Disabled (`0`/unset) |
+| `IACORRECT_AUTO_REINDEX` | Set to `0` to disable debounced (2s) background `iacorrect index` on `file.edited` events | Enabled by default (`!== "0"`) |
 
 ## Examples
 
@@ -66,6 +66,7 @@ cd ~/.config/opencode && bun install
 ### Tool Calls
 
 ```text
+iacorrect_bootstrap(project_name="frontend", deps=[{name: "backend", path: "/mnt/diskA/backend"}])
 iacorrect_search(query="OrderService.checkout", mode="hybrid_graph", top=10)
 iacorrect_analyze(issue="Duplicate invoice generated on retry", project="billing", top=12)
 iacorrect_index(project="billing", with_deps=true)

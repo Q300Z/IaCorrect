@@ -26,6 +26,8 @@ Options globales disponibles sur `index`, `stats`, `search` et `analyze` :
 - `--config <chemin>` : chemin explicite vers `iacorrect.toml` (sinon `./iacorrect.toml` est détecté automatiquement avec `--project`, `--all` ou `--with-deps`).
 - `--repo <chemin>` : surcharge ponctuelle du répertoire du dépôt.
 - `--db <chemin>` : surcharge ponctuelle du fichier SQLite.
+- `--llm-url <url>` / `--llm-model <modèle>` / `--embedding-model <modèle>` : surcharge ponctuelle du LLM principal et du modèle d'embedding.
+- `--summary-url <url>` / `--summary-model <modèle>` / `--workers <N>` : surcharge du modèle léger et du parallélisme pour `--summarize`.
 
 ---
 
@@ -52,11 +54,18 @@ Pour améliorer la recherche sémantique lorsque les tickets utilisent un vocabu
 # Génère jusqu'à 60 résumés équilibrés entre les modules (valeur par défaut : 60)
 .venv/bin/iacorrect index --summarize --max-summaries 60
 
+# Avec modèle léger dédié et parallélisme (sans confirmation interactive via -y)
+.venv/bin/iacorrect index --summarize --summary-model qwen2.5-coder:7b --workers 4 -y
+
 # Combiner indexation complète + génération de résumés
 .venv/bin/iacorrect index --full --summarize --max-summaries 100
 ```
 
-Les résumés déjà stockés en base SQLite (`vec_summaries`) sont conservés tant que le fichier source ne change pas.
+> Lorsque `--workers > 1` avec `--summarize`, IaCorrect affiche un rappel pour vérifier qu'Ollama est configuré pour le parallélisme (`OLLAMA_NUM_PARALLEL`) et demande confirmation (utilisez `-y` / `--yes` en script/CI).
+
+Les résumés déjà stockés en base SQLite (`vec_summaries`) sont conservés tant que le fichier source ne change pas. L'indexation respecte automatiquement les règles `.gitignore` du dépôt (et ignore `.iacorrect/`).
+
+Option avancée d'indexation : `--max-cochange-files <N>` limite le nombre de fichiers par commit pris en compte dans le graphe `co_changes`. Pour `analyze`, `--max-tool-turns <N>` borne le nombre d'appels d'outils LLM en Pass 2.
 
 ### Options multi-projets lors de l'indexation
 

@@ -121,11 +121,13 @@ export const IaCorrectPlugin: Plugin = async ({ worktree, directory }) => {
             .optional()
             .default("hybrid_graph"),
           top: tool.schema.number().int().min(1).max(50).optional().default(10),
+          with_deps: tool.schema.boolean().optional().default(true),
           include_tests: tool.schema.boolean().optional().default(false),
         },
         async execute(args) {
           const cmd = ["search", args.query, "--mode", args.mode ?? "hybrid_graph", "--top", String(args.top ?? 10)];
           cmd.push(...defaultScopeArgs(root, args.project));
+          if (args.project && args.with_deps !== false) cmd.push("--with-deps");
           if (args.include_tests) cmd.push("--include-tests");
           return runIaCorrect(root, cmd);
         },
@@ -138,10 +140,12 @@ export const IaCorrectPlugin: Plugin = async ({ worktree, directory }) => {
           issue: tool.schema.string().min(1).describe("Bug ticket or architecture question"),
           project: tool.schema.string().optional().describe("Project name from iacorrect.toml"),
           top: tool.schema.number().int().min(1).max(30).optional().default(12),
+          with_deps: tool.schema.boolean().optional().default(true),
         },
         async execute(args) {
           const cmd = ["analyze", args.issue, "--top", String(args.top ?? 12)];
           cmd.push(...defaultScopeArgs(root, args.project));
+          if (args.project && args.with_deps !== false) cmd.push("--with-deps");
           return runIaCorrect(root, cmd);
         },
       }),

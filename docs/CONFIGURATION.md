@@ -88,13 +88,16 @@ Copiez le modèle fourni et adaptez-le si nécessaire :
 cp .env.example .env
 ```
 
-Variables principales dans `.env` :
+Variables principales dans `.env` (centralisables aussi dans `iacorrect.toml` via `[llm]` et `[index]`, chargés par `Settings.from_toml()`) :
 
 - `LLM_BASE_URL=http://localhost:11434/v1` (ou `http://localhost:8080/v1` pour `llama-server`)
 - `LLM_MODEL=qwen4:32b`
 - `EMBEDDING_MODEL=jinaai/jina-embeddings-v2-base-code`
+- `SUMMARY_LLM_BASE_URL` / `SUMMARY_LLM_MODEL` / `SUMMARY_WORKERS` : modèle léger et nombre de workers parallèles pour `index --summarize`
 - `IACORRECT_CONFIG=./iacorrect.toml` (pour le mode multi-projets)
 - `IACORRECT_REPO_DIR` et `IACORRECT_DB_PATH` (surcharges utiles en projet unique)
+
+> **Respect de `.gitignore`** : lors de l'indexation, IaCorrect respecte automatiquement le `.gitignore` du dépôt (via `git ls-files` en Git, ou filtrage `.gitignore` en SVN / mode générique).
 
 ---
 

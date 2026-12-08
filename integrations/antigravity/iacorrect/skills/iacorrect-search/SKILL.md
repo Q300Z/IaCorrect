@@ -16,6 +16,6 @@ Use this skill to locate relevant files, classes, and symbols in a workspace ind
    ```
 3. Useful options:
    - `--mode {fts,vector,hybrid_rrf,hybrid_graph}` to select a specific retrieval mode.
-   - `--project <name>` or `--all` (with optional `--with-deps`) when `iacorrect.toml` defines multiple projects.
+   - `--project <name> --with-deps` (always include `--with-deps` when `iacorrect.toml` links related projects via `depends_on`, even across different disks) or `--all`.
    - `--include-tests` when test files are relevant.
 4. Read only the top-ranked files returned by `iacorrect search` instead of scanning the repository broadly.

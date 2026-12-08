@@ -5,11 +5,11 @@ Integrates [IaCorrect](https://github.com/Q300Z/IaCorrect) codebase intelligence
 ## Contents
 
 - `plugin.json` — Plugin manifest and suggested prompts.
-- `hooks.json` — `iacorrect-session-context` (`SessionStart`, enabled) and `iacorrect-auto-reindex` (`PostToolUse`, disabled by default).
+- `hooks.json` — `iacorrect-session-context` (`SessionStart`, enabled) and `iacorrect-auto-reindex` (`PostToolUse`, enabled by default).
 - `scripts/session_status.sh` — Detects `iacorrect.toml` or `data/*.db` and injects a session hint.
 - `scripts/post_edit_reindex.sh` — Runs incremental `iacorrect index` after file edits when enabled.
 - `rules/AGENTS.md` — Instructs the agent to prefer `iacorrect search` / `iacorrect analyze` over broad recursive greps.
-- `skills/` — `iacorrect-search`, `iacorrect-analyze`, and `iacorrect-index` skills.
+- `skills/` — `iacorrect-bootstrap`, `iacorrect-search`, `iacorrect-analyze`, and `iacorrect-index` skills.
 
 ## Validation & Installation
 
@@ -31,6 +31,6 @@ Verify installed plugins:
 agy plugin list
 ```
 
-## Enabling Optional Auto-Reindex Hook
+## Auto-Reindex Hook
 
-The `iacorrect-auto-reindex` hook in `hooks.json` is disabled by default (`"enabled": false`) to avoid running incremental indexing on every file edit unless desired. To enable it, set `"enabled": true` under `iacorrect-auto-reindex` in `hooks.json` (or enable it in your Antigravity plugin configuration).
+The `iacorrect-auto-reindex` hook in `hooks.json` is enabled by default (`"enabled": true`) to keep the index updated incrementally after file edits. To disable it, set `"enabled": false` under `iacorrect-auto-reindex` in `hooks.json`.
