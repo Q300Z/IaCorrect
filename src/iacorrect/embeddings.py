@@ -21,7 +21,7 @@ class Embedder:
         self.model_name = model_name
         self.cache_dir = cache_dir
         self.cache_dir.mkdir(parents=True, exist_ok=True)
-        self._threads = threads if threads is not None else min(4, os.cpu_count() or 2)
+        self._threads = threads if threads is not None else (os.cpu_count() or 1)
         self._is_e5 = "e5" in model_name.lower()
         self._model: TextEmbedding | None = None
         self._dim: int | None = None
