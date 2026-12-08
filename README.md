@@ -182,9 +182,27 @@ IaCorrect peut être branché directement dans vos agents de code :
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 
-# Suite de tests unitaires et E2E (34 tests)
+# Suite de tests unitaires et E2E (43 tests)
 .venv/bin/python -m unittest discover -s tests -v
 ```
+
+### Autocomplétion bash
+
+```bash
+# Option 1 : activation pour la session courante
+eval "$(.venv/bin/iacorrect completion bash)"
+
+# Option 2 : installation permanente (utilisateur)
+mkdir -p ~/.local/share/bash-completion/completions
+.venv/bin/iacorrect completion bash > ~/.local/share/bash-completion/completions/iacorrect
+
+# Option 3 : installation système (tous les utilisateurs)
+.venv/bin/iacorrect completion bash | sudo tee /usr/share/bash-completion/completions/iacorrect
+```
+
+Complétion des sous-commandes, des options par commande, des chemins (`--config`,
+`--repo`, `--db`), des modes de recherche (`--mode`) et des **noms de projets
+déclarés dans `iacorrect.toml`** (`--project`, lit la section `[projects.*]`).
 
 ---
 

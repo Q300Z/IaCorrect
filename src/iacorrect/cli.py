@@ -14,6 +14,7 @@ import httpx
 from iacorrect.analyzer import analyze_issue
 from iacorrect.benchmark import run_benchmark
 from iacorrect.compare import run_comparison
+from iacorrect.completion import SHELLS, render_completion
 from iacorrect.config import Settings, WorkspaceConfig
 from iacorrect.db import connect
 from iacorrect.embeddings import Embedder
@@ -267,6 +268,12 @@ def main() -> None:
     )
     p_cmp.add_argument("--max-turns", type=int, default=12)
 
+    p_comp = sub.add_parser(
+        "completion",
+        help="Print a shell completion script (source it or install it)",
+    )
+    p_comp.add_argument("shell", choices=SHELLS, help="Target shell")
+
     args = parser.parse_args()
 
     if args.command in ("index", "stats", "search", "analyze"):
@@ -306,6 +313,9 @@ def _dispatch(
     args: argparse.Namespace,
     ws: WorkspaceConfig | None,
 ) -> None:
+    if args.command == "completion":
+        print(render_completion(args.shell), end="")
+        return
     if args.command == "index":
         if args.summarize and not args.yes:
             ref_settings = (
