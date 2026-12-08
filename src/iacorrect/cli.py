@@ -85,6 +85,11 @@ def main() -> None:
     )
     common.add_argument("--repo", type=Path, default=None, help="Override repository path")
     common.add_argument("--db", type=Path, default=None, help="Override SQLite DB path")
+    common.add_argument("--llm-url", default=None, help="Override LLM base URL (Ollama/llama.cpp)")
+    common.add_argument("--llm-model", default=None, help="Override LLM model for analysis")
+    common.add_argument(
+        "--embedding-model", default=None, help="Override fastembed embedding model"
+    )
 
     parser = argparse.ArgumentParser(
         prog="iacorrect",
@@ -103,6 +108,11 @@ def main() -> None:
     )
     p_idx.add_argument("--max-summaries", type=int, default=60)
     p_idx.add_argument(
+        "--summary-url",
+        default=None,
+        help="Override LLM base URL for --summarize (default: SUMMARY_LLM_BASE_URL or LLM_BASE_URL)",
+    )
+    p_idx.add_argument(
         "--summary-model",
         default=None,
         help="Override LLM model for --summarize (default: SUMMARY_LLM_MODEL or qwen2.5-coder:7b)",
@@ -112,6 +122,12 @@ def main() -> None:
         type=int,
         default=None,
         help="Parallel workers for --summarize (default: SUMMARY_WORKERS or 4)",
+    )
+    p_idx.add_argument(
+        "--max-cochange-files",
+        type=int,
+        default=None,
+        help="Ignore commits touching more than N files for co_changes (default: 15)",
     )
     p_idx.add_argument(
         "-y",
@@ -137,6 +153,12 @@ def main() -> None:
     )
     p_analyze.add_argument("issue", help="Issue description")
     p_analyze.add_argument("--top", type=int, default=12)
+    p_analyze.add_argument(
+        "--max-tool-turns",
+        type=int,
+        default=3,
+        help="Max Pass 2 indexed tool-calling turns (default: 3)",
+    )
 
     p_bench = sub.add_parser("benchmark", help="Run Recall@K benchmark on real commits")
     p_bench.add_argument("--limit", type=int, default=40)
@@ -172,11 +194,21 @@ def main() -> None:
                 print("Opération annulée.", file=sys.stderr)
                 return
 
-        def _apply_summary_overrides(s: Settings) -> Settings:
-            if args.summary_model:
+        def _apply_overrides(s: Settings) -> Settings:
+            if getattr(args, "llm_url", None):
+                s.llm_base_url = args.llm_url
+            if getattr(args, "llm_model", None):
+                s.llm_model = args.llm_model
+            if getattr(args, "embedding_model", None):
+                s.embedding_model = args.embedding_model
+            if getattr(args, "summary_url", None):
+                s.summary_llm_base_url = args.summary_url
+            if getattr(args, "summary_model", None):
                 s.summary_llm_model = args.summary_model
-            if args.workers is not None:
+            if getattr(args, "workers", None) is not None:
                 s.summary_workers = max(1, args.workers)
+            if getattr(args, "max_cochange_files", None) is not None:
+                s.max_cochange_files = max(2, args.max_cochange_files)
             return s
 
         if args.all_projects:
@@ -184,7 +216,7 @@ def main() -> None:
                 parser.error("--all requires --config or iacorrect.toml in current directory")
             results = {}
             for pname in ws.projects:
-                s = _apply_summary_overrides(ws.settings_for_project(pname))
+                s = _apply_overrides(ws.settings_for_project(pname))
                 results[pname] = index_repository(
                     s,
                     full=args.full,
@@ -193,7 +225,7 @@ def main() -> None:
                 )
             print(json.dumps(results, indent=2, ensure_ascii=False))
         else:
-            s = _apply_summary_overrides(_resolve_settings(ws, args.project, args.repo, args.db))
+            s = _apply_overrides(_resolve_settings(ws, args.project, args.repo, args.db))
             res = index_repository(
                 s,
                 full=args.full,
@@ -257,11 +289,18 @@ def main() -> None:
 
     elif args.command == "analyze":
         s = _resolve_settings(ws, args.project, args.repo, args.db)
+        if args.llm_url:
+            s.llm_base_url = args.llm_url
+        if args.llm_model:
+            s.llm_model = args.llm_model
+        if args.embedding_model:
+            s.embedding_model = args.embedding_model
         if ws is not None and args.project and args.with_deps:
             res = analyze_issue(
                 args.issue,
                 s,
                 top_k=args.top,
+                max_tool_turns=args.max_tool_turns,
                 workspace=ws,
                 project_name=args.project,
             )
