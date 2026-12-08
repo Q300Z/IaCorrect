@@ -37,7 +37,7 @@ def _resolve_settings(
     if ws is not None and project is not None:
         settings = ws.settings_for_project(project)
     else:
-        settings = Settings()
+        settings = Settings.from_toml()
     if repo is not None:
         settings.repo_dir = repo.expanduser().resolve()
     if db is not None:

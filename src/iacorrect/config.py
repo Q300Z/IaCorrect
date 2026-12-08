@@ -126,6 +126,33 @@ class Settings:
             )
         self.cache_dir = Path(self.cache_dir).expanduser().resolve()
 
+    @classmethod
+    def from_toml(cls, toml_path: Path | None = None) -> Settings:
+        """Load unified Settings from .env + iacorrect.toml (if present)."""
+        root = _default_project_root()
+        load_dotenv(root / ".env")
+        candidate = toml_path or (
+            Path(os.getenv("IACORRECT_CONFIG"))
+            if os.getenv("IACORRECT_CONFIG")
+            else root / "iacorrect.toml"
+        )
+        if candidate.is_file():
+            ws = WorkspaceConfig.from_toml(candidate)
+            if ws.projects:
+                first = next(iter(ws.projects))
+                return ws.settings_for_project(first)
+            return cls(
+                project_root=ws.root_dir,
+                cache_dir=ws.cache_dir,
+                llm_base_url=ws.llm_base_url,
+                llm_model=ws.llm_model,
+                summary_llm_base_url=ws.summary_llm_base_url,
+                summary_llm_model=ws.summary_llm_model,
+                summary_workers=ws.summary_workers,
+                embedding_model=ws.embedding_model,
+            )
+        return cls()
+
 
 @dataclass
 class ProjectConfig:
