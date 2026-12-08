@@ -46,7 +46,8 @@ Options globales disponibles sur `index`, `stats`, `search` et `analyze` :
 
 - En **Git**, l'indexation incrémentale s'appuie sur le diff depuis le dernier commit indexé ainsi que sur les modifications locales non commitées.
 - En **SVN**, elle s'appuie sur le journal de révisions (`svn log --xml`) et l'état local du working copy.
-- En **dossier simple** (sans `.git` ni `.svn`, ou dépôt Git sans commit initial), IaCorrect bascule automatiquement sur le scan incrémental par empreinte (`content_hash`) et prend en charge les projets **Vue / Nuxt (`.vue`)**, JS/TS, Java, SQL, JSP, HTML, XML, Markdown et `.properties`.
+- En **dossier simple** (sans `.git` ni `.svn`, ou dépôt Git sans commit initial), IaCorrect bascule automatiquement sur le scan incrémental par empreinte (`content_hash`) et prend en charge les projets **Python (`.py`)**, **Vue / Nuxt (`.vue`)**, JS/TS, Java, SQL, JSP, HTML, XML, Markdown et `.properties`.
+- Pour automatiser la réindexation uniquement lors des commits et `git pull`, installez les hooks `post-commit` et `post-merge` : `./scripts/install_git_hooks.sh /chemin/vers/repo`.
 
 ### Générer des résumés métier (`--summarize`)
 
@@ -63,7 +64,7 @@ Pour améliorer la recherche sémantique lorsque les tickets utilisent un vocabu
 .venv/bin/iacorrect index --full --summarize --max-summaries 100
 ```
 
-> Lorsque `--workers > 1` avec `--summarize`, IaCorrect affiche un rappel pour vérifier qu'Ollama est configuré pour le parallélisme (`OLLAMA_NUM_PARALLEL`) et demande confirmation (utilisez `-y` / `--yes` en script/CI).
+> Lorsque `--workers > 1` avec `--summarize`, IaCorrect affiche un rappel pour vérifier qu'Ollama est configuré pour le parallélisme (`OLLAMA_NUM_PARALLEL`) et demande confirmation (utilisez `-y` / `--yes` en script/CI). Le rapport JSON indique `summaries_eligible_remaining` pour savoir s'il reste des fichiers éligibles après le cap `--max-summaries`.
 
 Les résumés déjà stockés en base SQLite (`vec_summaries`) sont conservés tant que le fichier source ne change pas. L'indexation respecte automatiquement les règles `.gitignore` du dépôt (et ignore `.iacorrect/`).
 
@@ -104,6 +105,8 @@ La commande `search` interroge l'index local sans appeler le LLM :
 
 - `--top <N>` : nombre de résultats retournés (défaut : `10`).
 - `--include-tests` : inclut les fichiers de tests dans les résultats (exclus par défaut).
+- `--explain` : affiche la signature du symbole correspondant sous chaque résultat.
+- `--json` : retourne les résultats complets au format JSON (`file_path`, `start_line`, `end_line`, `symbol_name`, `signature`, `score`, `sources`).
 - `--project <nom>` : cible un projet dans `iacorrect.toml`.
 - `--with-deps` : étend la recherche aux dépendances `depends_on` du projet ciblé.
 
