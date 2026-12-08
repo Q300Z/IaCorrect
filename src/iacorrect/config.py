@@ -391,15 +391,25 @@ class WorkspaceConfig:
         dfs(project_name)
         return ordered
 
-    def settings_for_project(self, project_name: str) -> Settings:
-        """Create a Settings instance configured for a specific project."""
+    def settings_for_project(self, project_name: str, respect_db_env: bool = True) -> Settings:
+        """Create a Settings instance configured for a specific project.
+
+        Priority for the database path: IACORRECT_DB_PATH env var (when
+        respect_db_env) > [projects.*].db_path in toml > <data_dir>/<name>.db.
+        Multi-project callers (--all, --with-deps) pass respect_db_env=False
+        since a single env var cannot address several indexes.
+        """
         if project_name not in self.projects:
             raise ValueError(f"Unknown project: '{project_name}'")
         proj = self.projects[project_name]
+        db = proj.db_path or (self.data_dir / f"{proj.name}.db")
+        env_db = os.getenv("IACORRECT_DB_PATH") if respect_db_env else None
+        if env_db:
+            db = Path(env_db).expanduser()
         return Settings(
             project_root=self.root_dir,
             repo_dir=proj.path,
-            db_path=proj.db_path or (self.data_dir / f"{proj.name}.db"),
+            db_path=db,
             cache_dir=self.cache_dir,
             llm_base_url=self.llm_base_url,
             llm_model=self.llm_model,

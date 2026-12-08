@@ -182,7 +182,7 @@ IaCorrect peut être branché directement dans vos agents de code :
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 
-# Suite de tests unitaires et E2E (43 tests)
+# Suite de tests unitaires et E2E (64 tests)
 .venv/bin/python -m unittest discover -s tests -v
 ```
 

@@ -109,7 +109,7 @@ Variables principales dans `.env` (centralisables aussi dans `iacorrect.toml` vi
 - `SUMMARY_LLM_BASE_URL` / `SUMMARY_LLM_MODEL` / `SUMMARY_WORKERS` : modèle léger et nombre de workers parallèles pour `index --summarize`
 - `IACORRECT_CONFIG=./iacorrect.toml` (pour le mode multi-projets)
 - `IACORRECT_ROOT` : racine du projet pour la recherche automatique de `.env` et `iacorrect.toml` (par défaut le répertoire courant `.`)
-- `IACORRECT_REPO_DIR` et `IACORRECT_DB_PATH` (surcharges utiles en projet unique ; par défaut le répertoire courant `.` et `.iacorrect/index.db`)
+- `IACORRECT_REPO_DIR` et `IACORRECT_DB_PATH` (surcharges utiles en projet unique ; par défaut le répertoire courant `.` et `.iacorrect/index.db`). **Priorité pour `IACORRECT_DB_PATH`** : option `--db` (CLI) > variable d'environnement > `db_path` des `[projects.*]` dans `iacorrect.toml` > défaut `.iacorrect/index.db`. La variable d'environnement **écrase** donc `db_path` du toml (pratique pour CI/automatisation) ; en mode multi-projet (`--all` / `--with-deps`) elle est ignorée avec un avertissement explicite, une seule variable ne pouvant pas désigner plusieurs index.
 - `IACORRECT_CACHE_DIR` (par défaut `~/.cache/iacorrect/fastembed` afin de ne pas polluer le dépôt analysé)
 - `IACORRECT_MAX_RAM_MB`, `IACORRECT_MAX_RAM_PERCENT` (défaut `70`), `IACORRECT_MIN_FREE_RAM_MB` (défaut `1024`), `IACORRECT_EMBED_BATCH_SIZE` (défaut `16`), `IACORRECT_INDEX_BATCH_FILES` (défaut `100`) : protection anti-OOM (`MemoryGuard`) et indexation en streaming par lots (également configurables via `[memory]` dans `iacorrect.toml`).
 

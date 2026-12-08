@@ -104,12 +104,31 @@ La commande `search` interroge l'index local sans appeler le LLM :
 ### Options utiles
 
 - `--top <N>` : nombre de résultats retournés (défaut : `10`).
+- `--min-sim <FLOAT>` (0..1) : filtre les résultats **sans preuve lexicale** (FTS) dont la similarité vectorielle maximale est inférieure au seuil (ex. : `--min-sim 0.45`). Utile pour les agents LLM afin d'éviter les faux positifs « voisins vectoriels » sur des requêtes hors périmètre. Les résultats avec preuve FTS sont conservés quel que soit leur score vectoriel.
 - `--include-tests` (alias `--all-roles`) : inclut dans les résultats les fichiers dont le rôle n'est pas `code` — tests, documentation (`.md`, `.txt`) et configuration (`.toml`, `.yaml`, `Makefile`, etc.), exclus de la recherche par défaut.
-- Si aucun résultat n'est trouvé, IaCorrect affiche un message explicite : une astuce `--include-tests` si l'index contient des fichiers non `code`, ou un avertissement « index vide » si aucun fichier n'a été indexé (exclus par `exclude_dirs`/`exclude_patterns` ou extension non supportée).
+- Si aucun résultat n'est trouvé, IaCorrect affiche un message explicite : une astuce `--include-tests` si l'index contient des fichiers non `code`, un message dédié si `--min-sim` a tout filtré, ou un avertissement « index vide » si aucun fichier n'a été indexé (exclus par `exclude_dirs`/`exclude_patterns` ou extension non supportée).
 - `--explain` : affiche la signature du symbole correspondant sous chaque résultat.
-- `--json` : retourne les résultats complets au format JSON (`file_path`, `start_line`, `end_line`, `symbol_name`, `signature`, `score`, `sources`).
+- `--json` : retourne les résultats complets au format JSON (`file_path`, `start_line`, `end_line`, `symbol_name`, `signature`, `score`, `vector_similarity`, `sources`).
 - `--project <nom>` : cible un projet dans `iacorrect.toml`.
 - `--with-deps` : étend la recherche aux dépendances `depends_on` du projet ciblé.
+
+### Garde-fou de pertinence
+
+La recherche vectorielle *nearest-neighbor* retourne toujours des voisins, même pour une
+requête sans rapport avec le dépôt : sans garde-fou, un agent LLM peut citer un fichier
+non pertinent avec assurance. Pour contrer ce risque :
+
+- chaque résultat affiche sa **similarité cosinus brute** (`sim=0.60`) à côté du score RRF ;
+  la valeur JSON correspondante est `vector_similarity` ;
+- si **aucun** résultat n'a de preuve lexicale (FTS) ni similarité vectorielle ≥ 0.45,
+  IaCorrect affiche un avertissement `⚠ Aucun résultat fortement pertinent` sur stderr
+  (les résultats restent affichés) ;
+- `--min-sim 0.45` supprime automatiquement ces faux positifs (message explicite du
+  nombre de résultats filtrés).
+
+Coût mémoire : les modes `vector`/`hybrid_*` chargent le modèle d'embeddings (~900 MiB
+RSS, ~1 s au premier appel). Le mode `--mode fts` ne le charge **jamais** (~85 MiB,
+~0.3 s) : parfait pour les micro-projets ou les environnements contraints en RAM.
 
 Exemples :
 
@@ -117,11 +136,14 @@ Exemples :
 # Recherche par défaut (hybrid_graph, top 10, hors tests)
 .venv/bin/iacorrect search "OAuth20RequestSigner DPoP"
 
-# Recherche lexicale stricte incluant les tests
+# Recherche lexicale stricte incluant les tests (léger : pas de modèle vectoriel)
 .venv/bin/iacorrect search "refreshToken" --mode fts --include-tests --top 15
 
 # Recherche sémantique pure
 .venv/bin/iacorrect search "calcul de TVA sur facture d'avoir" --mode vector --top 10
+
+# Filtrage des faux positifs sémantiques (requêtes hors périmètre)
+.venv/bin/iacorrect search "xyzquinelignore123" --min-sim 0.45
 ```
 
 ---
@@ -270,7 +292,7 @@ Compare le pipeline indexé (`iacorrect`) face à un agent sans index (style Ope
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 
-# Suite de tests unitaires et E2E (43 tests)
+# Suite de tests unitaires et E2E (64 tests)
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
@@ -287,3 +309,37 @@ mkdir -p ~/.local/share/bash-completion/completions
 
 Complète les sous-commandes, les options, les chemins (`--config`, `--repo`, `--db`),
 les modes (`--mode`) et les noms de projets de `iacorrect.toml` (`--project`).
+
+---
+
+## 8. Limites connues & bonnes pratiques
+
+### Limites mesurées (REX benchmarks + usage réel)
+
+- **Rappel mince sur les très petits dépôts** : la fusion RRF et le graphe ont besoin
+  de matière (symboles, imports, co-changes). Sur 2–5 fichiers, attendez-vous à 1–2
+  résultats fiables pour `--top 5`. Les gros dépôts (>50 fichiers) sont le cas
+  d'usage optimal (Recall@10 mesuré : 49,8 % en `fts` → 59,9 % en `hybrid_graph`).
+- **Coût fixe des modes vectoriels** : le chargement du modèle d'embeddings coûte
+  ~900 MiB RSS et ~1 s, quelle que soit la taille du dépôt. Pour les micro-projets
+  ou les machines à RAM contrainte, `--mode fts` (~85 MiB, ~0,3 s) couvre les noms
+  exacts et le vocabulaire du dépôt.
+- **Tests/documentation hors recherche par défaut** : une réponse peut vivre dans un
+  test ; le message « 0 résultat » guide alors vers `--include-tests`.
+- **Voisins vectoriels inévitables** : la recherche *nearest-neighbor* retourne
+  toujours un voisin, même hors périmètre — d'où le garde-fou de pertinence (§3 :
+  `sim=` affiché, avertissement automatique, `--min-sim`).
+
+### Bonnes pratiques
+
+1. Garder le mode par défaut `hybrid_graph` + `--top 10`, puis recouper avec
+   `--explain`/`--json` avant de conclure.
+2. **Pour les agents LLM** : ne jamais accepter un premier résultat sans contrôle —
+   vérifier les lignes citées (`sed`/`read`) avant de les énoncer.
+3. `--include-tests` dès qu'on questionne un comportement attendu (specs, cas limites).
+4. Garder l'index frais avec les hooks `post-commit`/`post-merge`
+   (`install_git_hooks.sh` / `.ps1`) pour profiter de l'incrémental.
+5. Tickets au vocabulaire métier : générer `--summarize` (résumés LLM par fichier).
+6. CI/automatisation : `--db` explicite en priorité ; `IACORRECT_DB_PATH` écrase
+   désormais le `db_path` du toml (voir §2 de CONFIGURATION.md) mais est ignoré
+   en mode multi-projet.

@@ -24,6 +24,9 @@ class RetrievalHit:
     end_line: int = 1
     symbol_type: str = ""
     project: str = ""
+    # Raw best cosine similarity (1 - distance) across vector KNN hits for this
+    # file; None when the file was only reached lexically or via the graph.
+    vector_similarity: float | None = None
 
 
 class HybridRetriever:
@@ -515,11 +518,19 @@ class HybridRetriever:
                     add_rank(fp, rank_u, 0.5, "ui_literal")
 
         if mode in ("vector", "hybrid_rrf", "hybrid_graph"):
+            vec_sim: dict[str, float] = {}  # best raw cosine similarity per file
+
+            def _note_sim(fp: str, distance: float) -> None:
+                sim = min(1.0, max(0.0, 1.0 - float(distance)))  # cosine distance -> similarity
+                if sim > vec_sim.get(fp, -1.0):
+                    vec_sim[fp] = sim
+
             vec_hits = self._vector_symbol_search(sem_q, k=60, roles=active_roles)
             seen_v: set[str] = set()
             rank_v = 0
             for h in vec_hits:
                 fp = h["file_path"]
+                _note_sim(fp, h["distance"])
                 if fp not in seen_v:
                     seen_v.add(fp)
                     rank_v += 1
@@ -527,7 +538,10 @@ class HybridRetriever:
 
             sum_hits = self._vector_summary_search(sem_q, k=20, roles=active_roles)
             for rank_s, h in enumerate(sum_hits, start=1):
+                _note_sim(h["file_path"], h["distance"])
                 add_rank(h["file_path"], rank_s, 0.35, "vec_summary")
+        else:
+            vec_sim = {}
 
         if mode == "hybrid_graph" and scores:
             seed_files = [
@@ -560,6 +574,7 @@ class HybridRetriever:
                     signature=meta.get("signature") or "",
                     start_line=meta.get("start_line") or 1,
                     end_line=meta.get("end_line") or 1,
+                    vector_similarity=vec_sim.get(fp),
                 )
             )
         return hits

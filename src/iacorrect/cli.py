@@ -6,6 +6,7 @@ import argparse
 import contextlib
 import json
 import logging
+import os
 import signal
 import sqlite3
 import sys
@@ -26,7 +27,7 @@ from iacorrect.db import connect
 from iacorrect.embeddings import Embedder
 from iacorrect.indexer import get_stats, index_repository
 from iacorrect.memory_guard import MemoryGuard, MemoryLimitExceeded
-from iacorrect.retriever import HybridRetriever
+from iacorrect.retriever import HybridRetriever, RetrievalHit
 from iacorrect.workspace import WorkspaceRetriever
 
 
@@ -85,8 +86,23 @@ def _bounded_int(low: int, high: int | None, name: str) -> Callable[[str], int]:
             raise argparse.ArgumentTypeError(f"{name} attend un entier (ex. : {low})") from None
         if number < low or (high is not None and number > high):
             span = f"{low}" if high is None else f"{low} et {high}"
+            raise argparse.ArgumentTypeError(f"{name} doit valoir entre {span} (reçu : {number})")
+        return number
+
+    return parse
+
+
+def _bounded_float(low: float, high: float, name: str) -> Callable[[str], float]:
+    """argparse type factory: float within [low, high], with an explicit error message."""
+
+    def parse(value: str) -> float:
+        try:
+            number = float(value)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{name} attend un nombre (ex. : 0.35)") from None
+        if number < low or number > high:
             raise argparse.ArgumentTypeError(
-                f"{name} doit valoir entre {span} (reçu : {number})"
+                f"{name} doit valoir entre {low} et {high} (reçu : {number})"
             )
         return number
 
@@ -214,7 +230,8 @@ def _confirm_summarize_parallel(model: str, base_url: str, workers: int) -> bool
         f"  • Endpoint     : {base_url}\n"
         f"  • Parallélisme : {workers} worker(s)\n"
         "\n"
-        "Avant de continuer, assurez-vous que votre serveur Ollama est configuré pour la parallélisation :\n"
+        "Avant de continuer, assurez-vous que votre serveur LLM (Ollama ou compatible OpenAI)\n"
+        "est joignable et configuré pour la parallélisation. Exemple (Ollama) :\n"
         f"  OLLAMA_NUM_PARALLEL={workers} ollama serve\n"
         f"  ollama pull {model}\n",
         file=sys.stderr,
@@ -234,6 +251,20 @@ def _interrupt_hint(command: str | None) -> str:
             "  Relancez `iacorrect index` pour reprendre là où vous vous êtes arrêté."
         )
     return ""
+
+
+# Cosine similarity below which a vector-only hit is weak evidence. Calibrated on the
+# iacorrect index (jina-embeddings-v2-base-code): junk queries top out around 0.30-0.40,
+# while genuine semantic matches (no lexical overlap) score >= 0.50. Hits with FTS
+# evidence are never considered weak regardless of similarity.
+_LOW_RELEVANCE_SIM = 0.45
+
+
+def _is_low_relevance(hit: RetrievalHit, threshold: float) -> bool:
+    """A hit with no lexical (FTS) evidence and weak or absent vector similarity."""
+    if any(src.startswith("fts") for src in hit.sources):
+        return False
+    return hit.vector_similarity is None or hit.vector_similarity < threshold
 
 
 def main() -> None:
@@ -275,8 +306,7 @@ def main() -> None:
     common.add_argument(
         "--embedding-model",
         default=None,
-        help="Override fastembed embedding model "
-        "(ex. : jinaai/jina-embeddings-v2-base-code)",
+        help="Override fastembed embedding model (ex. : jinaai/jina-embeddings-v2-base-code)",
     )
     common.add_argument(
         "--max-ram-mb",
@@ -334,8 +364,7 @@ def main() -> None:
         "--max-cochange-files",
         type=_bounded_int(1, None, "--max-cochange-files"),
         default=None,
-        help="Ignore commits touching more than N files for co_changes "
-        "(default: 15, ex. : 15)",
+        help="Ignore commits touching more than N files for co_changes (default: 15, ex. : 15)",
     )
     p_idx.add_argument(
         "-y",
@@ -347,7 +376,7 @@ def main() -> None:
     sub.add_parser("stats", parents=[common], help="Show index statistics")
 
     p_search = sub.add_parser("search", parents=[common], help="Run hybrid search")
-    p_search.add_argument("query", help="Search query (ex. : \"refresh token null overwrite\")")
+    p_search.add_argument("query", help='Search query (ex. : "refresh token null overwrite")')
     p_search.add_argument(
         "--mode",
         choices=("fts", "vector", "hybrid_rrf", "hybrid_graph"),
@@ -364,13 +393,23 @@ def main() -> None:
     p_search.add_argument("--include-tests", "--all-roles", action="store_true")
     p_search.add_argument("--json", action="store_true", help="Output search hits as JSON")
     p_search.add_argument(
+        "--min-sim",
+        type=_bounded_float(0.0, 1.0, "--min-sim"),
+        default=None,
+        metavar="FLOAT",
+        help="Drop hits without lexical evidence whose best vector similarity "
+        "is below this value (0..1, ex. : 0.45)",
+    )
+    p_search.add_argument(
         "--explain", action="store_true", help="Show matched symbol signature/details"
     )
 
     p_analyze = sub.add_parser(
         "analyze", parents=[common], help="Analyze an issue end-to-end with LLM"
     )
-    p_analyze.add_argument("issue", help="Issue description (ex. : \"Le token se vide après refresh\")")
+    p_analyze.add_argument(
+        "issue", help='Issue description (ex. : "Le token se vide après refresh")'
+    )
     p_analyze.add_argument(
         "--top",
         type=_bounded_int(1, 200, "--top"),
@@ -463,11 +502,24 @@ def main() -> None:
         sys.exit(1)
 
 
+def _warn_db_env_ignored(args: argparse.Namespace) -> None:
+    """IACORRECT_DB_PATH addresses a single index: warn when a multi-project run ignores it."""
+    multi_project = bool(getattr(args, "all_projects", False) or getattr(args, "with_deps", False))
+    if multi_project and os.getenv("IACORRECT_DB_PATH"):
+        print(
+            "[IaCorrect] Avertissement : IACORRECT_DB_PATH est ignoré en mode multi-projet "
+            "(--all / --with-deps) — une seule variable ne peut pas désigner plusieurs index.\n"
+            "  Utilisez db_path par projet dans iacorrect.toml, ou --db pour un projet unique.",
+            file=sys.stderr,
+        )
+
+
 def _dispatch(
     parser: argparse.ArgumentParser,
     args: argparse.Namespace,
     ws: WorkspaceConfig | None,
 ) -> None:
+    _warn_db_env_ignored(args)
     if args.command == "completion":
         print(render_completion(args.shell), end="")
         return
@@ -482,9 +534,8 @@ def _dispatch(
             target_workers = (
                 args.workers if args.workers is not None else ref_settings.summary_workers
             )
-            if not _confirm_summarize_parallel(
-                target_model, ref_settings.summary_llm_base_url, target_workers
-            ):
+            target_url = args.summary_url or ref_settings.summary_llm_base_url
+            if not _confirm_summarize_parallel(target_model, target_url, target_workers):
                 print("Opération annulée.", file=sys.stderr)
                 return
 
@@ -511,13 +562,13 @@ def _dispatch(
             results = {}
             embedders: dict[tuple[str, Path], Embedder] = {}
             guard_settings = _apply_overrides(
-                ws.settings_for_project(next(iter(ws.projects)))
+                ws.settings_for_project(next(iter(ws.projects)), respect_db_env=False)
                 if ws.projects
                 else Settings.from_toml()
             )
             with MemoryGuard.from_settings(guard_settings, hard_kill=True) as guard:
                 for pname in ws.projects:
-                    s = _apply_overrides(ws.settings_for_project(pname))
+                    s = _apply_overrides(ws.settings_for_project(pname, respect_db_env=False))
                     key = (s.embedding_model, s.cache_dir)
                     shared_embedder = embedders.get(key)
                     if shared_embedder is None:
@@ -597,6 +648,28 @@ def _dispatch(
                 finally:
                     conn.close()
 
+        min_sim = getattr(args, "min_sim", None)
+        dropped = 0
+        if min_sim is not None:
+            kept = [h for h in hits if not _is_low_relevance(h, min_sim)]
+            dropped = len(hits) - len(kept)
+            if dropped:
+                print(
+                    f"[IaCorrect] --min-sim {min_sim} : "
+                    f"{dropped} résultat(s) à faible pertinence filtré(s).",
+                    file=sys.stderr,
+                )
+            hits = kept
+        elif hits and all(_is_low_relevance(h, _LOW_RELEVANCE_SIM) for h in hits):
+            sims = [h.vector_similarity for h in hits if h.vector_similarity is not None]
+            sim_txt = f" (similarité max ≈ {max(sims):.2f})" if sims else ""
+            print(
+                f"[IaCorrect] ⚠ Aucun résultat fortement pertinent{sim_txt} : ces fichiers "
+                "ne correspondent ni lexicalement ni sémantiquement de façon fiable.\n"
+                "  Vérifiez la requête ; --min-sim 0.45 filtrera automatiquement ces faux positifs.",
+                file=sys.stderr,
+            )
+
         if getattr(args, "json", False):
             payload = [
                 {
@@ -609,6 +682,9 @@ def _dispatch(
                     "symbol_type": h.symbol_type,
                     "signature": h.signature,
                     "score": round(h.score, 6),
+                    "vector_similarity": (
+                        round(h.vector_similarity, 4) if h.vector_similarity is not None else None
+                    ),
                     "sources": h.sources,
                 }
                 for h in hits
@@ -629,6 +705,11 @@ def _dispatch(
                     print(
                         "L'index est vide (0 fichier indexé) — vérifiez les exclusions ou extensions supportées."
                     )
+                elif dropped:
+                    print(
+                        f"Aucun résultat au-dessus du seuil --min-sim {min_sim} — "
+                        "abaissez le seuil, vérifiez la requête, ou utilisez --include-tests."
+                    )
                 else:
                     print("Aucun résultat trouvé.")
                     if not args.include_tests:
@@ -644,8 +725,12 @@ def _dispatch(
                     else h.file_path
                 )
                 sym_tag = f" ({h.symbol_name})" if h.symbol_name else ""
+                sim_tag = (
+                    f", sim={h.vector_similarity:.2f}" if h.vector_similarity is not None else ""
+                )
                 print(
-                    f"{i:2d}. {proj_tag}{loc}{sym_tag}  (score={h.score:.4f}, via={','.join(h.sources)})"
+                    f"{i:2d}. {proj_tag}{loc}{sym_tag}  "
+                    f"(score={h.score:.4f}{sim_tag}, via={','.join(h.sources)})"
                 )
                 if getattr(args, "explain", False) and h.signature:
                     print(f"      sig: {h.signature[:120]}")

@@ -8,6 +8,7 @@ const IACORRECT_RULES = [
   "# IaCorrect Workspace Rules",
   "- Auto-Bootstrap: On your first codebase exploration, call `iacorrect_stats`. If no index exists yet (`iacorrect.toml`, `.iacorrect/index.db`, or `data/*.db`), call `iacorrect_bootstrap` immediately (pass `deps` for linked/cross-disk projects) without asking the user to run setup manually.",
   "- Search First: Whenever an IaCorrect index is present, prefer `iacorrect_search` (`hybrid_graph`) or `iacorrect_analyze` before broad recursive grep or directory scans.",
+  "- Relevance Check: Search returns ranked candidates, not verified answers. Hits with FTS evidence or high `vector_similarity` are trustworthy; if results look weak (low similarity, warning about low relevance), rephrase the query or raise `min_sim` before citing files. Always confirm the exact lines you cite (sed/read) before stating them as fact.",
   "- Maintenance: After substantial file edits or commits, run `iacorrect_index` to keep the SQLite/FTS5/vector index up to date.",
 ].join("\n");
 
@@ -168,6 +169,13 @@ export default Plugin.define({
             top: { type: "integer", minimum: 1, maximum: 50 },
             with_deps: { type: "boolean" },
             include_tests: { type: "boolean" },
+            min_sim: {
+              type: "number",
+              minimum: 0,
+              maximum: 1,
+              description:
+                "Drop hits without lexical (FTS) evidence whose vector similarity is below this threshold (e.g. 0.45) to avoid false positives on out-of-scope queries",
+            },
           },
           required: ["query"],
           additionalProperties: false,
@@ -186,6 +194,7 @@ export default Plugin.define({
           cmd.push(...defaultScopeArgs(root, args.project as string | undefined));
           if (args.project && args.with_deps !== false) cmd.push("--with-deps");
           if (args.include_tests) cmd.push("--include-tests");
+          if (args.min_sim !== undefined) cmd.push("--min-sim", String(args.min_sim));
           return { content: await runIaCorrect(root, cmd) };
         },
       });
