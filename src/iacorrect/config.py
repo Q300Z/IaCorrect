@@ -178,9 +178,10 @@ class Settings:
         )
         if candidate.is_file():
             ws = WorkspaceConfig.from_toml(candidate)
-            if ws.projects:
-                first = next(iter(ws.projects))
-                return ws.settings_for_project(first)
+            if len(ws.projects) == 1:
+                only_proj = next(iter(ws.projects.values()))
+                if only_proj.path.resolve() == root.resolve():
+                    return ws.settings_for_project(only_proj.name)
             return cls(
                 project_root=ws.root_dir,
                 cache_dir=ws.cache_dir,
