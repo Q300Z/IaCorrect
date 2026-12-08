@@ -68,6 +68,39 @@ class MarkdownExtractor:
         )
 
 
+class TextConfigExtractor:
+    """Generic extractor for config, build, shell, and plain-text files."""
+
+    extensions = (".toml", ".yaml", ".yml", ".sh", ".gradle", ".kts", ".txt")
+
+    def extract(self, rel_path: str, text: str, content_hash: str) -> FileExtraction:
+        fname = Path(rel_path).name
+        low = fname.lower()
+        lines = text.splitlines()
+        role = "doc" if low.endswith(".txt") else "config"
+        lang = "shell" if low.endswith(".sh") or low == "makefile" else "config"
+        preview = "\n".join(lines[:120])[:2000]
+        sym = ExtractedSymbol(
+            parent_name=fname,
+            name=fname,
+            symbol_type="config_file",
+            signature=f"{lang}: {fname}",
+            doc="",
+            body_preview=preview,
+            start_line=1,
+            end_line=max(1, len(lines)),
+            content_hash=sha256_text(preview),
+        )
+        return FileExtraction(
+            path=rel_path,
+            content_hash=content_hash,
+            language=lang,
+            file_role=role,
+            class_skeleton=sym.signature,
+            symbols=[sym],
+        )
+
+
 class PropertiesExtractor:
     extensions = (".properties",)
 

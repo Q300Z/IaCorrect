@@ -104,6 +104,7 @@ class Settings:
             ".cache",
             ".nuxt",
             ".output",
+            "output",
             ".next",
             ".svelte-kit",
             ".turbo",
@@ -124,6 +125,7 @@ class Settings:
             ".vscode",
         }
     )
+    exclude_patterns: tuple[str, ...] = ()
     excluded_extensions: frozenset[str] = frozenset(
         {
             ".class",
@@ -193,6 +195,8 @@ class Settings:
                 min_free_ram_mb=ws.min_free_ram_mb,
                 embed_batch_size=ws.embed_batch_size,
                 index_batch_files=ws.index_batch_files,
+                excluded_dirs=ws.excluded_dirs,
+                exclude_patterns=ws.exclude_patterns,
             )
         return cls()
 
@@ -227,6 +231,8 @@ class WorkspaceConfig:
     min_free_ram_mb: int = 1024
     embed_batch_size: int = 16
     index_batch_files: int = 100
+    excluded_dirs: frozenset[str] = field(default_factory=lambda: Settings.excluded_dirs)
+    exclude_patterns: tuple[str, ...] = ()
     projects: dict[str, ProjectConfig] = field(default_factory=dict)
 
     @classmethod
@@ -241,6 +247,7 @@ class WorkspaceConfig:
         emb_sec = data.get("embeddings") or {}
         storage_sec = data.get("storage") or {}
         mem_sec = data.get("memory") or {}
+        index_sec = data.get("index") or {}
 
         raw_data_dir = storage_sec.get("data_dir") or "./data"
         data_dir = Path(raw_data_dir).expanduser()
@@ -305,6 +312,13 @@ class WorkspaceConfig:
             ),
         )
 
+        extra_excl_dirs = {
+            str(d).strip() for d in (index_sec.get("exclude_dirs") or []) if str(d).strip()
+        }
+        excluded_dirs = Settings.excluded_dirs | frozenset(extra_excl_dirs)
+        exclude_patterns = tuple(
+            str(p).strip() for p in (index_sec.get("exclude_patterns") or []) if str(p).strip()
+        )
         projects: dict[str, ProjectConfig] = {}
         for name, pdata in (data.get("projects") or {}).items():
             raw_path = Path(str(pdata["path"])).expanduser()
@@ -343,6 +357,8 @@ class WorkspaceConfig:
             min_free_ram_mb=min_free_ram_mb,
             embed_batch_size=embed_batch_size,
             index_batch_files=index_batch_files,
+            excluded_dirs=excluded_dirs,
+            exclude_patterns=exclude_patterns,
             projects=projects,
         )
 
@@ -394,4 +410,6 @@ class WorkspaceConfig:
             min_free_ram_mb=self.min_free_ram_mb,
             embed_batch_size=self.embed_batch_size,
             index_batch_files=self.index_batch_files,
+            excluded_dirs=self.excluded_dirs,
+            exclude_patterns=self.exclude_patterns,
         )

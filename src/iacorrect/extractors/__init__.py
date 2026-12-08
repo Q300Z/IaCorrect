@@ -20,7 +20,11 @@ from iacorrect.extractors.js_extractor import JsExtractor
 from iacorrect.extractors.jsp_extractor import JspExtractor
 from iacorrect.extractors.python_extractor import PythonExtractor
 from iacorrect.extractors.sql_extractor import SqlExtractor
-from iacorrect.extractors.text_extractors import MarkdownExtractor, PropertiesExtractor
+from iacorrect.extractors.text_extractors import (
+    MarkdownExtractor,
+    PropertiesExtractor,
+    TextConfigExtractor,
+)
 from iacorrect.extractors.vue_extractor import VueExtractor
 from iacorrect.extractors.xml_extractor import XmlExtractor
 
@@ -35,7 +39,10 @@ _EXTRACTORS: tuple[FileExtractor, ...] = (
     PythonExtractor(),
     MarkdownExtractor(),
     PropertiesExtractor(),
+    TextConfigExtractor(),
 )
+
+_TEXT_CONFIG_EXTRACTOR = TextConfigExtractor()
 
 REGISTRY: dict[str, FileExtractor] = {
     ext: extractor for extractor in _EXTRACTORS for ext in extractor.extensions
@@ -50,6 +57,8 @@ def supported_extensions() -> tuple[str, ...]:
 def get_extractor(rel_path: str) -> FileExtractor | None:
     """Return matching extractor for a relative file path."""
     low = rel_path.lower()
+    if Path(low).name in ("makefile", "gnumakefile"):
+        return _TEXT_CONFIG_EXTRACTOR
     for ext, extractor in REGISTRY.items():
         if low.endswith(ext):
             return extractor

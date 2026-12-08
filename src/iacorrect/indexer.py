@@ -20,6 +20,7 @@ from iacorrect.extractors import (
     ExtractedSymbol,
     FileExtraction,
     extract_file,
+    get_extractor,
     supported_extensions,
 )
 from iacorrect.llm import LLMClient
@@ -116,16 +117,29 @@ def _is_minified_js(full_path: Path, rel_path: str = "") -> bool:
     return file_size > 20_000 and avg_len > 300
 
 
+def _matches_exclude_pattern(rel_path: str, settings: Settings) -> bool:
+    if not settings.exclude_patterns:
+        return False
+    norm = rel_path.replace("\\", "/")
+    fname = Path(norm).name
+    return any(
+        fnmatch.fnmatch(norm, pat) or fnmatch.fnmatch(fname, pat)
+        for pat in settings.exclude_patterns
+    )
+
+
 def _is_supported_file(rel_path: str, settings: Settings, check_gitignore: bool = True) -> bool:
     p = Path(rel_path)
     if any(part in settings.excluded_dirs for part in p.parts):
         return False
     if p.name.upper() == "CACHEDIR.TAG":
         return False
+    if _matches_exclude_pattern(rel_path, settings):
+        return False
     name = p.name.lower()
     if any(name.endswith(ext) for ext in settings.excluded_extensions):
         return False
-    if name.endswith(supported_extensions()):
+    if get_extractor(rel_path) is not None:
         full = settings.repo_dir / rel_path
         if (
             full.is_file()
@@ -175,10 +189,12 @@ def _walk_repo(settings: Settings) -> list[str]:
             low = fname.lower()
             if any(low.endswith(ext) for ext in settings.excluded_extensions):
                 continue
-            if not low.endswith(exts):
+            if not (low.endswith(exts) or low in ("makefile", "gnumakefile")):
                 continue
             full = Path(dirpath) / fname
             rel = full.relative_to(settings.repo_dir).as_posix()
+            if _matches_exclude_pattern(rel, settings):
+                continue
             if full.stat().st_size > settings.max_file_bytes or _is_minified_js(full, rel):
                 continue
             if _is_git_ignored(settings.repo_dir, rel):

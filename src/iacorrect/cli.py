@@ -46,6 +46,40 @@ def _resolve_settings(
     return settings
 
 
+def _ensure_default_toml(settings: Settings) -> Path | None:
+    """Create a starter iacorrect.toml in project_root if none exists yet."""
+    toml_path = settings.project_root / "iacorrect.toml"
+    if toml_path.exists():
+        return None
+    proj_name = settings.repo_dir.name or "default"
+    content = (
+        f"[llm]\n"
+        f'base_url = "{settings.llm_base_url}"\n'
+        f'model = "{settings.llm_model}"\n'
+        f'summary_model = "{settings.summary_llm_model}"\n'
+        f"summary_workers = {settings.summary_workers}\n\n"
+        f"[embeddings]\n"
+        f'model = "{settings.embedding_model}"\n\n'
+        f"[storage]\n"
+        f'data_dir = "./.iacorrect"\n\n'
+        f"[memory]\n"
+        f"max_ram_percent = {settings.max_ram_percent}\n"
+        f"min_free_ram_mb = {settings.min_free_ram_mb}\n"
+        f"embed_batch_size = {settings.embed_batch_size}\n"
+        f"index_batch_files = {settings.index_batch_files}\n\n"
+        f"[index]\n"
+        f"# Dossiers et motifs supplémentaires à exclure lors de l'indexation\n"
+        f"exclude_dirs = []\n"
+        f"exclude_patterns = []\n\n"
+        f"[projects.{proj_name}]\n"
+        f'path = "{settings.repo_dir}"\n'
+        f'db_path = "{settings.db_path}"\n'
+        f'vcs = "auto"\n'
+    )
+    toml_path.write_text(content, encoding="utf-8")
+    return toml_path
+
+
 def _apply_memory_overrides(s: Settings, args: argparse.Namespace) -> Settings:
     if getattr(args, "max_ram_mb", None) is not None:
         s.max_ram_mb = max(64, int(args.max_ram_mb))
@@ -277,6 +311,8 @@ def _dispatch(
             print(json.dumps(results, indent=2, ensure_ascii=False))
         else:
             s = _apply_overrides(_resolve_settings(ws, args.project, args.repo, args.db))
+            if ws is None:
+                _ensure_default_toml(s)
             with MemoryGuard.from_settings(s, hard_kill=True) as guard:
                 res = index_repository(
                     s,
@@ -353,6 +389,13 @@ def _dispatch(
             ]
             print(json.dumps(payload, indent=2, ensure_ascii=False))
         else:
+            if not hits:
+                print("Aucun résultat trouvé.")
+                if not args.include_tests:
+                    print(
+                        "Astuce : relancez avec --include-tests pour inclure les tests, "
+                        "la documentation et les fichiers de configuration."
+                    )
             for i, h in enumerate(hits, start=1):
                 proj_tag = f"[{h.project}] " if h.project else ""
                 loc = (

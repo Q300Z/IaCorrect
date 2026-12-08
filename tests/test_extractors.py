@@ -19,7 +19,11 @@ from iacorrect.extractors.js_extractor import JsExtractor
 from iacorrect.extractors.jsp_extractor import JspExtractor
 from iacorrect.extractors.python_extractor import PythonExtractor
 from iacorrect.extractors.sql_extractor import SqlExtractor
-from iacorrect.extractors.text_extractors import MarkdownExtractor, PropertiesExtractor
+from iacorrect.extractors.text_extractors import (
+    MarkdownExtractor,
+    PropertiesExtractor,
+    TextConfigExtractor,
+)
 from iacorrect.extractors.vue_extractor import VueExtractor
 from iacorrect.extractors.xml_extractor import XmlExtractor
 
@@ -310,6 +314,29 @@ def helper_fn(x: int) -> int:
         self.assertEqual(sym_names, {"BaseService", "IndexService", "run", "helper_fn"})
         self.assertEqual(classify_file_role("tests/test_service.py"), "test")
         self.assertIn(".py", supported_extensions())
+
+    def test_text_config_and_makefile_extractor(self) -> None:
+        ext_yml = TextConfigExtractor().extract(
+            "docker-compose.yml", "services:\n  api:\n    image: node:20\n", "h1"
+        )
+        self.assertEqual(ext_yml.file_role, "config")
+        self.assertEqual(ext_yml.language, "config")
+
+        ext_sh = TextConfigExtractor().extract("scripts/deploy.sh", "#!/bin/bash\necho ok\n", "h2")
+        self.assertEqual(ext_sh.language, "shell")
+        self.assertEqual(ext_sh.file_role, "config")
+
+        ext_txt = TextConfigExtractor().extract("notes.txt", "Architecture notes\n", "h3")
+        self.assertEqual(ext_txt.file_role, "doc")
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "Makefile").write_text("build:\n\tpytest\n", encoding="utf-8")
+            ext_mk = extract_file(root, "Makefile")
+            self.assertIsNotNone(ext_mk)
+            assert ext_mk is not None
+            self.assertEqual(ext_mk.language, "shell")
+            self.assertEqual(ext_mk.file_role, "config")
 
 
 if __name__ == "__main__":
