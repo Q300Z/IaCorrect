@@ -5,7 +5,7 @@ Portable OpenCode plugin, slash commands, and skill for [`iacorrect`](https://gi
 ## Contents
 
 - `.opencode/tools/iacorrect.ts` — Registers `iacorrect_bootstrap`, `iacorrect_search`, `iacorrect_analyze`, `iacorrect_index`, and `iacorrect_stats` custom tools.
-- `.opencode/plugins/iacorrect.ts` — Registers the OpenCode v2 plugin entry point (`@opencode-ai/plugin/v2/promise` `define({ id: "iacorrect", setup })`).
+- `.opencode/plugins/iacorrect.ts` — Registers the OpenCode v2 plugin entry point (`@opencode-ai/plugin/v2/promise` `define({ id: "iacorrect", setup })`) and automatically injects IaCorrect "Auto-Bootstrap & Search First" rules into OpenCode agents via `context.agent.transform`.
 - `.opencode/lib/iacorrect-runner.ts` — Shared CLI binary and workspace scope resolver.
 - `.opencode/commands/iacorrect-search.md` — `/iacorrect-search` command.
 - `.opencode/commands/iacorrect-analyze.md` — `/iacorrect-analyze` command.
@@ -55,7 +55,6 @@ cd ~/.config/opencode && bun install
 | --- | --- | --- |
 | `IACORRECT_BIN` | Explicit path to the `iacorrect` executable | `<root>/.venv/bin/iacorrect`, `~/.local/bin/iacorrect`, or `iacorrect` |
 | `IACORRECT_CONFIG` | Path to `iacorrect.toml` passed via `--config` | Auto-discovered by `iacorrect` in working directory |
-| `IACORRECT_AUTO_REINDEX` | Set to `0` to disable debounced (2s) background `iacorrect index` on `file.edited` events | Enabled by default (`!== "0"`) |
 
 ## Examples
 
