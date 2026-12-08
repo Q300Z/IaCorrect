@@ -1,4 +1,7 @@
-import { define } from "@opencode-ai/plugin/v2/promise";
+import { Plugin } from "@opencode/plugin";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { defaultScopeArgs, runIaCorrect } from "../lib/iacorrect-runner.js";
 
 const IACORRECT_RULES = [
   "# IaCorrect Workspace Rules",
@@ -7,17 +10,217 @@ const IACORRECT_RULES = [
   "- Maintenance: After substantial file edits or commits, run `iacorrect_index` to keep the SQLite/FTS5/vector index up to date.",
 ].join("\n");
 
-export default define({
+type AnyArgs = Record<string, unknown>;
+
+function resolveRoot(context: unknown): string {
+  const ctx = context as { worktree?: string; directory?: string } | undefined;
+  return ctx?.worktree || ctx?.directory || process.cwd();
+}
+
+function ensureIacorrectDir(root: string): void {
+  const dbDir = path.join(root, ".iacorrect");
+  mkdirSync(dbDir, { recursive: true });
+  const gitDir = path.join(root, ".git");
+  const gitignore = path.join(root, ".gitignore");
+  if (existsSync(gitDir) && existsSync(gitignore)) {
+    const content = readFileSync(gitignore, "utf-8");
+    if (!content.includes(".iacorrect/")) {
+      appendFileSync(gitignore, "\n.iacorrect/\n", "utf-8");
+    }
+  }
+}
+
+export default Plugin.define({
   id: "iacorrect",
-  async setup(context) {
-    await context.agent.transform((draft) => {
-      for (const agent of draft.list()) {
-        if (agent.hidden) continue;
-        draft.update(agent.id, (target) => {
-          if (target.system?.includes("# IaCorrect Workspace Rules")) return;
-          target.system = target.system ? `${target.system}\n\n${IACORRECT_RULES}` : IACORRECT_RULES;
+  async setup(ctx) {
+    // 1) Inject workspace rules into every visible agent's system prompt.
+    await ctx.agent.transform((editor) => {
+      for (const agent of editor.list()) {
+        const info = agent as { id: string; hidden?: boolean };
+        if (info.hidden) continue;
+        editor.update(info.id, (target) => {
+          const draft = target as { system?: string };
+          if (draft.system?.includes("# IaCorrect Workspace Rules")) return;
+          draft.system = draft.system ? `${draft.system}\n\n${IACORRECT_RULES}` : IACORRECT_RULES;
         });
       }
+    });
+
+    // 2) Register the IaCorrect tools (V2: ctx.tool.transform + JSON Schema input).
+    ctx.tool.transform((editor) => {
+      editor.add({
+        name: "iacorrect_bootstrap",
+        description:
+          "Automatically configure and initialize IaCorrect on any greenfield or legacy (Git/SVN/plain) project without manual user setup.",
+        input: {
+          type: "object",
+          properties: {
+            repo_path: { type: "string", description: "Repository path (default '.')" },
+            project_name: { type: "string", description: "Optional project name" },
+            deps: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: { name: { type: "string" }, path: { type: "string" } },
+                required: ["name", "path"],
+                additionalProperties: false,
+              },
+              description: "Optional linked dependency projects (e.g. common-lib or backend)",
+            },
+          },
+          required: [],
+          additionalProperties: false,
+        },
+        async execute(input, context) {
+          const args = input as AnyArgs;
+          const root = resolveRoot(context);
+          const repoPath = (args.repo_path as string | undefined) ?? ".";
+          const targetRepo = path.resolve(root, repoPath);
+          const deps = (args.deps as Array<{ name: string; path: string }> | undefined) ?? [];
+
+          if (deps.length > 0) {
+            const name = (args.project_name as string | undefined) || path.basename(targetRepo);
+            const lines = ["[storage]", 'data_dir = "./.iacorrect"', ""];
+            for (const dep of deps) {
+              lines.push(`[projects.${dep.name}]`, `path = "${dep.path}"`, 'vcs = "auto"', "");
+            }
+            const depNames = deps.map((d) => `"${d.name}"`).join(", ");
+            lines.push(
+              `[projects.${name}]`,
+              `path = "${repoPath}"`,
+              'vcs = "auto"',
+              `depends_on = [${depNames}]`,
+              "",
+            );
+            const tomlPath = path.join(root, "iacorrect.toml");
+            writeFileSync(tomlPath, lines.join("\n"), "utf-8");
+            return { content: await runIaCorrect(root, ["index", "--config", tomlPath, "--all", "--full"]) };
+          }
+
+          ensureIacorrectDir(root);
+          return {
+            content: await runIaCorrect(root, [
+              "index",
+              "--full",
+              "--repo",
+              targetRepo,
+              "--db",
+              path.join(root, ".iacorrect", "index.db"),
+            ]),
+          };
+        },
+      });
+
+      editor.add({
+        name: "iacorrect_search",
+        description:
+          "Run IaCorrect hybrid code search (FTS5 + sqlite-vec + type/co-change graph) to locate relevant files and symbols.",
+        input: {
+          type: "object",
+          properties: {
+            query: { type: "string", minLength: 1, description: "Natural language or symbol search query" },
+            project: { type: "string", description: "Project name from iacorrect.toml" },
+            mode: { type: "string", enum: ["fts", "vector", "hybrid_rrf", "hybrid_graph"] },
+            top: { type: "integer", minimum: 1, maximum: 50 },
+            with_deps: { type: "boolean" },
+            include_tests: { type: "boolean" },
+          },
+          required: ["query"],
+          additionalProperties: false,
+        },
+        async execute(input, context) {
+          const args = input as AnyArgs;
+          const root = resolveRoot(context);
+          const cmd = [
+            "search",
+            args.query as string,
+            "--mode",
+            (args.mode as string | undefined) ?? "hybrid_graph",
+            "--top",
+            String(args.top ?? 10),
+          ];
+          cmd.push(...defaultScopeArgs(root, args.project as string | undefined));
+          if (args.project && args.with_deps !== false) cmd.push("--with-deps");
+          if (args.include_tests) cmd.push("--include-tests");
+          return { content: await runIaCorrect(root, cmd) };
+        },
+      });
+
+      editor.add({
+        name: "iacorrect_analyze",
+        description:
+          "Analyze a bug ticket or architecture question end-to-end using IaCorrect 2-pass retrieval and bounded LLM tools.",
+        input: {
+          type: "object",
+          properties: {
+            issue: { type: "string", minLength: 1, description: "Bug ticket or architecture question" },
+            project: { type: "string", description: "Project name from iacorrect.toml" },
+            top: { type: "integer", minimum: 1, maximum: 30 },
+            with_deps: { type: "boolean" },
+          },
+          required: ["issue"],
+          additionalProperties: false,
+        },
+        async execute(input, context) {
+          const args = input as AnyArgs;
+          const root = resolveRoot(context);
+          const cmd = ["analyze", args.issue as string, "--top", String(args.top ?? 12)];
+          cmd.push(...defaultScopeArgs(root, args.project as string | undefined));
+          if (args.project && args.with_deps !== false) cmd.push("--with-deps");
+          return { content: await runIaCorrect(root, cmd) };
+        },
+      });
+
+      editor.add({
+        name: "iacorrect_index",
+        description:
+          "Build or incrementally update the IaCorrect SQLite index (Git, SVN, or plain directory).",
+        input: {
+          type: "object",
+          properties: {
+            project: { type: "string", description: "Project name from iacorrect.toml" },
+            all: { type: "boolean" },
+            with_deps: { type: "boolean" },
+            full: { type: "boolean" },
+            summarize: { type: "boolean" },
+            max_summaries: { type: "integer", minimum: 1, maximum: 500 },
+          },
+          required: [],
+          additionalProperties: false,
+        },
+        async execute(input, context) {
+          const args = input as AnyArgs;
+          const root = resolveRoot(context);
+          const cmd = ["index", ...defaultScopeArgs(root, args.project as string | undefined)];
+          if (args.all) cmd.push("--all");
+          if (args.with_deps) cmd.push("--with-deps");
+          if (args.full) cmd.push("--full");
+          if (args.summarize) {
+            cmd.push("--summarize", "--max-summaries", String(args.max_summaries ?? 20), "-y");
+          }
+          return { content: await runIaCorrect(root, cmd) };
+        },
+      });
+
+      editor.add({
+        name: "iacorrect_stats",
+        description: "Inspect IaCorrect SQLite index statistics.",
+        input: {
+          type: "object",
+          properties: {
+            project: { type: "string", description: "Project name from iacorrect.toml" },
+          },
+          required: [],
+          additionalProperties: false,
+        },
+        async execute(input, context) {
+          const args = input as AnyArgs;
+          const root = resolveRoot(context);
+          return {
+            content: await runIaCorrect(root, ["stats", ...defaultScopeArgs(root, args.project as string | undefined)]),
+          };
+        },
+      });
     });
   },
 });

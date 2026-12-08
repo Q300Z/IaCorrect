@@ -9,6 +9,7 @@ import logging
 import os
 import sqlite3
 import subprocess
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from pathlib import Path
@@ -435,14 +436,41 @@ def index_repository(
                     conn.execute("DELETE FROM files WHERE path = ?", (dpath,))
                     actually_deleted += 1
 
+    # Prune DB rows for files that are no longer supported (e.g. exclusion
+    # config changes such as bin/) or no longer exist on disk. Git-ignored
+    # paths never surface as deletion candidates, so stale rows would
+    # otherwise linger forever and pollute search results.
+    stale_paths = []
+    for row in conn.execute("SELECT path FROM files"):
+        spath = row["path"]
+        if not (settings.repo_dir / spath).is_file() or not _is_supported_file(
+            spath, settings, check_gitignore=False
+        ):
+            stale_paths.append(spath)
+    if stale_paths:
+        with conn:
+            for spath in stale_paths:
+                _delete_file_data(conn, spath, purge_cochanges=True)
+                conn.execute("DELETE FROM files WHERE path = ?", (spath,))
+        actually_deleted += len(stale_paths)
+        logger.info("Pruned %d stale DB entries (unsupported or deleted).", len(stale_paths))
+
     sorted_candidates = sorted(candidate_paths)
     batch_files = max(1, settings.index_batch_files)
     embed_bs = max(1, settings.embed_batch_size)
     total_upserted = 0
     total_embedded = 0
     total_reused = 0
+    total_batches = (len(sorted_candidates) + batch_files - 1) // batch_files
+    index_start = datetime.now(UTC)
+    files_done = 0
+    # Log at most ~20 times over a full run (plus on the last batch)
+    log_every_batches = max(1, total_batches // 20)
+    t_extract_s = 0.0
+    t_embed_s = 0.0
+    t_write_s = 0.0
 
-    for start_idx in range(0, len(sorted_candidates), batch_files):
+    for batch_no, start_idx in enumerate(range(0, len(sorted_candidates), batch_files), 1):
         if memory_guard is not None:
             memory_guard.check_now("index batch extract")
 
@@ -450,6 +478,7 @@ def index_repository(
         extractions: list[FileExtraction] = []
         cached_vecs_by_file: dict[str, dict[str, bytes]] = {}
 
+        t0 = time.perf_counter()
         for rel_path in batch_paths:
             ext = extract_file(settings.repo_dir, rel_path)
             if ext is None:
@@ -473,6 +502,7 @@ def index_repository(
                 cached[vr["content_hash"]] = vr["embedding"]
             cached_vecs_by_file[rel_path] = cached
             extractions.append(ext)
+        t_extract_s += time.perf_counter() - t0
 
         if not extractions:
             continue
@@ -497,13 +527,28 @@ def index_repository(
                 len(texts_to_embed),
                 batch_reused,
             )
+            t0 = time.perf_counter()
             vectors = active_embedder.embed_passages(texts_to_embed, batch_size=embed_bs)
+            t_embed_now = time.perf_counter() - t0
+            t_embed_s += t_embed_now
+            logger.info(
+                "Embedded %d symbols (batch %d/%d files, %.1f%%) | total embedded=%d reused=%d | %.1f sym/s | elapsed=%.1fs",
+                len(texts_to_embed),
+                batch_no,
+                total_batches,
+                100.0 * batch_no / total_batches if total_batches else 100.0,
+                total_embedded + len(texts_to_embed),
+                total_reused + batch_reused,
+                len(texts_to_embed) / t_embed_now if t_embed_now > 0 else 0.0,
+                (datetime.now(UTC) - index_start).total_seconds(),
+            )
             for target, vec in zip(embed_targets, vectors, strict=True):
                 computed_vecs[target] = pack_vector(vec)
 
         if memory_guard is not None:
             memory_guard.check_now("index batch write")
 
+        t0 = time.perf_counter()
         with conn:
             for ext_idx, ext in enumerate(extractions):
                 _delete_file_data(conn, ext.path, purge_cochanges=False)
@@ -631,9 +676,33 @@ def index_repository(
                             (item_id, vec_blob, str(sym_id), ext.path),
                         )
 
+        t_write_s += time.perf_counter() - t0
+
         total_upserted += len(extractions)
         total_embedded += len(texts_to_embed)
         total_reused += batch_reused
+        files_done += len(batch_paths)
+
+        # Log at most ~20 times per run (plus the last batch) to avoid noise
+        if batch_no % log_every_batches == 0 or batch_no == total_batches:
+            elapsed = (datetime.now(UTC) - index_start).total_seconds()
+            pct = 100.0 * batch_no / total_batches if total_batches else 100.0
+            rate = files_done / elapsed if elapsed > 0 else 0.0
+            logger.info(
+                "Progress: %d/%d files (%.1f%%) | embedded=%d reused=%d | %.1f files/s | "
+                "extract=%.1fs embed=%.1fs write=%.1fs | elapsed=%.1fs | last=%s",
+                files_done,
+                len(sorted_candidates),
+                pct,
+                total_embedded,
+                total_reused,
+                rate,
+                t_extract_s,
+                t_embed_s,
+                t_write_s,
+                elapsed,
+                batch_paths[-1],
+            )
 
     cochange_commits: list[list[str]] = []
     if last_rev != head_rev:
@@ -801,43 +870,74 @@ def _generate_class_summaries(
             tasks.append((fpath, pkg, skel, sym_names, user_prompt))
 
         generated = 0
+        failed = 0
+        summarize_start = time.perf_counter()
         batch_items: list[tuple[str, str, str, str, list[str]]] = []
 
         def _call_one(
             item: tuple[str, str, str, list[str], str],
-        ) -> tuple[str, str, str, str, list[str]]:
+        ) -> tuple[str, str, str, str, list[str]] | None:
             fp, pk, sk, snames, uprompt = item
-            summary = active_llm.chat(
-                system=system_prompt,
-                user=uprompt,
-                max_tokens=220,
-                temperature=0.1,
-                disable_thinking=True,
-            )
+            try:
+                summary = active_llm.chat(
+                    system=system_prompt,
+                    user=uprompt,
+                    max_tokens=220,
+                    temperature=0.1,
+                    disable_thinking=True,
+                )
+            except Exception as exc:  # noqa: BLE001 — résilience : une erreur LLM ne tue pas la phase
+                first_line = str(exc).splitlines()[0][:120] if str(exc) else "-"
+                logger.warning("Summary failed for %s (%s: %s)", fp, type(exc).__name__, first_line)
+                return None
             return (fp, pk, sk, summary, snames)
+
+        def _log_progress() -> None:
+            elapsed_min = max(1e-9, (time.perf_counter() - summarize_start) / 60.0)
+            logger.info(
+                "  Summarized %d/%d files (%.2f files/min)...",
+                generated,
+                len(tasks),
+                generated / elapsed_min,
+            )
 
         if workers == 1:
             for t in tasks:
-                batch_items.append(_call_one(t))
+                result = _call_one(t)
+                if result is None:
+                    failed += 1
+                    continue
+                batch_items.append(result)
                 generated += 1
                 if len(batch_items) >= 10:
                     if memory_guard is not None:
                         memory_guard.check_now("summarize batch")
                     _flush_summaries(conn, embedder, batch_items)
                     batch_items.clear()
-                    logger.info("  Summarized %d/%d files...", generated, len(tasks))
+                    _log_progress()
         else:
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 futures = [pool.submit(_call_one, t) for t in tasks]
                 for fut in as_completed(futures):
-                    batch_items.append(fut.result())
+                    result = fut.result()
+                    if result is None:
+                        failed += 1
+                        continue
+                    batch_items.append(result)
                     generated += 1
                     if len(batch_items) >= 10:
                         if memory_guard is not None:
                             memory_guard.check_now("summarize batch")
                         _flush_summaries(conn, embedder, batch_items)
                         batch_items.clear()
-                        logger.info("  Summarized %d/%d files...", generated, len(tasks))
+                        _log_progress()
+
+        if failed:
+            logger.warning(
+                "%d/%d summaries failed (erreurs LLM) — ils restent non résuméés et seront retentés au prochain run.",
+                failed,
+                len(tasks),
+            )
 
         if batch_items:
             if memory_guard is not None:

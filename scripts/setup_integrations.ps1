@@ -67,6 +67,13 @@ if ($InstallOpenCode) {
     Copy-Item -Path (Join-Path $RepoRoot "integrations\opencode\.opencode\*") -Destination $DestDir -Recurse -Force
     Copy-Item -Path (Join-Path $RepoRoot "integrations\opencode\package.json") -Destination $DestDir -Force
 
+    # Nettoyage des vestiges V1 : OpenCode V2 ne charge plus le dossier tools/
+    $LegacyTool = Join-Path $DestDir "tools\iacorrect.ts"
+    if (Test-Path $LegacyTool) {
+        Remove-Item $LegacyTool -Force
+        Write-Host "Vestige V1 supprimé : tools\iacorrect.ts (les outils sont désormais dans le plugin)."
+    }
+
     Push-Location $DestDir
     try {
         if (Get-Command bun -ErrorAction SilentlyContinue) {

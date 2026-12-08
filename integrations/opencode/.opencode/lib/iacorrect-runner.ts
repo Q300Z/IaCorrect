@@ -10,11 +10,16 @@ export function resolveBinary(root: string): string {
   if (process.env.IACORRECT_BIN) {
     return process.env.IACORRECT_BIN;
   }
-  const localVenv = path.join(root, ".venv", "bin", "iacorrect");
+  const isWin = process.platform === "win32";
+  const localVenv = isWin
+    ? path.join(root, ".venv", "Scripts", "iacorrect.exe")
+    : path.join(root, ".venv", "bin", "iacorrect");
   if (existsSync(localVenv)) {
     return localVenv;
   }
-  const userTool = path.join(os.homedir(), ".local", "bin", "iacorrect");
+  const userTool = isWin
+    ? path.join(os.homedir(), ".local", "bin", "iacorrect.exe")
+    : path.join(os.homedir(), ".local", "bin", "iacorrect");
   if (existsSync(userTool)) {
     return userTool;
   }

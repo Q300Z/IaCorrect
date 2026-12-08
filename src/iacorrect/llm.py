@@ -3,10 +3,18 @@
 from __future__ import annotations
 
 import json
+import logging
+import random
 import re
+import time
 from dataclasses import dataclass
 
 import httpx
+
+logger = logging.getLogger(__name__)
+
+# Statuts HTTP retentables (serveur occupé / surchargé / passerelle)
+_RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
@@ -76,9 +84,16 @@ class UsageAccumulator:
 class LLMClient:
     """Minimal OpenAI-compatible chat completions client."""
 
-    def __init__(self, base_url: str, model: str, timeout: float = 180.0) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        model: str,
+        timeout: float = 180.0,
+        max_retries: int = 3,
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
+        self.max_retries = max(0, max_retries)
         self._client = httpx.Client(base_url=self.base_url, timeout=timeout)
 
     def close(self) -> None:
@@ -89,6 +104,37 @@ class LLMClient:
 
     def __exit__(self, *args: object) -> None:
         self.close()
+
+    def _post_chat(self, payload: dict) -> httpx.Response:
+        """POST /chat/completions avec retry + backoff exponentiel.
+
+        Couvre les cas « serveur LLM occupé » : timeouts, erreurs de
+        transport, 429 et 5xx. Les 4xx non retentables (400, 401, 404…)
+        sont propagés immédiatement.
+        """
+        last: Exception | None = None
+        for attempt in range(self.max_retries + 1):
+            try:
+                resp = self._client.post("/chat/completions", json=payload)
+                resp.raise_for_status()
+                return resp
+            except (httpx.TimeoutException, httpx.TransportError, httpx.HTTPStatusError) as exc:
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                retryable = status is None or status in _RETRYABLE_STATUS
+                last = exc
+                if not retryable or attempt >= self.max_retries:
+                    raise
+                delay = min(60.0, 2.0**attempt) + random.uniform(0.0, 1.0)
+                logger.warning(
+                    "LLM request failed (%s: %s) — retry %d/%d in %.1fs",
+                    type(exc).__name__,
+                    str(exc).splitlines()[0][:120] if str(exc) else "-",
+                    attempt + 1,
+                    self.max_retries,
+                    delay,
+                )
+                time.sleep(delay)
+        raise last if last is not None else RuntimeError("retry loop exhausted")
 
     def health_check(self) -> dict:
         resp = self._client.get("/models")
@@ -115,8 +161,7 @@ class LLMClient:
         if disable_thinking:
             payload["chat_template_kwargs"] = {"enable_thinking": False}
 
-        resp = self._client.post("/chat/completions", json=payload)
-        resp.raise_for_status()
+        resp = self._post_chat(payload)
         data = resp.json()
         msg = data["choices"][0]["message"]
         if msg.get("content"):

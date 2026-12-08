@@ -4,14 +4,13 @@ Portable OpenCode plugin, slash commands, and skill for [`iacorrect`](https://gi
 
 ## Contents
 
-- `.opencode/tools/iacorrect.ts` — Registers `iacorrect_bootstrap`, `iacorrect_search`, `iacorrect_analyze`, `iacorrect_index`, and `iacorrect_stats` custom tools.
-- `.opencode/plugins/iacorrect.ts` — Registers the OpenCode v2 plugin entry point (`@opencode-ai/plugin/v2/promise` `define({ id: "iacorrect", setup })`) and automatically injects IaCorrect "Auto-Bootstrap & Search First" rules into OpenCode agents via `context.agent.transform`.
-- `.opencode/lib/iacorrect-runner.ts` — Shared CLI binary and workspace scope resolver.
+- `.opencode/plugins/iacorrect.ts` — OpenCode v2 plugin (`@opencode/plugin`) : enregistre les 5 outils `iacorrect_bootstrap`, `iacorrect_search`, `iacorrect_analyze`, `iacorrect_index` et `iacorrect_stats`, et injecte automatiquement les règles IaCorrect « Auto-Bootstrap & Search First » dans les agents OpenCode.
+- `.opencode/lib/iacorrect-runner.ts` — Shared CLI binary and workspace scope resolver (Windows : `.venv/Scripts/iacorrect.exe`).
 - `.opencode/commands/iacorrect-search.md` — `/iacorrect-search` command.
 - `.opencode/commands/iacorrect-analyze.md` — `/iacorrect-analyze` command.
 - `.opencode/commands/iacorrect-index.md` — `/iacorrect-index` command.
 - `.opencode/skills/iacorrect/SKILL.md` — Agent skill explaining tool selection and multi-project usage.
-- `package.json` — Minimal `@opencode-ai/plugin` dependency manifest.
+- `package.json` — Minimal `@opencode/plugin` dependency manifest.
 
 ## Prerequisites
 
@@ -53,7 +52,7 @@ cd ~/.config/opencode && bun install
 
 | Variable | Description | Default |
 | --- | --- | --- |
-| `IACORRECT_BIN` | Explicit path to the `iacorrect` executable | `<root>/.venv/bin/iacorrect`, `~/.local/bin/iacorrect`, or `iacorrect` |
+| `IACORRECT_BIN` | Explicit path to the `iacorrect` executable | `<root>/.venv/bin/iacorrect` (Windows : `<root>\.venv\Scripts\iacorrect.exe`), `~/.local/bin/iacorrect`, or `iacorrect` |
 | `IACORRECT_CONFIG` | Path to `iacorrect.toml` passed via `--config` | Auto-discovered by `iacorrect` in working directory |
 
 ## Examples

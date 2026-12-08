@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import struct
+import time
 from pathlib import Path
 
 from fastembed import TextEmbedding
+
+logger = logging.getLogger(__name__)
+
+# Heartbeat logging during long embedding phases (only for sizable batches)
+_PROGRESS_LOG_INTERVAL_S = 30.0
+_PROGRESS_LOG_MIN_TEXTS = 128
 
 
 def pack_vector(vec: list[float]) -> bytes:
@@ -47,12 +55,37 @@ class Embedder:
         return self._dim
 
     def embed_passages(self, texts: list[str], batch_size: int = 16) -> list[list[float]]:
-        """Embed document/symbol passages in batches."""
+        """Embed document/symbol passages in batches, with heartbeat logs on large batches."""
         if not texts:
             return []
         prepared = [f"passage: {t}" if self._is_e5 else t for t in texts]
         model = self._get_model()
-        return [vec.tolist() for vec in model.embed(prepared, batch_size=batch_size)]
+        total = len(prepared)
+        if total < _PROGRESS_LOG_MIN_TEXTS:
+            return [vec.tolist() for vec in model.embed(prepared, batch_size=batch_size)]
+        t0 = time.perf_counter()
+        last_log = t0
+        done = 0
+        out: list[list[float]] = []
+        for vec in model.embed(prepared, batch_size=batch_size):
+            out.append(vec.tolist())
+            done += 1
+            now = time.perf_counter()
+            if now - last_log >= _PROGRESS_LOG_INTERVAL_S:
+                elapsed = now - t0
+                rate = done / elapsed if elapsed > 0 else 0.0
+                eta = (total - done) / rate if rate > 0 else 0.0
+                logger.info(
+                    "Embedding progress: %d/%d texts (%.1f%%) | %.1f sym/s | elapsed=%.0fs | eta=%.0fs",
+                    done,
+                    total,
+                    100.0 * done / total,
+                    rate,
+                    elapsed,
+                    eta,
+                )
+                last_log = now
+        return out
 
     def embed_query(self, text: str) -> list[float]:
         """Embed a single search query."""

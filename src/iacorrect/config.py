@@ -111,6 +111,7 @@ class Settings:
             "dist",
             "target",
             "build",
+            "bin",
             "coverage",
             "node_modules",
             "vendor",

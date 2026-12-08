@@ -89,6 +89,13 @@ if [[ "${INSTALL_OPENCODE}" -eq 1 ]]; then
   cp -r "${REPO_ROOT}/integrations/opencode/.opencode/." "${DEST_DIR}/"
   cp "${REPO_ROOT}/integrations/opencode/package.json" "${DEST_DIR}/"
 
+  # Nettoyage des vestiges V1 : OpenCode V2 ne charge plus le dossier tools/
+  if [[ -f "${DEST_DIR}/tools/iacorrect.ts" ]]; then
+    rm -f "${DEST_DIR}/tools/iacorrect.ts"
+    rmdir "${DEST_DIR}/tools" 2>/dev/null || true
+    echo "Vestige V1 supprimé : tools/iacorrect.ts (les outils sont désormais dans le plugin)."
+  fi
+
   if command -v bun >/dev/null 2>&1; then
     (cd "${DEST_DIR}" && bun install)
   elif command -v npm >/dev/null 2>&1; then

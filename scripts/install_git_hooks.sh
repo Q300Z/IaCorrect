@@ -12,10 +12,14 @@ REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 BIN=""
 if [[ -x "${REPO_ROOT}/.venv/bin/iacorrect" ]]; then
   BIN="${REPO_ROOT}/.venv/bin/iacorrect"
+elif [[ -x "${REPO_ROOT}/.venv/Scripts/iacorrect.exe" ]]; then
+  BIN="${REPO_ROOT}/.venv/Scripts/iacorrect.exe"
 elif command -v iacorrect >/dev/null 2>&1; then
   BIN="$(command -v iacorrect)"
 elif [[ -x "${HOME}/.local/bin/iacorrect" ]]; then
   BIN="${HOME}/.local/bin/iacorrect"
+elif [[ -x "${HOME}/.local/bin/iacorrect.exe" ]]; then
+  BIN="${HOME}/.local/bin/iacorrect.exe"
 fi
 
 if [[ -n "${BIN}" ]]; then
