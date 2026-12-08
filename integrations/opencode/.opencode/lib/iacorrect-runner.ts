@@ -1,0 +1,46 @@
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+
+export function resolveBinary(root: string): string {
+  if (process.env.IACORRECT_BIN) {
+    return process.env.IACORRECT_BIN;
+  }
+  const localVenv = path.join(root, ".venv", "bin", "iacorrect");
+  if (existsSync(localVenv)) {
+    return localVenv;
+  }
+  const userTool = path.join(os.homedir(), ".local", "bin", "iacorrect");
+  if (existsSync(userTool)) {
+    return userTool;
+  }
+  return "iacorrect";
+}
+
+export function defaultScopeArgs(root: string, project?: string): string[] {
+  const tomlPath = process.env.IACORRECT_CONFIG || path.join(root, "iacorrect.toml");
+  if (existsSync(tomlPath)) {
+    const args = ["--config", tomlPath];
+    if (project) args.push("--project", project);
+    return args;
+  }
+  const localDb = path.join(root, ".iacorrect", "index.db");
+  if (existsSync(localDb)) {
+    return ["--repo", root, "--db", localDb];
+  }
+  return project ? ["--project", project] : ["--repo", root, "--db", localDb];
+}
+
+export async function runIaCorrect(root: string, args: string[]): Promise<string> {
+  const bin = resolveBinary(root);
+  const { stdout, stderr } = await execFileAsync(bin, args, {
+    cwd: root,
+    env: process.env,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  return [stdout.trim(), stderr.trim()].filter(Boolean).join("\n");
+}

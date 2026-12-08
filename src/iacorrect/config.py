@@ -71,10 +71,24 @@ class Settings:
         {
             ".git",
             ".svn",
+            ".iacorrect",
+            ".cache",
+            ".nuxt",
+            ".output",
+            ".next",
+            ".svelte-kit",
+            ".turbo",
+            "dist",
             "target",
             "build",
+            "coverage",
             "node_modules",
             "vendor",
+            "third_party",
+            "third-party",
+            "__pycache__",
+            ".venv",
+            "venv",
             ".idea",
             ".mvn",
             ".gradle",
@@ -109,20 +123,20 @@ class Settings:
 
         if self.repo_dir is None:
             env_repo = os.getenv("IACORRECT_REPO_DIR")
-            self.repo_dir = (
-                Path(env_repo) if env_repo else self.project_root / "repos" / "scribejava"
-            )
+            self.repo_dir = Path(env_repo) if env_repo else self.project_root
         self.repo_dir = Path(self.repo_dir).expanduser().resolve()
 
         if self.db_path is None:
             env_db = os.getenv("IACORRECT_DB_PATH")
-            self.db_path = Path(env_db) if env_db else self.project_root / "data" / "scribejava.db"
+            self.db_path = Path(env_db) if env_db else self.project_root / ".iacorrect" / "index.db"
         self.db_path = Path(self.db_path).expanduser().resolve()
 
         if self.cache_dir is None:
             env_cache = os.getenv("IACORRECT_CACHE_DIR")
+            xdg_cache = os.getenv("XDG_CACHE_HOME")
+            base_cache = Path(xdg_cache) if xdg_cache else Path.home() / ".cache"
             self.cache_dir = (
-                Path(env_cache) if env_cache else self.project_root / ".cache" / "fastembed"
+                Path(env_cache) if env_cache else base_cache / "iacorrect" / "fastembed"
             )
         self.cache_dir = Path(self.cache_dir).expanduser().resolve()
 

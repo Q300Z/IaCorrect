@@ -20,6 +20,7 @@ from iacorrect.extractors.js_extractor import JsExtractor
 from iacorrect.extractors.jsp_extractor import JspExtractor
 from iacorrect.extractors.sql_extractor import SqlExtractor
 from iacorrect.extractors.text_extractors import MarkdownExtractor, PropertiesExtractor
+from iacorrect.extractors.vue_extractor import VueExtractor
 from iacorrect.extractors.xml_extractor import XmlExtractor
 
 _EXTRACTORS: tuple[FileExtractor, ...] = (
@@ -29,6 +30,7 @@ _EXTRACTORS: tuple[FileExtractor, ...] = (
     SqlExtractor(),
     HtmlExtractor(),
     JsExtractor(),
+    VueExtractor(),
     MarkdownExtractor(),
     PropertiesExtractor(),
 )

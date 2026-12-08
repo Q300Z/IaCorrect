@@ -19,6 +19,7 @@ from iacorrect.extractors.js_extractor import JsExtractor
 from iacorrect.extractors.jsp_extractor import JspExtractor
 from iacorrect.extractors.sql_extractor import SqlExtractor
 from iacorrect.extractors.text_extractors import MarkdownExtractor, PropertiesExtractor
+from iacorrect.extractors.vue_extractor import VueExtractor
 from iacorrect.extractors.xml_extractor import XmlExtractor
 
 
@@ -218,6 +219,63 @@ const saveClient = (data) => {
             self.assertIn("opération", read_text_robust(p))
             ext = extract_file(root, "legacy.properties")
             self.assertIsNotNone(ext)
+
+    def test_vue_sfc_extractor(self) -> None:
+        vue = """<template>
+  <header>
+    <SiteHeader />
+    <h1>Showroom Ergonomie</h1>
+    <NuxtLink to="/admin/chairs">Catalogue</NuxtLink>
+    <ChairViewer :model-id="activeId" />
+  </header>
+</template>
+
+<script setup lang="ts">
+import { ref } from 'vue'
+import { useChairStore } from '~/stores/chair'
+
+const props = defineProps<{ activeId: string }>()
+const loadChair = async (id: string) => {
+  return await $fetch('/api/chairs/' + id)
+}
+</script>
+"""
+        ext = VueExtractor().extract("components/ShowroomPanel.vue", vue, sha256_text(vue))
+        self.assertEqual(ext.language, "vue")
+        self.assertEqual(ext.file_role, "code")
+        self.assertIn("vue", ext.imports)
+        self.assertIn("~/stores/chair", ext.imports)
+        rel_targets = {(r.relation, r.target_type) for r in ext.relations}
+        self.assertIn(("uses_type", "SiteHeader"), rel_targets)
+        self.assertIn(("uses_type", "NuxtLink"), rel_targets)
+        self.assertIn(("uses_type", "ChairViewer"), rel_targets)
+        sym_names = {s.name for s in ext.symbols}
+        self.assertIn("ShowroomPanel", sym_names)
+        self.assertIn("loadChair", sym_names)
+        load_sym = next(s for s in ext.symbols if s.name == "loadChair")
+        self.assertGreaterEqual(load_sym.start_line, 14)
+        ui_texts = {u.text for u in ext.ui_strings}
+        self.assertIn("/admin/chairs", ui_texts)
+        self.assertIn("Showroom Ergonomie", ui_texts)
+        self.assertIn(".vue", supported_extensions())
+
+    def test_js_default_export_nuxt_routes_and_test_role(self) -> None:
+        mw = """import { useAuth } from '~/composables/useAuth'
+
+export default defineNuxtRouteMiddleware(async (to) => {
+  const user = await useFetch('/api/auth/me')
+  if (!user.data.value) return navigateTo('/login')
+})
+"""
+        ext = JsExtractor().extract("middleware/admin.ts", mw, sha256_text(mw))
+        self.assertEqual(ext.language, "typescript")
+        self.assertEqual(ext.file_role, "code")
+        self.assertTrue(
+            any(s.symbol_type == "js_default_export" and s.name == "admin" for s in ext.symbols)
+        )
+        self.assertIn("/api/auth/me", {u.text for u in ext.ui_strings})
+        self.assertEqual(classify_file_role("components/SiteHeader.spec.ts"), "test")
+        self.assertEqual(classify_file_role("src/__tests__/auth.test.js"), "test")
 
 
 if __name__ == "__main__":

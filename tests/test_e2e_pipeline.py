@@ -365,6 +365,96 @@ public class TokenService {
                     {"fts", "vector", "hybrid_rrf", "hybrid_graph", "sym_hybrid"},
                 )
 
+    def test_no_vcs_vue_minified_exclusion_accurate_deleted_count_and_single_export_summary(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "components").mkdir()
+            (root / "middleware").mkdir()
+            (root / "public" / "draco").mkdir(parents=True)
+            (root / ".cache" / "fastembed").mkdir(parents=True)
+
+            (root / "components" / "SiteHeader.vue").write_text(
+                "<template><header><h1>Atelier</h1></header></template>\n"
+                "<script setup lang=\"ts\">\nconst title = () => 'Atelier'\n</script>\n",
+                encoding="utf-8",
+            )
+            (root / "middleware" / "admin.ts").write_text(
+                "export default defineNuxtRouteMiddleware(() => { return '/login' })\n",
+                encoding="utf-8",
+            )
+            # Minified bundle (> 1500 chars on a single line) must be excluded
+            (root / "public" / "draco" / "draco_decoder.js").write_text(
+                "var a=1;" + ("x();" * 600),
+                encoding="utf-8",
+            )
+            # fastembed cache tag must never be indexed as .tag JSF file
+            (root / ".cache" / "fastembed" / "CACHEDIR.TAG").write_text(
+                "Signature: 8a477f597d28d172789f06886806bc55\n",
+                encoding="utf-8",
+            )
+            (root / "logo.png").write_bytes(b"\x89PNG\r\n")
+
+            settings = Settings(
+                project_root=root,
+                repo_dir=root,
+                db_path=root / ".iacorrect" / "index.db",
+                cache_dir=Path(td) / "ext_cache",
+            )
+            fake_embedder = _DeterministicEmbedder("fake", settings.cache_dir)
+            fake_llm = _ScriptedLLM("http://localhost", "fake")
+
+            res1 = index_repository(
+                settings,
+                full=True,
+                summarize=True,
+                max_summaries=20,
+                embedder=fake_embedder,
+                llm=fake_llm,
+            )
+            self.assertEqual(res1["head_commit"], "no-vcs")
+            self.assertEqual(res1["upserted_files"], 2)
+            self.assertEqual(res1["deleted_files"], 0)
+            self.assertEqual(res1["summaries_generated"], 2)
+
+            conn = connect(settings.db_path, read_only=True)
+            paths = {r["path"] for r in conn.execute("SELECT path FROM files")}
+            conn.close()
+            self.assertEqual(paths, {"components/SiteHeader.vue", "middleware/admin.ts"})
+
+            # Delete admin.ts and add an unsupported .png -> deleted_files must be exactly 1
+            (root / "middleware" / "admin.ts").unlink()
+            (root / "banner.png").write_bytes(b"\x89PNG\r\n")
+            res2 = index_repository(
+                settings,
+                full=False,
+                embedder=fake_embedder,
+                llm=fake_llm,
+            )
+            self.assertEqual(res2["deleted_files"], 1)
+
+    def test_missing_repo_does_not_create_db_and_default_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            settings = Settings(project_root=root)
+            self.assertEqual(settings.repo_dir, root.resolve())
+            self.assertEqual(settings.db_path, (root / ".iacorrect" / "index.db").resolve())
+            self.assertFalse(settings.cache_dir.is_relative_to(root.resolve()))
+
+            bad_settings = Settings(
+                project_root=root,
+                repo_dir=root / "nonexistent_repo",
+                db_path=root / ".iacorrect" / "should_not_exist.db",
+            )
+            with self.assertRaises(FileNotFoundError):
+                index_repository(
+                    bad_settings,
+                    full=True,
+                    embedder=_DeterministicEmbedder("fake", bad_settings.cache_dir),
+                )
+            self.assertFalse(bad_settings.db_path.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

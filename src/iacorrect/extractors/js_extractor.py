@@ -56,8 +56,13 @@ _JS_CONTROL_KEYWORDS = frozenset(
     }
 )
 _ROUTE_RE = re.compile(
-    r"""(?:\$\.(?:ajax|post|get)|fetch|axios\.(?:get|post|put|delete))\s*\(\s*["'`]([^"'`]+)["'`]""",
+    r"""(?:\$\.(?:ajax|post|get)|(?:\$?fetch|useFetch|useLazyFetch|useAsyncData)|axios\.(?:get|post|put|delete))\s*\(\s*["'`]([^"'`]+)["'`]""",
     re.I,
+)
+_EXPORT_DEFAULT_RE = re.compile(r"^\s*export\s+default\b", re.M)
+_EXPORT_CONST_CALL_RE = re.compile(
+    r"^\s*export\s+(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=",
+    re.M,
 )
 
 
@@ -76,71 +81,137 @@ def _find_block_end_line(lines: list[str], start_idx: int) -> int:
     return min(len(lines), start_idx + 40)
 
 
+def extract_js_blocks(
+    rel_path: str,
+    text: str,
+    line_offset: int = 0,
+    seen_starts: set[int] | None = None,
+) -> tuple[list[str], list[ExtractedSymbol], list[ExtractedString]]:
+    """Extract JS/TS imports, classes, functions, default/const exports, and routes."""
+    lines = text.splitlines()
+    fname = Path(rel_path).name
+    stem = Path(rel_path).stem
+    imports = sorted(set(_IMPORT_RE.findall(text)))
+    symbols: list[ExtractedSymbol] = []
+    ui_strings: list[ExtractedString] = []
+    used_starts = seen_starts if seen_starts is not None else set()
+
+    for m in _CLASS_RE.finditer(text):
+        local_start = text[: m.start()].count("\n") + 1
+        local_end = _find_block_end_line(lines, local_start - 1)
+        abs_start = line_offset + local_start
+        abs_end = line_offset + local_end
+        body = "\n".join(lines[local_start - 1 : local_end])
+        symbols.append(
+            ExtractedSymbol(
+                parent_name=fname,
+                name=m.group(1),
+                symbol_type="js_class",
+                signature=m.group(0).strip(),
+                doc="",
+                body_preview=body[:1800],
+                start_line=abs_start,
+                end_line=abs_end,
+                content_hash=sha256_text(body),
+            )
+        )
+        used_starts.add(abs_start)
+
+    for regex in (_FUNC_RE, _ARROW_RE, _VAR_FUNC_RE, _PROTO_FUNC_RE, _PROP_FUNC_RE, _METHOD_RE):
+        for m in regex.finditer(text):
+            name = m.group(1)
+            if regex is _METHOD_RE and name in _JS_CONTROL_KEYWORDS:
+                continue
+            local_start = text[: m.start()].count("\n") + 1
+            abs_start = line_offset + local_start
+            if abs_start in used_starts:
+                continue
+            used_starts.add(abs_start)
+            local_end = _find_block_end_line(lines, local_start - 1)
+            abs_end = line_offset + local_end
+            body = "\n".join(lines[local_start - 1 : local_end])
+            symbols.append(
+                ExtractedSymbol(
+                    parent_name=fname,
+                    name=name,
+                    symbol_type="js_function",
+                    signature=m.group(0).strip().rstrip("{").strip(),
+                    doc="",
+                    body_preview=body[:1800],
+                    start_line=abs_start,
+                    end_line=abs_end,
+                    content_hash=sha256_text(body),
+                )
+            )
+
+    for m in _EXPORT_DEFAULT_RE.finditer(text):
+        local_start = text[: m.start()].count("\n") + 1
+        abs_start = line_offset + local_start
+        if abs_start in used_starts:
+            continue
+        used_starts.add(abs_start)
+        local_end = _find_block_end_line(lines, local_start - 1)
+        abs_end = line_offset + local_end
+        body = "\n".join(lines[local_start - 1 : local_end])
+        sig = lines[local_start - 1].strip() if local_start - 1 < len(lines) else "export default"
+        symbols.append(
+            ExtractedSymbol(
+                parent_name=fname,
+                name=stem,
+                symbol_type="js_default_export",
+                signature=sig[:260],
+                doc="",
+                body_preview=body[:1800],
+                start_line=abs_start,
+                end_line=abs_end,
+                content_hash=sha256_text(body),
+            )
+        )
+
+    for m in _EXPORT_CONST_CALL_RE.finditer(text):
+        local_start = text[: m.start()].count("\n") + 1
+        abs_start = line_offset + local_start
+        if abs_start in used_starts:
+            continue
+        used_starts.add(abs_start)
+        local_end = _find_block_end_line(lines, local_start - 1)
+        abs_end = line_offset + local_end
+        body = "\n".join(lines[local_start - 1 : local_end])
+        sig = lines[local_start - 1].strip() if local_start - 1 < len(lines) else m.group(0).strip()
+        symbols.append(
+            ExtractedSymbol(
+                parent_name=fname,
+                name=m.group(1),
+                symbol_type="js_export",
+                signature=sig[:260],
+                doc="",
+                body_preview=body[:1800],
+                start_line=abs_start,
+                end_line=abs_end,
+                content_hash=sha256_text(body),
+            )
+        )
+
+    for m in _ROUTE_RE.finditer(text):
+        line = line_offset + text[: m.start()].count("\n") + 1
+        ui_strings.append(
+            ExtractedString(line=line, kind="route", key="ajax", text=m.group(1)[:300])
+        )
+
+    return imports, symbols, ui_strings
+
+
 class JsExtractor:
     extensions = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx")
 
     def extract(self, rel_path: str, text: str, content_hash: str) -> FileExtraction:
-        lines = text.splitlines()
-        fname = Path(rel_path).name
-        imports = sorted(set(_IMPORT_RE.findall(text)))
-        symbols: list[ExtractedSymbol] = []
-        ui_strings: list[ExtractedString] = []
-        seen_starts: set[int] = set()
-
-        for m in _CLASS_RE.finditer(text):
-            start_l = text[: m.start()].count("\n") + 1
-            end_l = _find_block_end_line(lines, start_l - 1)
-            body = "\n".join(lines[start_l - 1 : end_l])
-            symbols.append(
-                ExtractedSymbol(
-                    parent_name=fname,
-                    name=m.group(1),
-                    symbol_type="js_class",
-                    signature=m.group(0).strip(),
-                    doc="",
-                    body_preview=body[:1800],
-                    start_line=start_l,
-                    end_line=end_l,
-                    content_hash=sha256_text(body),
-                )
-            )
-            seen_starts.add(start_l)
-
-        for regex in (_FUNC_RE, _ARROW_RE, _VAR_FUNC_RE, _PROTO_FUNC_RE, _PROP_FUNC_RE, _METHOD_RE):
-            for m in regex.finditer(text):
-                name = m.group(1)
-                if regex is _METHOD_RE and name in _JS_CONTROL_KEYWORDS:
-                    continue
-                start_l = text[: m.start()].count("\n") + 1
-                if start_l in seen_starts:
-                    continue
-                seen_starts.add(start_l)
-                end_l = _find_block_end_line(lines, start_l - 1)
-                body = "\n".join(lines[start_l - 1 : end_l])
-                symbols.append(
-                    ExtractedSymbol(
-                        parent_name=fname,
-                        name=name,
-                        symbol_type="js_function",
-                        signature=m.group(0).strip().rstrip("{").strip(),
-                        doc="",
-                        body_preview=body[:1800],
-                        start_line=start_l,
-                        end_line=end_l,
-                        content_hash=sha256_text(body),
-                    )
-                )
-
-        for m in _ROUTE_RE.finditer(text):
-            line = text[: m.start()].count("\n") + 1
-            ui_strings.append(
-                ExtractedString(line=line, kind="route", key="ajax", text=m.group(1)[:300])
-            )
+        imports, symbols, ui_strings = extract_js_blocks(rel_path, text)
+        lang = "typescript" if rel_path.lower().endswith((".ts", ".tsx")) else "javascript"
 
         return FileExtraction(
             path=rel_path,
             content_hash=content_hash,
-            language="javascript",
+            language=lang,
             file_role=classify_file_role(rel_path),
             class_skeleton="\n".join(s.signature for s in symbols)[:1600],
             imports=imports,

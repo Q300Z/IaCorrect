@@ -45,6 +45,7 @@ Options globales disponibles sur `index`, `stats`, `search` et `analyze` :
 
 - En **Git**, l'indexation incrémentale s'appuie sur le diff depuis le dernier commit indexé ainsi que sur les modifications locales non commitées.
 - En **SVN**, elle s'appuie sur le journal de révisions (`svn log --xml`) et l'état local du working copy.
+- En **dossier simple** (sans `.git` ni `.svn`, ou dépôt Git sans commit initial), IaCorrect bascule automatiquement sur le scan incrémental par empreinte (`content_hash`) et prend en charge les projets **Vue / Nuxt (`.vue`)**, JS/TS, Java, SQL, JSP, HTML, XML, Markdown et `.properties`.
 
 ### Générer des résumés métier (`--summarize`)
 

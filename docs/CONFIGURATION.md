@@ -95,9 +95,10 @@ Variables principales dans `.env` (centralisables aussi dans `iacorrect.toml` vi
 - `EMBEDDING_MODEL=jinaai/jina-embeddings-v2-base-code`
 - `SUMMARY_LLM_BASE_URL` / `SUMMARY_LLM_MODEL` / `SUMMARY_WORKERS` : modèle léger et nombre de workers parallèles pour `index --summarize`
 - `IACORRECT_CONFIG=./iacorrect.toml` (pour le mode multi-projets)
-- `IACORRECT_REPO_DIR` et `IACORRECT_DB_PATH` (surcharges utiles en projet unique)
+- `IACORRECT_REPO_DIR` et `IACORRECT_DB_PATH` (surcharges utiles en projet unique ; par défaut le répertoire courant `.` et `.iacorrect/index.db`)
+- `IACORRECT_CACHE_DIR` (par défaut `~/.cache/iacorrect/fastembed` afin de ne pas polluer le dépôt analysé)
 
-> **Respect de `.gitignore`** : lors de l'indexation, IaCorrect respecte automatiquement le `.gitignore` du dépôt (via `git ls-files` en Git, ou filtrage `.gitignore` en SVN / mode générique).
+> **Respect de `.gitignore` et des dossiers générés** : lors de l'indexation, IaCorrect respecte automatiquement le `.gitignore` du dépôt (via `git ls-files` en Git, ou filtrage `.gitignore` en SVN / dossier simple), exclut les dossiers générés (`node_modules`, `.nuxt`, `.output`, `.next`, `dist`, `vendor`, `.cache`, `.iacorrect`, etc.), les fichiers `CACHEDIR.TAG` et les bundles JS minifiés.
 
 ---
 

@@ -4,7 +4,9 @@ Portable OpenCode plugin, slash commands, and skill for [`iacorrect`](https://gi
 
 ## Contents
 
-- `.opencode/plugins/iacorrect.ts` — Registers `iacorrect_bootstrap`, `iacorrect_search`, `iacorrect_analyze`, `iacorrect_index`, and `iacorrect_stats` tools, plus debounced auto-reindexing on `file.edited`.
+- `.opencode/tools/iacorrect.ts` — Registers `iacorrect_bootstrap`, `iacorrect_search`, `iacorrect_analyze`, `iacorrect_index`, and `iacorrect_stats` custom tools.
+- `.opencode/plugins/iacorrect.ts` — Hooks `file.edited` events for debounced incremental auto-reindexing (default export + named export).
+- `.opencode/lib/iacorrect-runner.ts` — Shared CLI binary and workspace scope resolver.
 - `.opencode/commands/iacorrect-search.md` — `/iacorrect-search` command.
 - `.opencode/commands/iacorrect-analyze.md` — `/iacorrect-analyze` command.
 - `.opencode/commands/iacorrect-index.md` — `/iacorrect-index` command.

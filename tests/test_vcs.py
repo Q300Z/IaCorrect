@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from iacorrect.vcs import GitBackend, SvnBackend, detect_vcs
+from iacorrect.vcs import GitBackend, NoVcsBackend, SvnBackend, detect_vcs
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -131,6 +131,23 @@ class TestVcsBackends(unittest.TestCase):
                 popen_cmd = mock_popen.call_args[0][0]
                 self.assertIn("--non-interactive", popen_cmd)
                 self.assertIn("--limit", popen_cmd)
+
+    def test_no_vcs_fallback_and_empty_git_repo(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            plain = Path(td) / "plain_project"
+            plain.mkdir()
+            vcs = detect_vcs(plain)
+            self.assertIsInstance(vcs, NoVcsBackend)
+            self.assertEqual(vcs.head_revision(), "no-vcs")
+
+            empty_git = Path(td) / "empty_git"
+            empty_git.mkdir()
+            _git(empty_git, "init")
+            vcs_empty = detect_vcs(empty_git)
+            self.assertIsInstance(vcs_empty, NoVcsBackend)
+
+            with self.assertRaises(FileNotFoundError):
+                detect_vcs(Path(td) / "does_not_exist")
 
 
 if __name__ == "__main__":

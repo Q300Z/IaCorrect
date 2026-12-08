@@ -79,8 +79,23 @@ def classify_file_role(rel_path: str) -> str:
         or norm.startswith("src/test/")
         or "/test/" in norm
         or "/tests/" in norm
+        or "/__tests__/" in norm
         or "/src/it/" in norm
-        or name.endswith(("Test.java", "Tests.java", "IT.java"))
+        or name.endswith(
+            (
+                "Test.java",
+                "Tests.java",
+                "IT.java",
+                ".test.js",
+                ".spec.js",
+                ".test.ts",
+                ".spec.ts",
+                ".test.jsx",
+                ".spec.jsx",
+                ".test.tsx",
+                ".spec.tsx",
+            )
+        )
     ):
         return "test"
     if norm.endswith(
@@ -102,6 +117,7 @@ def classify_file_role(rel_path: str) -> str:
             ".jsx",
             ".ts",
             ".tsx",
+            ".vue",
         )
     ):
         return "code"

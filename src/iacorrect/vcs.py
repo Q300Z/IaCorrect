@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import subprocess
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -255,10 +258,46 @@ class SvnBackend:
         return commits
 
 
-def detect_vcs(repo_dir: Path) -> VcsBackend:
-    """Return GitBackend or SvnBackend, walking parent dirs for SVN 1.7+ checkouts."""
+class NoVcsBackend:
+    """Filesystem fallback when a directory has no .git/.svn or has an unborn Git HEAD."""
+
+    def __init__(self, repo_dir: Path) -> None:
+        self.repo_dir = repo_dir
+
+    def head_revision(self) -> str:
+        return "no-vcs"
+
+    def needs_full_rebuild(self, last_rev: str, head_rev: str) -> bool:
+        return last_rev != "no-vcs"
+
+    def diff_since(self, last_rev: str, head_rev: str) -> VcsDiff:
+        return VcsDiff()
+
+    def uncommitted_changes(self) -> VcsDiff:
+        return VcsDiff()
+
+    def cochange_commits(
+        self, since_rev: str | None, head_rev: str, max_files: int
+    ) -> list[list[str]]:
+        return []
+
+
+def detect_vcs(repo_dir: Path, allow_no_vcs: bool = True) -> VcsBackend:
+    """Return GitBackend, SvnBackend, or NoVcsBackend fallback for plain/unborn directories."""
+    if not repo_dir.is_dir():
+        raise FileNotFoundError(f"Repository directory does not exist: {repo_dir}")
     if (repo_dir / ".git").exists():
-        return GitBackend(repo_dir)
+        res = subprocess.run(
+            ["git", "-C", str(repo_dir), "rev-parse", "--verify", "HEAD"],
+            capture_output=True,
+        )
+        if res.returncode == 0:
+            return GitBackend(repo_dir)
+        logger.warning(
+            "Git repository at %s has no commits (unborn HEAD); using filesystem fallback.",
+            repo_dir,
+        )
+        return NoVcsBackend(repo_dir)
     cur = repo_dir.resolve()
     while True:
         if (cur / ".svn").exists():
@@ -266,4 +305,7 @@ def detect_vcs(repo_dir: Path) -> VcsBackend:
         if cur.parent == cur:
             break
         cur = cur.parent
+    if allow_no_vcs:
+        logger.warning("No .git or .svn detected at %s; using filesystem fallback.", repo_dir)
+        return NoVcsBackend(repo_dir)
     raise RuntimeError(f"Unsupported repository (neither .git nor .svn): {repo_dir}")

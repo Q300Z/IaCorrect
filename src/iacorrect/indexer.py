@@ -55,16 +55,41 @@ def _is_git_ignored(repo_dir: Path, rel_path: str) -> bool:
     return False
 
 
+def _is_minified_js(full_path: Path) -> bool:
+    """Detect minified or generated JS bundles by inspecting line lengths in the first 32 KiB."""
+    if not full_path.name.lower().endswith((".js", ".mjs", ".cjs")):
+        return False
+    try:
+        file_size = full_path.stat().st_size
+        with full_path.open("rb") as fh:
+            sample = fh.read(32_768).decode("utf-8", errors="replace")
+    except OSError:
+        return False
+    lines = [line for line in sample.splitlines() if line]
+    if not lines:
+        return False
+    if any(len(line) > 1500 for line in lines):
+        return True
+    avg_len = sum(len(line) for line in lines) / len(lines)
+    return file_size > 20_000 and avg_len > 300
+
+
 def _is_supported_file(rel_path: str, settings: Settings, check_gitignore: bool = True) -> bool:
     p = Path(rel_path)
     if any(part in settings.excluded_dirs for part in p.parts):
+        return False
+    if p.name.upper() == "CACHEDIR.TAG":
         return False
     name = p.name.lower()
     if any(name.endswith(ext) for ext in settings.excluded_extensions):
         return False
     if name.endswith(supported_extensions()):
         full = settings.repo_dir / rel_path
-        if full.is_file() and full.stat().st_size <= settings.max_file_bytes:
+        if (
+            full.is_file()
+            and full.stat().st_size <= settings.max_file_bytes
+            and not _is_minified_js(full)
+        ):
             return not (check_gitignore and _is_git_ignored(settings.repo_dir, rel_path))
     return False
 
@@ -103,13 +128,15 @@ def _walk_repo(settings: Settings) -> list[str]:
     for dirpath, dirnames, filenames in os.walk(root_str):
         dirnames[:] = sorted(d for d in dirnames if d not in settings.excluded_dirs)
         for fname in filenames:
+            if fname.upper() == "CACHEDIR.TAG":
+                continue
             low = fname.lower()
             if any(low.endswith(ext) for ext in settings.excluded_extensions):
                 continue
             if not low.endswith(exts):
                 continue
             full = Path(dirpath) / fname
-            if full.stat().st_size > settings.max_file_bytes:
+            if full.stat().st_size > settings.max_file_bytes or _is_minified_js(full):
                 continue
             rel = full.relative_to(settings.repo_dir).as_posix()
             if _is_git_ignored(settings.repo_dir, rel):
@@ -215,6 +242,9 @@ def index_repository(
     llm: LLMClientProtocol | None = None,
 ) -> dict:
     """Index or incrementally update the repository in SQLite."""
+    vcs = detect_vcs(settings.repo_dir)
+    head_rev = vcs.head_revision()
+
     active_embedder: EmbedderProtocol = (
         embedder if embedder is not None else Embedder(settings.embedding_model, settings.cache_dir)
     )
@@ -249,8 +279,6 @@ def index_repository(
     conn = connect(settings.db_path)
     init_schema(conn, emb_dim)
 
-    vcs = detect_vcs(settings.repo_dir)
-    head_rev = vcs.head_revision()
     row = conn.execute("SELECT value FROM meta WHERE key = 'last_indexed_commit'").fetchone()
     last_rev = None if full else (row["value"] if row else None)
 
@@ -281,6 +309,16 @@ def index_repository(
     if last_rev is None:
         candidate_paths.update(_walk_repo(settings))
         logger.info("Full scan: %d supported files found.", len(candidate_paths))
+    elif head_rev == "no-vcs" and last_rev == "no-vcs":
+        disk_paths = set(_walk_repo(settings))
+        db_paths = {r["path"] for r in conn.execute("SELECT path FROM files")}
+        deleted_paths = db_paths - disk_paths
+        candidate_paths = disk_paths
+        logger.info(
+            "Filesystem incremental scan: %d files on disk, %d deleted.",
+            len(candidate_paths),
+            len(deleted_paths),
+        )
     else:
         if last_rev != head_rev:
             diff = vcs.diff_since(last_rev, head_rev)
@@ -385,11 +423,15 @@ def index_repository(
     # Atomic write to SQLite
     now_iso = datetime.now(UTC).isoformat()
     co_pairs = 0
+    actually_deleted = 0
     if deleted_paths or extractions or last_rev != head_rev or current_dirty != prev_dirty:
         with conn:
             for dpath in sorted(deleted_paths):
-                _delete_file_data(conn, dpath, purge_cochanges=True)
-                conn.execute("DELETE FROM files WHERE path = ?", (dpath,))
+                exists_row = conn.execute("SELECT 1 FROM files WHERE path = ?", (dpath,)).fetchone()
+                if exists_row is not None:
+                    _delete_file_data(conn, dpath, purge_cochanges=True)
+                    conn.execute("DELETE FROM files WHERE path = ?", (dpath,))
+                    actually_deleted += 1
 
             for ext_idx, ext in enumerate(extractions):
                 _delete_file_data(conn, ext.path, purge_cochanges=False)
@@ -549,7 +591,7 @@ def index_repository(
     return {
         "head_commit": head_rev,
         "upserted_files": len(extractions),
-        "deleted_files": len(deleted_paths),
+        "deleted_files": actually_deleted,
         "embedded_symbols": len(texts_to_embed),
         "reused_symbols": reused_count,
         "cochange_pairs_updated": co_pairs,
@@ -582,9 +624,8 @@ def _generate_class_summaries(
             JOIN symbols s ON s.file_path = f.path
             WHERE f.file_role = 'code' AND f.summary IS NULL
             GROUP BY f.path
-            HAVING sym_count >= 2
+            HAVING sym_count >= 1
             ORDER BY
-                CASE WHEN f.path LIKE '%/apis/%' THEN 1 ELSE 0 END ASC,
                 sym_count DESC,
                 f.path ASC
             """
