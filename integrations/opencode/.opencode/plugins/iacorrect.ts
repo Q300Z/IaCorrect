@@ -14,6 +14,21 @@ const IACORRECT_RULES = [
 
 type AnyArgs = Record<string, unknown>;
 
+/**
+ * Reject unknown input keys instead of silently ignoring them.
+ * The JSON Schema already declares `additionalProperties: false`, but neither the
+ * provider nor the runtime enforces it, so a typo (`top_k` instead of `top`) used to
+ * pass silently and mislead the agent. Fail loudly with the list of accepted params.
+ */
+function rejectUnknownKeys(input: AnyArgs, tool: string, allowed: string[]): string | null {
+  const unknown = Object.keys(input ?? {}).filter((key) => !allowed.includes(key));
+  if (unknown.length === 0) return null;
+  return (
+    `iacorrect_${tool} : paramètre(s) inconnu(s) : ${unknown.join(", ")}. ` +
+    `Paramètres acceptés : ${allowed.join(", ")}.`
+  );
+}
+
 const PROJECT_MARKERS = [
   ".git",
   "iacorrect.toml",
@@ -122,6 +137,12 @@ export default Plugin.define({
         },
         async execute(input, context) {
           const args = input as AnyArgs;
+          const rejected = rejectUnknownKeys(args, "bootstrap", [
+            "repo_path",
+            "project_name",
+            "deps",
+          ]);
+          if (rejected) return { content: rejected };
           const root = resolveRoot(context);
           const repoPath = (args.repo_path as string | undefined) ?? ".";
           const targetRepo = path.resolve(root, repoPath);
@@ -186,6 +207,16 @@ export default Plugin.define({
         },
         async execute(input, context) {
           const args = input as AnyArgs;
+          const rejected = rejectUnknownKeys(args, "search", [
+            "query",
+            "project",
+            "mode",
+            "top",
+            "with_deps",
+            "include_tests",
+            "min_sim",
+          ]);
+          if (rejected) return { content: rejected };
           const root = resolveRoot(context);
           const cmd = [
             "search",
@@ -220,6 +251,8 @@ export default Plugin.define({
         },
         async execute(input, context) {
           const args = input as AnyArgs;
+          const rejected = rejectUnknownKeys(args, "analyze", ["issue", "project", "top", "with_deps"]);
+          if (rejected) return { content: rejected };
           const root = resolveRoot(context);
           const cmd = ["analyze", args.issue as string, "--top", String(args.top ?? 12)];
           cmd.push(...defaultScopeArgs(root, args.project as string | undefined));
@@ -247,6 +280,15 @@ export default Plugin.define({
         },
         async execute(input, context) {
           const args = input as AnyArgs;
+          const rejected = rejectUnknownKeys(args, "index", [
+            "project",
+            "all",
+            "with_deps",
+            "full",
+            "summarize",
+            "max_summaries",
+          ]);
+          if (rejected) return { content: rejected };
           const root = resolveRoot(context);
           const cmd = ["index", ...defaultScopeArgs(root, args.project as string | undefined)];
           if (args.all) cmd.push("--all");
@@ -272,6 +314,8 @@ export default Plugin.define({
         },
         async execute(input, context) {
           const args = input as AnyArgs;
+          const rejected = rejectUnknownKeys(args, "stats", ["project"]);
+          if (rejected) return { content: rejected };
           const root = resolveRoot(context);
           return {
             content: await runIaCorrect(root, ["stats", ...defaultScopeArgs(root, args.project as string | undefined)]),

@@ -721,6 +721,9 @@ def index_repository(
 
             for k, v in (
                 ("last_indexed_commit", head_rev),
+                # Identity of the indexed repository: lets read commands warn when the
+                # index is queried for a different repo (silent wrong-index trap).
+                ("repo_root", str(settings.repo_dir.resolve())),
                 ("embedding_model", settings.embedding_model),
                 ("embedding_dim", str(emb_dim)),
                 ("last_dirty_paths", json.dumps(sorted(current_dirty))),
@@ -1029,6 +1032,7 @@ def get_stats(conn: sqlite3.Connection) -> dict:
         for r in conn.execute("SELECT file_role, COUNT(*) AS cnt FROM files GROUP BY file_role")
     }
     return {
+        "repo_root": meta.get("repo_root"),
         "last_indexed_commit": meta.get("last_indexed_commit"),
         "embedding_model": meta.get("embedding_model"),
         "embedding_dim": meta.get("embedding_dim"),

@@ -76,6 +76,38 @@ def _open_readonly(s: Settings) -> sqlite3.Connection:
     return connect(s.db_path, read_only=True)
 
 
+def _warn_index_repo_mismatch(s: Settings) -> None:
+    """Warn when the index was built for a different repository than the current target.
+
+    Guards against the silent wrong-index trap: an index accidentally built in one
+    directory (e.g. the home directory) would otherwise serve results for every
+    project queried against it. Indexes without the `repo_root` meta key (built
+    before this check existed) are not verified — backward compatibility.
+    """
+    if not s.db_path.is_file():
+        return
+    try:
+        conn = connect(s.db_path, read_only=True)
+        try:
+            row = conn.execute("SELECT value FROM meta WHERE key = 'repo_root'").fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return
+    if row is None:
+        return  # legacy index without repo_root meta: nothing to compare
+    stored = Path(row[0]).resolve()
+    target = Path(s.repo_dir).resolve()
+    if stored != target:
+        print(
+            f"[IaCorrect] ⚠ Index incohérent : construit pour « {stored} », "
+            f"mais la cible courante est « {target} ».\n"
+            "  Les résultats risquent de venir d'un autre dépôt. Réindexez la bonne cible "
+            "(iacorrect index --repo <chemin>) ou vérifiez --repo / --db / IACORRECT_DB_PATH.",
+            file=sys.stderr,
+        )
+
+
 def _bounded_int(low: int, high: int | None, name: str) -> Callable[[str], int]:
     """argparse type factory: integer within [low, high], with an explicit error message."""
 
@@ -612,6 +644,7 @@ def _dispatch(
             print(json.dumps(all_stats, indent=2, ensure_ascii=False))
         else:
             s = _resolve_settings(ws, args.project, args.repo, args.db)
+            _warn_index_repo_mismatch(s)
             conn = _open_readonly(s)
             try:
                 print(json.dumps(get_stats(conn), indent=2, ensure_ascii=False))
@@ -623,6 +656,7 @@ def _dispatch(
         if not (ws is not None and args.project and args.with_deps):
             # Check before loading the embedding model (~600 MB) to fail fast.
             _require_index(s)
+            _warn_index_repo_mismatch(s)
         with MemoryGuard.from_settings(s, hard_kill=True):
             embedder = Embedder(s.embedding_model, s.cache_dir)
             if ws is not None and args.project and args.with_deps:
@@ -693,11 +727,17 @@ def _dispatch(
         else:
             if not hits:
                 indexed_count = 0
+                non_code_count = 0
                 if s.db_path.is_file():
                     c_chk = connect(s.db_path, read_only=True)
                     try:
                         indexed_count = int(
                             c_chk.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+                        )
+                        non_code_count = int(
+                            c_chk.execute(
+                                "SELECT COUNT(*) FROM files WHERE file_role != 'code'"
+                            ).fetchone()[0]
                         )
                     finally:
                         c_chk.close()
@@ -706,13 +746,18 @@ def _dispatch(
                         "L'index est vide (0 fichier indexé) — vérifiez les exclusions ou extensions supportées."
                     )
                 elif dropped:
+                    # Only suggest widening the role scope when it is not already enabled.
+                    include_hint = ", ou utilisez --include-tests" if not args.include_tests else ""
                     print(
                         f"Aucun résultat au-dessus du seuil --min-sim {min_sim} — "
-                        "abaissez le seuil, vérifiez la requête, ou utilisez --include-tests."
+                        f"abaissez le seuil, vérifiez la requête{include_hint}."
                     )
                 else:
                     print("Aucun résultat trouvé.")
-                    if not args.include_tests:
+                    # Only suggest --include-tests when the index actually contains non-code
+                    # files; otherwise a code-only search already covers the whole corpus and
+                    # the hint would be misleading noise.
+                    if not args.include_tests and non_code_count > 0:
                         print(
                             "Astuce : relancez avec --include-tests (ou --all-roles) pour inclure "
                             "les tests, la documentation et les fichiers de configuration."
@@ -745,6 +790,7 @@ def _dispatch(
             s.embedding_model = args.embedding_model
         if not (ws is not None and args.project and args.with_deps):
             _require_index(s)
+            _warn_index_repo_mismatch(s)
         with MemoryGuard.from_settings(s, hard_kill=True) as guard:
             if ws is not None and args.project and args.with_deps:
                 res = analyze_issue(
