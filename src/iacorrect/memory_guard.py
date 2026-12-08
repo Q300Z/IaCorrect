@@ -98,7 +98,9 @@ def get_process_rss_bytes() -> int:
 
             class _PROCESS_MEMORY_COUNTERS(ctypes.Structure):
                 _fields_ = [
-                    ("cb", ctypes.c_ulong),
+                    # SIZE_T : 8 octets sur Windows x64 (c_ulong = 4 → désalignement
+                    # de tous les champs suivants et cb refusé par l'API)
+                    ("cb", ctypes.c_size_t),
                     ("PageFaultCount", ctypes.c_ulong),
                     ("PeakWorkingSetSize", ctypes.c_size_t),
                     ("WorkingSetSize", ctypes.c_size_t),
@@ -112,8 +114,18 @@ def get_process_rss_bytes() -> int:
 
             counters = _PROCESS_MEMORY_COUNTERS()
             counters.cb = ctypes.sizeof(_PROCESS_MEMORY_COUNTERS)
-            handle = ctypes.windll.kernel32.GetCurrentProcess()  # type: ignore[attr-defined]
-            if ctypes.windll.psapi.GetProcessMemoryInfo(  # type: ignore[attr-defined]
+            kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+            psapi = ctypes.windll.psapi  # type: ignore[attr-defined]
+            # Pseudo-handle : restype c_void_p pour ne pas tronquer en int 32 bits
+            kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+            psapi.GetProcessMemoryInfo.argtypes = [
+                ctypes.c_void_p,
+                ctypes.POINTER(_PROCESS_MEMORY_COUNTERS),
+                ctypes.c_ulong,
+            ]
+            psapi.GetProcessMemoryInfo.restype = ctypes.c_bool
+            handle = kernel32.GetCurrentProcess()
+            if handle and psapi.GetProcessMemoryInfo(
                 handle, ctypes.byref(counters), counters.cb
             ):
                 return int(counters.WorkingSetSize)
