@@ -1,29 +1,10 @@
-import type { Plugin } from "@opencode-ai/plugin";
-import { existsSync } from "node:fs";
-import path from "node:path";
-import { defaultScopeArgs, runIaCorrect } from "../lib/iacorrect-runner.js";
+import { define } from "@opencode-ai/plugin/v2/promise";
 
-export const IaCorrectPlugin: Plugin = async ({ worktree, directory }) => {
-  const root = worktree || directory;
-  let reindexTimer: ReturnType<typeof setTimeout> | undefined;
-
-  return {
-    event: async ({ event }) => {
-      if (process.env.IACORRECT_AUTO_REINDEX === "0") {
-        return;
-      }
-      if (event.type === "file.edited") {
-        if (reindexTimer) clearTimeout(reindexTimer);
-        reindexTimer = setTimeout(() => {
-          const scope = defaultScopeArgs(root);
-          const args = existsSync(path.join(root, "iacorrect.toml"))
-            ? ["index", ...scope, "--all"]
-            : ["index", ...scope];
-          void runIaCorrect(root, args).catch(() => {});
-        }, 2000);
-      }
-    },
-  };
-};
-
-export default IaCorrectPlugin;
+export default define({
+  id: "iacorrect",
+  async setup() {
+    // Custom tools (iacorrect_bootstrap, iacorrect_search, iacorrect_analyze,
+    // iacorrect_index, iacorrect_stats) are loaded from .opencode/tools/iacorrect.ts.
+    // Slash commands and agent skill are loaded from .opencode/commands/ and .opencode/skills/.
+  },
+});
