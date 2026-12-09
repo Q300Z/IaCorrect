@@ -209,6 +209,40 @@ const saveClient = (data) => {
         self.assertEqual(p_ext.ui_strings[0].text, "Valeur invalide")
         self.assertEqual(p_ext.symbols[0].symbol_type, "properties_file")
 
+    def test_sql_without_semicolons_spans_stay_within_file(self) -> None:
+        """DDL with no ';' terminator must not overshoot the last line.
+
+        Regression: a trailing newline made end_l exceed the file's line count
+        and let a single-line CREATE TABLE swallow the whole file.
+        """
+        sql = (
+            'CREATE TABLE A("ID" INTEGER not null primary key)\n'
+            'CREATE TABLE B("ID" INTEGER not null primary key)\n'
+            'ALTER TABLE B ADD CONSTRAINT FK FOREIGN KEY ("ID") REFERENCES A ("ID")\n'
+        )
+        s_ext = SqlExtractor().extract("db/schema.sql", sql, sha256_text(sql))
+        names = [s.name for s in s_ext.symbols]
+        self.assertEqual(names, ["A", "B", "B"])  # ALTER TABLE B -> symbol B
+        n_lines = len(sql.splitlines())
+        self.assertEqual(n_lines, 3)
+        for sym in s_ext.symbols:
+            self.assertGreaterEqual(sym.start_line, 1)
+            self.assertLessEqual(sym.end_line, n_lines, f"{sym.name} déborde du fichier")
+            self.assertGreaterEqual(sym.end_line, sym.start_line)
+        # Each single-line statement must span exactly one line (no overshoot,
+        # no swallowing of the rest of the file).
+        for sym in s_ext.symbols:
+            self.assertEqual(
+                sym.start_line, sym.end_line, f"{sym.name} : span non borné sur une ligne"
+            )
+
+        # Single-line file without trailing newline still works.
+        one = "CREATE TABLE solo(id INT)"
+        o_ext = SqlExtractor().extract("db/solo.sql", one, sha256_text(one))
+        self.assertEqual(len(o_ext.symbols), 1)
+        self.assertEqual(o_ext.symbols[0].start_line, 1)
+        self.assertEqual(o_ext.symbols[0].end_line, 1)
+
     def test_role_classification_and_robust_encoding(self) -> None:
         self.assertEqual(classify_file_role("mod/src/test/java/FooTest.java"), "test")
         self.assertEqual(classify_file_role("tests/UserIT.java"), "test")
@@ -286,6 +320,135 @@ export default defineNuxtRouteMiddleware(async (to) => {
         self.assertIn("/api/auth/me", {u.text for u in ext.ui_strings})
         self.assertEqual(classify_file_role("components/SiteHeader.spec.ts"), "test")
         self.assertEqual(classify_file_role("src/__tests__/auth.test.js"), "test")
+
+    def test_js_extractor_span_regressions(self) -> None:
+        """Régressions des bugs de bornage JS/TS (analyse critique des extracteurs).
+
+        A. Lignes vides avant une définition : ``^\\s*`` sous ``re.M`` consommait
+           les ``\\n`` précédents et sous-comptait ``start_line``.
+        B. Accolades dans commentaires/chaînes : le comptage brut faussait la
+           fermeture du bloc (span démesuré).
+        C. Fenêtre de scan : une longue fonction ne doit plus retomber sur un
+           plafond arbitraire (l'ancien fallback ``+40``).
+        D. Appel multi-lignes ``nom(...)`` : ne doit plus être indexé comme
+           méthode (faux positif ``_METHOD_RE``).
+        E. Flèche TS avec annotation de retour ``(...): T =>`` : doit être
+           capturée.
+        """
+        # A + C : définition après lignes vides, puis fonction longue.
+        body = "\n".join(f"    const x{i} = {i};" for i in range(300))
+        src = f"""
+
+function bigFn() {{
+{body}
+}}
+
+function afterBig() {{
+    return 1;
+}}
+"""
+        ext = JsExtractor().extract("src/long.js", src, sha256_text(src))
+        spans = {s.name: (s.start_line, s.end_line) for s in ext.symbols}
+        self.assertEqual(spans["bigFn"], (3, 304))
+        self.assertEqual(spans["afterBig"], (306, 308))
+
+        # B : accolade parasite dans un commentaire et une chaîne.
+        noisy = (
+            "function alpha() {\n"
+            "    // TODO: corriger { avant\n"
+            "    return 1;\n"
+            "}\n"
+            "function beta() {\n"
+            '    const s = "{ open";\n'
+            "    return s;\n"
+            "}\n"
+        )
+        ext = JsExtractor().extract("src/noisy.js", noisy, sha256_text(noisy))
+        spans = {s.name: (s.start_line, s.end_line) for s in ext.symbols}
+        self.assertEqual(spans["alpha"], (1, 4))
+        self.assertEqual(spans["beta"], (5, 8))
+
+        # D + E : appel multi-lignes non détecté, flèche annotée capturée.
+        ts = """export const getStockMovements = (stockId: string): StockMovement[] => {
+    return movements.filter((m) => m.stockId === stockId);
+};
+
+watchDebounced(
+    stockId,
+    () => loadMovements(),
+    { debounce: 300 },
+);
+"""
+        ext = JsExtractor().extract("src/stock.ts", ts, sha256_text(ts))
+        names = {s.name for s in ext.symbols}
+        self.assertIn("getStockMovements", names)
+        self.assertNotIn("watchDebounced", names)
+        self.assertNotIn("loadMovements", names)
+        get_sym = next(s for s in ext.symbols if s.name == "getStockMovements")
+        self.assertEqual(get_sym.start_line, 1)
+
+    def test_js_commonjs_exports(self) -> None:
+        """CommonJS ``exports.foo = ...`` / ``module.exports.foo = ...`` (Node.js).
+
+        Formes flèche (avec ou sans annotation TS) et ``function`` ; l'assignation
+        d'un littéral d'objet ``module.exports = {...}`` n'est pas une définition.
+        """
+        cjs = """const fs = require('fs')
+
+exports.getAllFac = async (req, res, next) => {
+    return Fac.find()
+}
+
+exports.createFac = function (req, res) {
+    res.send('ok')
+}
+
+module.exports.healthCheck = (): string => {
+    return 'up'
+}
+
+module.exports = { getAllFac }
+"""
+        ext = JsExtractor().extract("controllers/fac.js", cjs, sha256_text(cjs))
+        spans = {s.name: (s.start_line, s.end_line) for s in ext.symbols}
+        self.assertEqual(spans["getAllFac"], (3, 5))
+        self.assertEqual(spans["createFac"], (7, 9))
+        self.assertEqual(spans["healthCheck"], (11, 13))
+        self.assertIn("fs", ext.imports)
+
+        # Export principal anonyme : indexé sous le nom du fichier (comme ESM).
+        mw = """const jwt = require('jsonwebtoken')
+
+module.exports = (req, res, next) => {
+    next()
+}
+"""
+        ext = JsExtractor().extract("middleware/auth.js", mw, sha256_text(mw))
+        spans = {s.name: (s.start_line, s.end_line) for s in ext.symbols}
+        self.assertEqual(spans["auth"], (3, 5))
+        types = {s.symbol_type for s in ext.symbols}
+        self.assertEqual(types, {"js_default_export"})
+
+    def test_python_decorator_span(self) -> None:
+        """Le span d'une définition Python inclut ses lignes de décorateurs."""
+        py = """import functools
+
+
+@functools.cache
+def compute(x: int) -> int:
+    return x * 2
+
+
+class Holder:
+    @property
+    def value(self) -> int:
+        return 1
+"""
+        ext = PythonExtractor().extract("src/decos.py", py, sha256_text(py))
+        spans = {s.name: (s.start_line, s.end_line) for s in ext.symbols}
+        self.assertEqual(spans["compute"], (4, 6))
+        self.assertEqual(spans["Holder"], (9, 12))
+        self.assertEqual(spans["value"], (10, 12))
 
     def test_python_ast_extractor(self) -> None:
         py = '''import os

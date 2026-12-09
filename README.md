@@ -146,7 +146,7 @@ IaCorrect peut être branché directement dans vos agents de code :
   - `xml_extractor.py` : `.xml` (Spring, Struts, MyBatis/iBATIS `xml_query` avec lignes exactes, `web.xml`, `pom.xml`)
   - `sql_extractor.py` : `.sql` / `.pls` / `.pkb` / `.pks` (DDL & packages PL/SQL)
   - `html_extractor.py` : `.html` / `.htm` / `.xhtml` (nettoyage `<style>` / `<script>` / commentaires)
-  - `js_extractor.py` : `.js` / `.mjs` / `.cjs` / `.ts` / `.jsx` / `.tsx` (classes, fonctions, imports, routes AJAX)
+  - `js_extractor.py` : `.js` / `.mjs` / `.cjs` / `.ts` / `.jsx` / `.tsx` (classes, fonctions, imports, routes AJAX, exports CommonJS `exports.X` / `module.exports`)
   - `vue_extractor.py` : `.vue` (blocs `<script>` et `<template>`, props/slots)
   - `python_extractor.py` : `.py` (AST : classes, fonctions, méthodes, imports, relations de base)
   - `text_extractors.py` : `.md` (code-fence safe), `.properties` (gestion `:` et `\`) et `TextConfigExtractor` (`.toml` / `.yaml` / `.yml` / `.sh` / `.gradle` / `.kts` / `.txt` / `Makefile` / `GNUmakefile`, rôle `doc`/`config`)
@@ -210,17 +210,17 @@ déclarés dans `iacorrect.toml`** (`--project`, lit la section `[projects.*]`).
 
 ### Recall@K (40 commits historiques, `co_changes` sans fuite)
 
-Index (HEAD `a703b72b`) : 473 fichiers (228 code, 172 test, 51 doc, 22 config), 2 975 symboles, 1 520 `type_relations`, 2 376 imports, 1 721 `co_changes`, 60 résumés équilibrés sur les 7 modules (2 975 vecteurs symboles + 60 vecteurs résumés) avec `jinaai/jina-embeddings-v2-base-code` :
+Index (HEAD `a703b72b`, reconstruit après les correctifs d'extracteurs et la migration `EXTRACTOR_VERSION`) : 473 fichiers (228 code, 172 test, 51 doc, 22 config), 2 975 symboles, 1 520 `type_relations`, 2 376 imports, 1 721 `co_changes`, 151 résumés LLM (`gemma4-26b` : 100 fichiers de code + les 51 docs ; 2 975 vecteurs symboles + 151 vecteurs résumés) avec `jinaai/jina-embeddings-v2-base-code` :
 
 | Mode | Recall@5 | Recall@10 | Recall@20 | Any@10 | MRR | Avg ms |
 |---|---:|---:|---:|---:|---:|---:|
-| `fts` | 46.1% | 51.6% | 57.0% | 75.0% | 0.459 | **3.4** |
-| `vector` | 42.5% | 54.5% | 66.2% | 72.5% | 0.477 | 72.4 |
-| `hybrid_rrf` | 53.0% | **58.7%** | 67.0% | **80.0%** | 0.527 | 61.3 |
-| `hybrid_graph` | **54.2%** | **58.7%** | **70.8%** | **80.0%** | **0.544** | 53.1 |
-| `sym_hybrid` | 42.4% | 56.2% | 66.0% | 75.0% | 0.522 | 58.9 |
+| `fts` | 47.6% | 52.0% | 58.2% | 72.5% | 0.460 | **3.4** |
+| `vector` | 43.0% | 53.6% | 64.3% | 67.5% | 0.491 | 82.1 |
+| `hybrid_rrf` | 51.1% | 58.7% | 65.4% | **80.0%** | 0.518 | 82.8 |
+| `hybrid_graph` | **53.6%** | 58.7% | 66.2% | **80.0%** | **0.531** | 79.0 |
+| `sym_hybrid` | 46.2% | **60.0%** | **68.3%** | 77.5% | 0.529 | 80.7 |
 
-> Mesure reproductible : `iacorrect benchmark --limit 40` (cases historiques minées sans fuite depuis `co_changes`). Comparé à la mesure précédente (index plus restreint : 442 fichiers, 467 `type_relations`) : `hybrid_graph` renforce sa tête (`Recall@5` 48.7% → 54.2%, MRR 0.508 → 0.544) grâce au canal graphe enrichi (1 520 `type_relations` vs 467) ; le `Recall@20` recule de ~3 à 5 pts sur tous les modes (effet du corpus agrandi à 473 fichiers) ; les latences montent de ~10 à 25 ms avec le volume d'index, le `fts` restant quasi instantané.
+> Mesure reproductible : `iacorrect benchmark --limit 40` (cases historiques minées sans fuite depuis `co_changes`). Index reconstruit après les correctifs d'extracteurs et la migration `EXTRACTOR_VERSION`, avec le budget de résumés porté de 60 à 151 (100 code + 51 docs, `gemma4-26b`). `scribejava` étant 100 % Java, son extraction n'est pas affectée par les correctifs JS/TS/Vue/Python/SQL — vérifié : symboles, `type_relations` et imports **identiques au run précédent** (empreintes comparées) ; les variations de quelques points proviennent uniquement de la régénération non déterministe des résumés LLM. `hybrid_graph` conserve sa tête (`Recall@5` 53.6 %, MRR 0.531) ; `sym_hybrid` gagne en profondeur (`Recall@10` 60.0 %, `Recall@20` 68.3 %) ; les latences montent de ~10 à 25 ms avec 2,5× plus de vecteurs résumés, le `fts` restant quasi instantané.
 
 ### Comparaison A/B : Indexé (`iacorrect`) vs Agent sans index (style OpenCode)
 

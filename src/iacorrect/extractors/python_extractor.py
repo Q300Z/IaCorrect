@@ -14,6 +14,17 @@ from iacorrect.extractors.base import (
 )
 
 
+def _decorator_start(node: ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef) -> int:
+    """First line of the definition, including leading decorator lines.
+
+    Since Python 3.8 ``node.lineno`` points at the ``def``/``class`` line and
+    excludes decorators; the span should cover the whole definition source.
+    """
+    lines = [node.lineno]
+    lines.extend(getattr(d, "lineno", node.lineno) for d in getattr(node, "decorator_list", []))
+    return min(lines)
+
+
 def _format_signature(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
     prefix = "async def " if isinstance(node, ast.AsyncFunctionDef) else "def "
     args = [a.arg for a in node.args.posonlyargs] + [a.arg for a in node.args.args]
@@ -75,7 +86,7 @@ class PythonExtractor:
                 for alias in node.names:
                     imports.append(f"{mod}.{alias.name}" if mod else alias.name)
             elif isinstance(node, ast.ClassDef):
-                start_l = node.lineno
+                start_l = _decorator_start(node)
                 end_l = node.end_lineno or start_l
                 body = "\n".join(lines[start_l - 1 : end_l])
                 bases = [ast.unparse(b) for b in node.bases]
@@ -106,7 +117,7 @@ class PythonExtractor:
                 )
                 for child in node.body:
                     if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        m_start = child.lineno
+                        m_start = _decorator_start(child)
                         m_end = child.end_lineno or m_start
                         m_body = "\n".join(lines[m_start - 1 : m_end])
                         m_sig = _format_signature(child)
@@ -125,7 +136,7 @@ class PythonExtractor:
                             )
                         )
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                start_l = node.lineno
+                start_l = _decorator_start(node)
                 end_l = node.end_lineno or start_l
                 body = "\n".join(lines[start_l - 1 : end_l])
                 sig = _format_signature(node)

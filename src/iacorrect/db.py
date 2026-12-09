@@ -124,7 +124,7 @@ def connect(db_path: Path, read_only: bool = False) -> sqlite3.Connection:
 #: Current schema version. Bump this AND add a migration entry in _MIGRATIONS
 #: when the schema changes (ALTER TABLE etc.); existing databases are migrated
 #: in order on the next init_schema() call.
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def get_schema_version(conn: sqlite3.Connection) -> int:
@@ -141,9 +141,23 @@ def _migrate_v1_baseline(conn: sqlite3.Connection) -> None:
     """
 
 
+def _migrate_v2_add_extractor_version(conn: sqlite3.Connection) -> None:
+    """v2: files.extractor_version — extractor-output versioning.
+
+    Existing rows stay NULL, which the indexer treats as stale: those files
+    are re-extracted on the next incremental run (span/symbol fixes then
+    propagate to databases built with older extractor logic). Idempotent:
+    fresh databases already have the column via CREATE TABLE.
+    """
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(files)")}
+    if "extractor_version" not in cols:
+        conn.execute("ALTER TABLE files ADD COLUMN extractor_version INTEGER")
+
+
 #: Ordered migrations keyed by target version (applied 1-based, in order).
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _migrate_v1_baseline,
+    2: _migrate_v2_add_extractor_version,
 }
 
 
@@ -160,6 +174,7 @@ def init_schema(conn: sqlite3.Connection, embedding_dim: int = 768) -> None:
         CREATE TABLE IF NOT EXISTS files (
             path TEXT PRIMARY KEY,
             content_hash TEXT NOT NULL,
+            extractor_version INTEGER,
             language TEXT,
             file_role TEXT,
             package_name TEXT,

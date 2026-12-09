@@ -19,6 +19,7 @@ from iacorrect.config import Settings
 from iacorrect.db import connect, init_schema, split_identifier_tokens, unlink_sqlite_db
 from iacorrect.embeddings import Embedder, pack_vector
 from iacorrect.extractors import (
+    EXTRACTOR_VERSION,
     ExtractedSymbol,
     FileExtraction,
     extract_file,
@@ -472,14 +473,25 @@ def _open_index_db(
     history or rollback -> rebuild. Returns (conn, last_rev, prev_dirty, full).
     """
     meta: dict[str, str] = {}
+    stale_extractor_row = None
     # Guard against missing/corrupt meta or embedding model/dim mismatch
     if not full and settings.db_path.exists():
         try:
             tmp_conn = connect(settings.db_path)
             meta = {r["key"]: r["value"] for r in tmp_conn.execute("SELECT key, value FROM meta")}
+            # Extractor version guard: a bump changes how EVERY file is
+            # extracted (spans, symbol types), so any file indexed with an
+            # older or missing version must be re-extracted. Incremental runs
+            # only revisit VCS-dirty files, hence the global force-rebuild.
+            stale_extractor_row = tmp_conn.execute(
+                "SELECT 1 FROM files WHERE extractor_version IS NULL "
+                "OR extractor_version != ? LIMIT 1",
+                (EXTRACTOR_VERSION,),
+            ).fetchone()
             tmp_conn.close()
         except sqlite3.Error:
             meta = {}
+            stale_extractor_row = None
             full = True
         prev_model = meta.get("embedding_model")
         prev_dim = meta.get("embedding_dim")
@@ -504,6 +516,13 @@ def _open_index_db(
                 "Repository identity changed (%s -> %s); forcing full rebuild.",
                 prev_identity,
                 identity,
+            )
+            full = True
+
+        if stale_extractor_row is not None:
+            logger.info(
+                "Extractor version changed (database < %s); forcing full rebuild to re-extract.",
+                EXTRACTOR_VERSION,
             )
             full = True
 
@@ -705,9 +724,15 @@ def _index_candidate_batches(
             if ext is None:
                 continue
             existing = conn.execute(
-                "SELECT content_hash FROM files WHERE path = ?", (rel_path,)
+                "SELECT content_hash, extractor_version FROM files WHERE path = ?",
+                (rel_path,),
             ).fetchone()
-            if existing and existing["content_hash"] == ext.content_hash and not full:
+            if (
+                existing
+                and existing["content_hash"] == ext.content_hash
+                and existing["extractor_version"] == EXTRACTOR_VERSION
+                and not full
+            ):
                 continue
 
             cached: dict[str, bytes] = {}
@@ -776,12 +801,13 @@ def _index_candidate_batches(
                 conn.execute(
                     """
                     INSERT INTO files(
-                        path, content_hash, language, file_role,
+                        path, content_hash, extractor_version, language, file_role,
                         package_name, class_skeleton, summary, updated_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)
                     ON CONFLICT(path) DO UPDATE SET
                         content_hash = excluded.content_hash,
+                        extractor_version = excluded.extractor_version,
                         language = excluded.language,
                         file_role = excluded.file_role,
                         package_name = excluded.package_name,
@@ -792,6 +818,7 @@ def _index_candidate_batches(
                     (
                         ext.path,
                         ext.content_hash,
+                        EXTRACTOR_VERSION,
                         ext.language,
                         ext.file_role,
                         ext.package_name,

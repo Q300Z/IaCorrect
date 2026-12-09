@@ -14,29 +14,47 @@ from iacorrect.extractors.base import (
 )
 
 _IMPORT_RE = re.compile(r"""(?:import\s+.*?\s+from\s+|require\s*\(\s*)["']([^"']+)["']""")
-_CLASS_RE = re.compile(r"^\s*(?:export\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)", re.M)
+_CLASS_RE = re.compile(r"^[ \t]*(?:export\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)", re.M)
 _FUNC_RE = re.compile(
-    r"^\s*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\(([^)]*)\)",
+    r"^[ \t]*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\(([^)]*)\)",
     re.M,
 )
 _ARROW_RE = re.compile(
-    r"^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s+)?\(([^)]*)\)\s*=>",
+    r"^[ \t]*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s+)?\(([^)]*)\)(?::\s*[^=\n]+?)?\s*=>",
     re.M,
 )
 _VAR_FUNC_RE = re.compile(
-    r"^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s+)?function\s*\(([^)]*)\)",
+    r"^[ \t]*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s+)?function\s*\(([^)]*)\)",
     re.M,
 )
 _PROTO_FUNC_RE = re.compile(
-    r"^\s*[A-Za-z_$][A-Za-z0-9_$.]*\.([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s+)?function\s*\(([^)]*)\)",
+    r"^[ \t]*[A-Za-z_$][A-Za-z0-9_$.]*\.([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s+)?function\s*\(([^)]*)\)",
+    re.M,
+)
+# CommonJS export assignment (exports.foo = fn / module.exports.foo = fn), the
+# dominant pattern in Node.js controllers. The `function` form is already
+# caught by _PROTO_FUNC_RE; this adds the arrow form (and TS return types).
+# `module.exports = {...}` (object literal) is deliberately NOT matched.
+_EXPORTS_ASSIGN_RE = re.compile(
+    r"^[ \t]*(?:module\.exports|exports)\.([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s+)?(?:function\b|\([^)\n]*\)\s*(?::\s*[^=\n]+?)?\s*=>)",
+    re.M,
+)
+# Main CommonJS export as a bare function/arrow (module.exports = (req, res) => ...):
+# anonymous, so it is indexed under the file stem like an ESM default export.
+# Object-literal assignments (module.exports = {...}) are deliberately excluded.
+_CJS_DEFAULT_RE = re.compile(
+    r"^[ \t]*module\.exports\s*=\s*(?:async\s+)?(?:function\b|\([^)\n]*\)\s*(?::\s*[^=\n]+?)?\s*=>)",
     re.M,
 )
 _PROP_FUNC_RE = re.compile(
-    r"^\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*:\s*(?:async\s+)?function\s*\(([^)]*)\)",
+    r"^[ \t]*([A-Za-z_$][A-Za-z0-9_$]*)\s*:\s*(?:async\s+)?function\s*\(([^)]*)\)",
     re.M,
 )
+# Signature on a single line only: the parameter list must not cross a newline,
+# otherwise a multi-line call such as watchDebounced(\n ...) is mistaken for a
+# method definition (false-positive symbols pollute FTS/vector search).
 _METHOD_RE = re.compile(
-    r"^\s+(?:(?:async|static|get|set|public|private|protected)\s+)*([A-Za-z_$][A-Za-z0-9_$]*)\s*\([^)]*\)\s*(?::\s*[^{]+)?\{",
+    r"^[ \t]+(?:(?:async|static|get|set|public|private|protected)[ \t]+)*([A-Za-z_$][A-Za-z0-9_$]*)[ \t]*\([^\n)]*\)[ \t]*(?::[ \t]*[^{\n]+)?[ \t]*\{",
     re.M,
 )
 _JS_CONTROL_KEYWORDS = frozenset(
@@ -59,26 +77,121 @@ _ROUTE_RE = re.compile(
     r"""(?:\$\.(?:ajax|post|get)|(?:\$?fetch|useFetch|useLazyFetch|useAsyncData)|axios\.(?:get|post|put|delete))\s*\(\s*["'`]([^"'`]+)["'`]""",
     re.I,
 )
-_EXPORT_DEFAULT_RE = re.compile(r"^\s*export\s+default\b", re.M)
+_EXPORT_DEFAULT_RE = re.compile(r"^[ \t]*export\s+default\b", re.M)
 _EXPORT_CONST_CALL_RE = re.compile(
-    r"^\s*export\s+(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=",
+    r"^[ \t]*export\s+(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=",
     re.M,
 )
 
 
+# Max lines scanned per block when locating its closing brace. Beyond this the
+# span stops at the window end (was an arbitrary +40 fallback: a 300-line
+# function used to be reported as 40 lines).
+_BLOCK_SCAN_WINDOW = 1000
+
+
+def _strip_js_noise(text: str) -> str:
+    """Blank comments and string/template contents, preserving line structure.
+
+    Returns a string of the same length as ``text`` where the characters of
+    comments and literals are replaced with spaces (newlines preserved), so
+    brace counting on the result ignores braces appearing inside literals
+    (e.g. ``// TODO { fix`` or ``"{ open"``). Template-literal ``${...}``
+    interpolations keep their inner code (balanced braces). Limitation:
+    regex literals (``/.../``) are not tokenized — an unbalanced brace inside
+    a regex would still count (rare; usually balanced, e.g. ``\\d{2,3}``).
+    """
+    out = list(text)
+    n = len(text)
+    i = 0
+    state = "code"  # code | sq | dq | tpl | line | block
+    interp = 0  # ${} nesting depth inside template literals
+    while i < n:
+        c = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if state == "code":
+            if c == "/" and nxt == "/":
+                out[i] = " "
+                state = "line"
+            elif c == "/" and nxt == "*":
+                out[i] = " "
+                state = "block"
+            elif c == "'":
+                state = "sq"
+            elif c == '"':
+                state = "dq"
+            elif c == "`":
+                state = "tpl"
+            elif c == "}" and interp:
+                interp -= 1
+                state = "tpl"
+                out[i] = " "
+            i += 1
+        elif state == "line":
+            if c == "\n":
+                state = "code"
+            else:
+                out[i] = " "
+            i += 1
+        elif state == "block":
+            if c == "*" and nxt == "/":
+                out[i + 1] = " "
+                i += 1
+                state = "code"
+            else:
+                if c != "\n":
+                    out[i] = " "
+            i += 1
+        else:  # sq | dq | tpl
+            if c == "\\":
+                out[i] = " "
+                if i + 1 < n and text[i + 1] != "\n":
+                    out[i + 1] = " "
+                i += 2
+                continue
+            if state == "tpl":
+                if c == "$" and nxt == "{":
+                    interp += 1
+                    state = "code"
+                    out[i] = " "
+                    out[i + 1] = " "
+                    i += 2
+                    continue
+                if c == "`":
+                    state = "code"
+                else:
+                    out[i] = " "
+            else:
+                close = "'" if state == "sq" else '"'
+                if c == close:
+                    state = "code"
+                elif c == "\n":
+                    state = "code"  # unterminated string: recover at EOL
+                else:
+                    out[i] = " "
+            i += 1
+    return "".join(out)
+
+
 def _find_block_end_line(lines: list[str], start_idx: int) -> int:
+    """1-based line where the block starting at ``start_idx`` (0-based) closes.
+
+    ``lines`` must be noise-stripped (see _strip_js_noise) so braces inside
+    literals do not skew the depth counter.
+    """
     if start_idx < len(lines) and "=>" in lines[start_idx] and "{" not in lines[start_idx]:
         return start_idx + 1
     depth = 0
     opened = False
-    for idx in range(start_idx, min(len(lines), start_idx + 250)):
+    limit = min(len(lines), start_idx + _BLOCK_SCAN_WINDOW)
+    for idx in range(start_idx, limit):
         line = lines[idx]
         depth += line.count("{") - line.count("}")
         if "{" in line:
             opened = True
         if opened and depth <= 0:
             return idx + 1
-    return min(len(lines), start_idx + 40)
+    return limit
 
 
 def extract_js_blocks(
@@ -89,6 +202,7 @@ def extract_js_blocks(
 ) -> tuple[list[str], list[ExtractedSymbol], list[ExtractedString]]:
     """Extract JS/TS imports, classes, functions, default/const exports, and routes."""
     lines = text.splitlines()
+    cleaned_lines = _strip_js_noise(text).splitlines()
     fname = Path(rel_path).name
     stem = Path(rel_path).stem
     imports = sorted(set(_IMPORT_RE.findall(text)))
@@ -98,7 +212,7 @@ def extract_js_blocks(
 
     for m in _CLASS_RE.finditer(text):
         local_start = text[: m.start()].count("\n") + 1
-        local_end = _find_block_end_line(lines, local_start - 1)
+        local_end = _find_block_end_line(cleaned_lines, local_start - 1)
         abs_start = line_offset + local_start
         abs_end = line_offset + local_end
         body = "\n".join(lines[local_start - 1 : local_end])
@@ -117,7 +231,15 @@ def extract_js_blocks(
         )
         used_starts.add(abs_start)
 
-    for regex in (_FUNC_RE, _ARROW_RE, _VAR_FUNC_RE, _PROTO_FUNC_RE, _PROP_FUNC_RE, _METHOD_RE):
+    for regex in (
+        _FUNC_RE,
+        _ARROW_RE,
+        _VAR_FUNC_RE,
+        _EXPORTS_ASSIGN_RE,
+        _PROTO_FUNC_RE,
+        _PROP_FUNC_RE,
+        _METHOD_RE,
+    ):
         for m in regex.finditer(text):
             name = m.group(1)
             if regex is _METHOD_RE and name in _JS_CONTROL_KEYWORDS:
@@ -127,7 +249,7 @@ def extract_js_blocks(
             if abs_start in used_starts:
                 continue
             used_starts.add(abs_start)
-            local_end = _find_block_end_line(lines, local_start - 1)
+            local_end = _find_block_end_line(cleaned_lines, local_start - 1)
             abs_end = line_offset + local_end
             body = "\n".join(lines[local_start - 1 : local_end])
             symbols.append(
@@ -150,10 +272,34 @@ def extract_js_blocks(
         if abs_start in used_starts:
             continue
         used_starts.add(abs_start)
-        local_end = _find_block_end_line(lines, local_start - 1)
+        local_end = _find_block_end_line(cleaned_lines, local_start - 1)
         abs_end = line_offset + local_end
         body = "\n".join(lines[local_start - 1 : local_end])
         sig = lines[local_start - 1].strip() if local_start - 1 < len(lines) else "export default"
+        symbols.append(
+            ExtractedSymbol(
+                parent_name=fname,
+                name=stem,
+                symbol_type="js_default_export",
+                signature=sig[:260],
+                doc="",
+                body_preview=body[:1800],
+                start_line=abs_start,
+                end_line=abs_end,
+                content_hash=sha256_text(body),
+            )
+        )
+
+    for m in _CJS_DEFAULT_RE.finditer(text):
+        local_start = text[: m.start()].count("\n") + 1
+        abs_start = line_offset + local_start
+        if abs_start in used_starts:
+            continue
+        used_starts.add(abs_start)
+        local_end = _find_block_end_line(cleaned_lines, local_start - 1)
+        abs_end = line_offset + local_end
+        body = "\n".join(lines[local_start - 1 : local_end])
+        sig = lines[local_start - 1].strip() if local_start - 1 < len(lines) else "module.exports"
         symbols.append(
             ExtractedSymbol(
                 parent_name=fname,
@@ -174,7 +320,7 @@ def extract_js_blocks(
         if abs_start in used_starts:
             continue
         used_starts.add(abs_start)
-        local_end = _find_block_end_line(lines, local_start - 1)
+        local_end = _find_block_end_line(cleaned_lines, local_start - 1)
         abs_end = line_offset + local_end
         body = "\n".join(lines[local_start - 1 : local_end])
         sig = lines[local_start - 1].strip() if local_start - 1 < len(lines) else m.group(0).strip()

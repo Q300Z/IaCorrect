@@ -21,7 +21,7 @@ _VUE_MACRO_RE = re.compile(
     r"\b(defineProps|defineEmits|defineExpose|definePageMeta|defineModel|defineSlots)\b"
 )
 _VUE_MACRO_DECL_RE = re.compile(
-    r"^\s*(?:const\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*)?(defineProps|defineEmits|defineExpose|defineModel|defineSlots)\b[^\n]*",
+    r"^[ \t]*(?:const\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*)?(defineProps|defineEmits|defineExpose|defineModel|defineSlots)\b[^\n]*",
     re.M,
 )
 _SLOT_TAG_RE = re.compile(r'<slot\b(?:\s+[^>]*?\bname\s*=\s*["\']([^"\']+)["\'])?[^>]*>', re.I)

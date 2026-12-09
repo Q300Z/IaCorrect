@@ -22,7 +22,7 @@ _SQL_DDL_RE = re.compile(
     rf"\s+(?:CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?{_IDENT_RE}",
     re.I,
 )
-_INTERNAL_PROC_RE = re.compile(rf"^\s*(PROCEDURE|FUNCTION)\s+{_IDENT_RE}", re.I | re.M)
+_INTERNAL_PROC_RE = re.compile(rf"^[ \t]*(PROCEDURE|FUNCTION)\s+{_IDENT_RE}", re.I | re.M)
 _DOLLAR_TAG_RE = re.compile(r"\$[A-Za-z0-9_]*\$")
 
 
@@ -49,14 +49,21 @@ def _find_statement_end(text: str, start: int, obj_type: str) -> int:
     semi = text.find(";", start)
     if semi != -1:
         return semi + 1
-    return min(len(text), start + 1800)
+    # No statement terminator: end at the current line break so a single-line
+    # DDL does not swallow the rest of the file, and so end_l never overshoots
+    # the last line when the file ends with a trailing newline.
+    nl = text.find("\n", start)
+    return nl if nl != -1 else len(text)
 
 
 def _find_internal_proc_end(text: str, start: int, proc_name: str) -> int:
     """Find end of an internal PL/SQL PACKAGE PROCEDURE/FUNCTION declaration or body."""
     semi = text.find(";", start)
     if semi == -1:
-        return min(len(text), start + 1800)
+        # No terminator: end at the line break to avoid overshooting the last
+        # line (trailing newline) and to keep the span to the declaration line.
+        nl = text.find("\n", start)
+        return nl if nl != -1 else len(text)
     header = text[start:semi]
     if re.search(r"\b(?:IS|AS)\b", header, re.I):
         short_name = proc_name.split(".")[-1].strip('"[]` ')

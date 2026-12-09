@@ -17,7 +17,7 @@ docs et intégrations OpenCode synchronisés.
   (`cb` en `c_size_t`, offsets vérifiés `WorkingSetSize@24`). À confirmer par run bureau.
 - Échec test Windows connu `test_system_and_process_memory_readers` : cause racine trouvée,
   fix en attente de confirmation bureau ; retirer la note si confirmé.
-- `NOTES.md` non suivi par git (choix utilisateur).
+- `NOTES.md` suivi par git depuis e3dde21.
 - **Exploration de dépôts tiers → utiliser d'abord iacorrect** (`search`/`analyze`
   avant grep/lecture aveugle). Read/Grep direct réservé : modifications ciblées,
   dépôts petits tenant en contexte, et vérification anti-hallucination des lignes citées.
@@ -37,6 +37,8 @@ docs et intégrations OpenCode synchronisés.
   beb1820 (arrêt propre : Ctrl+C→130, SIGTERM→143, hint reprise index,
   futures annulées à l'interruption --summarize) →
   793fb10 (validation paramètres bornés/URLs/chemins + exemples dans --help) →
+  7fc2549 (skill iacorrect enrichi : SKILL.md + references/parameters.md +
+  troubleshooting.md ; conforme doc opencode.ai/docs/skills) →
   7290c2c (garde-fous pertinence + priorité IACORRECT_DB_PATH + fix endpoint
   --summarize + plugin Relevance Check/min_sim + docs §8 limites) →
   b54d90a (ruff format fichiers antérieurs) →
@@ -58,7 +60,14 @@ docs et intégrations OpenCode synchronisés.
   EXCLUDED_DIRS/EXCLUDED_EXTENSIONS obligatoires, les 11 extracteurs déclarent ;
   agrégation UNIQUE à l'import dans DEFAULT_EXCLUDED_DIRS/EXTENSIONS avec accès
   direct = fail-fast AttributeError au démarrage si oubli ; test contrat +
-  TestMixedLanguageProject Jakarta EE Java+JSP+JS+HTML → 124/124).
+  TestMixedLanguageProject Jakarta EE Java+JSP+JS+HTML → 124/124) →
+   e3dde21 (4 correctifs pertinence volet 2 : axe 1 MarkdownExtractor remplit
+   class_skeleton (titres de sections, tronqué 1600) → canal fts_file actif pour
+   docs ; axe 2 _generate_class_summaries → _select_unsummarized_rows +
+   _summarize_group avec budgets max_summaries séparés code/docs + prompt dédié
+   _DOC_SUMMARY_SYSTEM_PROMPT ; axe 3 db.py _depluralize (expansion OR singulière
+   FTS, règles conservatrices len≥5, pas « …ss ») ; axe 4 cli.py hint ciblé
+   _maybe_hint_widen_roles/_path_role_hint. 125/125, ruff clean).
 - `src/iacorrect/config.py` : `bin` exclu par défaut ; `src/iacorrect/indexer.py` :
   purge stale + logs par lot ; `src/iacorrect/llm.py` : retry/backoff `_post_chat`.
 - `scripts/install_git_hooks.ps1` (hook bash LF sans BOM, sans accents pour PS 5.1).
@@ -163,6 +172,150 @@ docs et intégrations OpenCode synchronisés.
   LLM_BASE_URL=http://localhost:8080/v1 LLM_MODEL=gemma4-26b mais modèle différent de celui
   du tableau d'origine (qwen4:32b) → non comparable 1:1. Laissé tel quel, signalé à l'utilisateur.
 
+## Benchmark v2 — correctifs axes 1+2+3 (09/12/2026)
+- Index v2 : /tmp/opencode/iacorrect_bench/readme_bench/index_v2.db (HEAD a703b72b, code e3dde21) :
+  473 fich (228 code/172 test/51 doc/22 config), 2975 sym, 1520 type_rel, **151 résumés
+  (100 code + 51 docs)** vs 60 pour v1 → confusionnel : la reprise incrémentale (le shell
+  background initial a été tué par l'infra à 40/60) a ajouté 40 résumés code de plus.
+- `benchmark --limit 40` v2 vs v1 : fts 48.3/52.0/58.2/72.5/0.446/3.5 ; vector 43.0/53.1/64.3/
+  67.5/0.491/70.3 ; hybrid_rrf 53.2/59.5/66.0/80.0/0.521/45.7 ; hybrid_graph 54.5/59.5/66.2/
+  80.0/0.521/43.2 ; sym_hybrid 46.2/60.0/68.3/77.5/0.529/42.3.
+- Vainqueur : **sym_hybrid** (R@5 +3.8, R@10 +3.8, MRR +0.007) ; fts gagne en tête (R@5 +2.2) ;
+  MRR hybrid_graph −0.023 (confondu par les +40 résumés code). Ablation axe 3 seule (index v1 +
+  code nouveau) : quasi nul → l'expansion singulière n'a pas d'effet sur ce benchmark de
+  queries Java (log bench_ablation_axe3.log).
+- Démo docs live : « exclusions js » v1 = 0 doc dans le top 5 ; v2 = 3 docs (CHANGELOG, SECURIT…) ;
+  « gestion des exclusions » v2 = docs en tête avec 4 canaux (fts,fts_file,vec_summary,vector).
+  README PAS ENCORE mis à jour avec le tableau v2 (attendre décision utilisateur sur la
+  comparaison v1/v2 vu le confusion des résumés).
+
+## Analyse critique des extracteurs (09/12/2026) — faite, fixes en attente validation
+Nouveaux repos ajoutés par l'utilisateur : `repos/stock` (Vue+TS, 12 .vue/39 .ts, 5,1 Mo) et
+`repos/javaee7-samples` (Java+JSP, 1086 fich, 15 Mo). Tous les constats vérifiés par extraction
+live + tests synthétiques (pas de théorie) :
+- ✅ **Java = tree-sitter** (`node.start_point[0]+1`, java_extractor.py:297) : spans exacts,
+  incluent les annotations (@WebServlet l.55, @Override l.99 sur TestServlet.java vérifié),
+  + method_chunk au-delà de 2200 car. Le meilleur extracteur.
+- ✅ **Python = AST** (`node.end_lineno`) : exact ; seul défaut mineur, ligne décorateur exclue
+  du span (node.lineno = ligne du `def`).
+- ✅ **JSP** : toutes les formes capturées (_SCRIPTLET_RE `<% %>`, _DECL_EXPR_RE `<%= %>`/`<%! %>`,
+  directives page/include, EL, useBean, JS dans <script>) ; `<%-- --%>` bien exclu ; spans exacts
+  vérifiés (javamail/index.jsp : 2 `<%= %>` l.53 → expr_1/expr_2 53-53). Défauts : noms génériques
+  expr_N, jsp_page couvre tout le fichier.
+- 🔴 **BUG A (systematic, JS/TS/Vue)** : `^\s*` des regex (re.M) consomme les lignes vides
+  précédentes (`\s` inclut `\n`) → match démarré sur une ligne vide → start_line sous-compté.
+  Preuves synthétiques : foo l.3 → 1-5 ; qux l.6 → 4-9. Réel : App.vue openP2PSyncDialog grep 151
+  → extracteur 150 ; handleGlobalScanned 169 → 168. Cause du « bornage imprécis » ressenti.
+  Fix : `^[ \t]*` (6 regex js_extractor + _VUE_MACRO_DECL_RE).
+- 🔴 **BUG B** : `_find_block_end_line` compte les `{`/`}` bruts (pas de strip strings/commentaires)
+  → une accolade parasite gonfle le depth → la fonction ne ferme jamais → span = fin de fichier
+  (preuve : alpha 1-7 sur fichier 7 lignes). Fréquent en vrai code (SQL, templates, regex).
+- 🔴 **BUG C** : fenêtre 250 lignes + fallback arbitraire `start_idx + 40` (js_extractor.py:81) :
+  fonction de 302 lignes → span 1-40 (preuve synthétique bigFn). Incohérent fenêtre/plafond ;
+  pas de method_chunk JS/TS/Python (asymétrie avec Java).
+- 🔴 **BUG D** : `_METHOD_RE` (`[^)]*` traverse les lignes) → faux positifs : appel multi-lignes
+  `watchDebounced(` (stock.ts l.68) indexé comme js_function 68-80 → pollution table symboles.
+- 🔴 **BUG E** : flèches TS avec annotation de retour manquées entirely : `_ARROW_RE` exige
+  `\)\s*=>` ; `const getStockMovements = (stockId: string): StockMovement[] => {` absent de
+  l'extraction stock.ts (les 8 autres présentes). Perte de rappel systématique en TS typé.
+- 🟠 **F** : vue_component couvre tout le fichier (App.vue 1-300) + chevauche ses fonctions
+  internes dans les résultats ; 🟠 **G** : classify_file_role ne couvre pas la convention préfixe
+  `Test*.java` (suffixe `*Test.java` seulement).
+- Recommandation prioritaire : porter JS/TS sur tree-sitter (fixe A+B+C+D+E d'un coup, cohérent
+  avec l'architecture Java) ; sinon correctifs ciblés regex. puis method_chunk JS/Python,
+  spans décorateurs Python, nommage JSP.
+
+## Audit conformité doc OpenCode (09/12/2026) — ✅ TERMINÉ
+- Vérifié plugin/skills/commands contre opencode.ai/docs (skills, plugins,
+  commands + build/plugins) : **conforme à 100 %** (Plugin.define, ctx.tool/agent
+  .transform, décrover auto .opencode/plugins/, ID skill kebab-case, description
+  présente, frontmatter commands valides, pas de template en frontmatter).
+- `license`/`compatibility` dans le frontmatter du skill : acceptés mais non
+  interprétés par V2 (doc explicite) → no-op inoffensif, conservés.
+- Constat : le skill était quasi-redondant avec les règles injectées → enrichi
+  (commit 7fc2549) : SKILL.md + `references/parameters.md` +
+  `references/troubleshooting.md` (messages CLI exacts vérifiés dans cli.py).
+  Chargement + échantillon des fichiers de support vérifiés live.
+- Copie globale resync (`~/.config/opencode/skills/iacorrect/`) ; plugin/lib/
+  commands globaux déjà identiques au repo (diff vérifié).
+
+## Session 2026-12-09 — correctifs extracteurs + migration EXTRACTOR_VERSION + benchmark v3
+
+### Correctifs extracteurs (tous vérifiés live ; 133/133 tests, ruff clean)
+- JS/TS (`js_extractor.py`) :
+  - Bug A : `^\s*` sous `re.M` capturait les sauts de ligne en début de span →
+    symboles mal bornés ; remplacé par `[ \t]*` dans toutes les regex.
+  - Bug B : faux positifs « définition de méthode » sur appels multi-lignes
+    (`watchDebounced(\n...)`) → liste de paramètres contrainte à une seule
+    ligne (`[^\n)]*`).
+  - Bug C : spans de blocs — nouvelle fonction `_strip_js_noise` (commentaires
+    et littéraux vidé en espaces, lignes préservées, `${}` de templates gérés)
+    + `_BLOCK_SCAN_WINDOW = 1000` au lieu du repli arbitraire `+40` (une
+    fonction de 300 lignes était rapportée comme 40).
+  - Bug D : flèches avec type de retour TS (`const f = (x): T => ...`) non
+    détectées → groupe optionnel `(?::\s*[^=\n]+?)?` ajouté.
+  - Bug E : lacune CommonJS — `_EXPORTS_ASSIGN_RE` (`exports.X = fn`,
+    `module.exports.X = arrow`, 43 occ. sur API-COMPTA) + `_CJS_DEFAULT_RE`
+    (`module.exports = fn/arrow`, 14 occ., indexé sous le stem du fichier,
+    type `js_default_export`, calqué sur `_EXPORT_DEFAULT_RE`) ; l'assignation
+    d'objet littéral `module.exports = {}` est volontairement exclue.
+  - Preuve live API-COMPTA : ctrlFac.js 0→4 symboles, user.js 3, mongoDB.js 1,
+    spans valides.
+- Python (`python_extractor.py`) : `_decorator_start()` — depuis Python 3.8
+  `node.lineno` exclut les décorateurs ; le span démarre désormais au premier
+  décorateur (fonctions, classes, méthodes).
+- SQL (`sql_extractor.py`) : `^[ \t]*` pour `_INTERNAL_PROC_RE` ; **bug
+  découvert par le test E2E de diversité** : `create.sql` sans aucun `;` →
+  repli `min(len(text), start+1800)` = EOF + `\n` final → `end_l` dépassait
+  d'une ligne ET le span avalait tout le fichier. Repli = fin de ligne courante
+  (`text.find("\n", start)`) dans `_find_statement_end` ET
+  `_find_internal_proc_end`. Tests existants non affectés (passent par `;`,
+  `/` ou `$$`).
+- Vue (`vue_extractor.py`) : `^[ \t]*` pour `_VUE_MACRO_RE`.
+
+### Migration EXTRACTOR_VERSION (schéma v2)
+- `EXTRACTOR_VERSION = 1` (base.py) ; colonne par fichier `files.extractor_version`
+  (db.py : SCHEMA_VERSION=2 + migration idempotente `_migrate_v2_add_extractor_version`).
+- indexer.py : lignes NULL/version obsolète = périmées → garde full rebuild dans
+  `_open_index_db` (sinon un run incrémental ne revisitait que les fichiers
+  VCS-dirty ; les hérités jamais ré-indexés autrement).
+- Tests : `test_schema_migrations.py` (base v1→v2), `test_indexer_phases.py`
+  (garde stale/current).
+
+### Test E2E de diversité
+- `test_repos_diversity_index_smoke` (test_e2e_pipeline.py) : indexe chaque repo
+  git de `repos/` et vérifie les invariants de spans. C'est ce test qui a fait
+  tomber le bug SQL sans point-virgule ci-dessus.
+
+### Benchmark v3 (bases dans /tmp/opencode/iacorrect_bench/readme_bench/, index_v3.db)
+- Résultats SANS résumés LLM : stock sym_hybrid R@5 36.7 / MRR 0.500 (5 commits) ;
+  npm-proxy-manager sym_hybrid 37.7/0.351, hybrid_graph 45.2/0.283 (40) ;
+  javaee7-samples fts 50.8/64.2, hybrid_graph 62.1/69.0/0.455, sym_hybrid
+  54.7/0.506 (40) ; API-COMPTA hybrid_graph 87.5/0.675 (4).
+- scribejava v3, 1er essai ÉCHOUÉ : l'invite interactive `--summarize`
+  (« Confirmer et lancer ? [y/N] ») a reçu EOF en arrière-plan → index vide →
+  « no such table: files ». Correction : flag `-y`/`--yes` (cli.py).
+- **Piège découvert** : faire `cd` à la racine iacorrect charge `iacorrect.toml`
+  de la racine (projet unique `[projects.iacorrect] path="."` == racine) →
+  `settings_for_project` passe `repo_dir` explicitement → `IACORRECT_REPO_DIR`
+  ignoré → indexait iacorrect lui-même (71 fichiers) au lieu de scribejava
+  (473). Scripts bench : toujours `cd` dans un répertoire sans iacorrect.toml
+  (ex. readme_bench).
+- scribejava v3 relancé proprement (départ 10:49, terminé 11:02) : index --full
+  + 151 résumés gemma4-26b (100 code + 51 docs) + benchmark --limit 40 OK.
+  Résultats v3 : fts 47.6/52.0/58.2/72.5/0.460 ; vector 43.0/53.6/64.3/67.5/0.491 ;
+  hybrid_rrf 51.1/58.7/65.4/80.0/0.518 ; hybrid_graph 53.6/58.7/66.2/80.0/0.531 ;
+  sym_hybrid 46.2/60.0/68.3/77.5/0.529.
+- **Validation croisée v2 vs v3** : symboles (2 975), type_relations (1 520) et
+  imports (2 376) **strictement identiques** (empreintes SHA comparées) → les
+  correctifs n'affectent pas scribejava (100 % Java) ; seules les variations
+  dues à la régénération non déterministe des résumés LLM.
+- README mis à jour : stats d'index + tableau Recall@K v3 + note comparative
+  (budget résumés 60→151) + mention CommonJS dans la liste des extracteurs.
+
+### Reste à faire
+- Commit + push de tout le working tree (code + tests + NOTES + README).
+
 ## Prochaines étapes
 1. Confirmer le fix win32 (3340fa2) au prochain run bureau ; retirer la note sinon.
 2. [x] Feedbacks CLI améliorés (da0bb65).
@@ -188,3 +341,10 @@ docs et intégrations OpenCode synchronisés.
    inconnues sur objets closed pourrait mériter un issue : rejet > strip), ou
    vérification svn:ignore / svn switch sur un vrai repo SVN bureau
    (svn absent en local — tests par mock uniquement).
+11. [x] 4 correctifs pertinence volet 2 (e3dde21) + benchmark v2 + démo docs live.
+12. [x] Analyse critique des extracteurs (constats ci-dessus, tous vérifiés live).
+13. [x] Bugs extracteurs A–E + lacune CommonJS corrigés (voir session 2026-12-09) ;
+    method_chunk JS/Python : non traité (hors périmètre regex ciblées).
+14. [~] README + benchmark : v3 en cours (stock/npm/javaee/apicompta faits,
+    scribejava avec résumés LLM relancé) ; tableau README à remplir avec v3.
+15. [x] Nouveaux repos indexés (stock, javaee7-samples) + benchmark étendu (v3).

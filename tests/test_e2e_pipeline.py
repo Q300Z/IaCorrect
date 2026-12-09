@@ -365,6 +365,62 @@ public class TokenService {
                     {"fts", "vector", "hybrid_rrf", "hybrid_graph", "sym_hybrid"},
                 )
 
+    def test_repos_diversity_index_smoke(self) -> None:
+        """Indexe chaque dépôt réel sous repos/ (quand présent) et valide les invariants.
+
+        Tire parti de la diversité des bases réelles (Java, JS/TS, Vue, JSP,
+        CommonJS, Markdown…) sans aucun LLM : embedder déterministe, pas de
+        résumés. Vérifie l'indexation complète et la validité des spans de
+        symboles - les bugs de bornage A-E (start_line sous-compté, spans
+        démesurés, faux positifs) se manifesteraient ici.
+        """
+        repos_dir = Path(__file__).resolve().parents[1] / "repos"
+        if not repos_dir.is_dir():
+            self.skipTest("répertoire repos/ absent")
+        repos = sorted(p for p in repos_dir.iterdir() if p.is_dir() and (p / ".git").exists())
+        if not repos:
+            self.skipTest("aucun dépôt git sous repos/")
+
+        for repo in repos:
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                settings = Settings(
+                    project_root=root,
+                    repo_dir=repo,
+                    db_path=root / "index.db",
+                    cache_dir=root / ".cache",
+                    embedding_model="fake-embedder",
+                    embedding_dim=16,
+                )
+                with patch("iacorrect.indexer.Embedder", _DeterministicEmbedder):
+                    res = index_repository(settings, full=True)
+                self.assertGreater(
+                    res["stats"]["files_total"], 0, f"{repo.name} : aucun fichier indexé"
+                )
+
+                conn = connect(settings.db_path, read_only=True)
+                rows = conn.execute(
+                    "SELECT file_path, name, start_line, end_line FROM symbols"
+                ).fetchall()
+                conn.close()
+                self.assertGreater(len(rows), 0, f"{repo.name} : aucun symbole extrait")
+
+                line_cache: dict[str, int] = {}
+                for fpath, name, start, end in rows:
+                    if start is None:
+                        continue  # symboles sans span (imports…) : non bornés
+                    if end is None:
+                        end = start
+                    if fpath not in line_cache:
+                        text = (repo / fpath).read_text(encoding="utf-8", errors="replace")
+                        line_cache[fpath] = len(text.splitlines())
+                    n_lines = line_cache[fpath]
+                    self.assertGreaterEqual(start, 1, f"{repo.name}:{fpath}:{name}")
+                    self.assertGreaterEqual(end, start, f"{repo.name}:{fpath}:{name}")
+                    self.assertLessEqual(
+                        end, n_lines, f"{repo.name}:{fpath}:{name} : end {end} > {n_lines}"
+                    )
+
     def test_no_vcs_vue_minified_exclusion_accurate_deleted_count_and_single_export_summary(
         self,
     ) -> None:

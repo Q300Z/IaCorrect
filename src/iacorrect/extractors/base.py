@@ -7,6 +7,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
+#: Bump this whenever extractor OUTPUT changes (line spans, symbol types,
+#: naming, signatures) so already-indexed files are re-extracted on the next
+#: incremental run even though their content_hash is unchanged. The value is
+#: stored per file in files.extractor_version; rows holding an older (or NULL)
+#: version are treated as stale by the indexer.
+EXTRACTOR_VERSION = 1
+
 # Exclusions owned by the tooling layer (VCS, editors, tool caches, binary assets).
 # Language-specific build artifacts are DECLARED in each extractor via the
 # EXCLUDED_DIRS / EXCLUDED_EXTENSIONS contract (see FileExtractor below); the

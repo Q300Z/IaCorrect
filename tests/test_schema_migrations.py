@@ -66,6 +66,36 @@ class TestSchemaVersioning(unittest.TestCase):
             self.assertEqual(get_schema_version(conn), SCHEMA_VERSION)
             conn.close()
 
+    def test_v2_migration_adds_extractor_version_to_v1_db(self) -> None:
+        """A v1 database (files table without extractor_version) is migrated in place.
+
+        Legacy rows keep extractor_version = NULL, which the indexer treats as
+        stale (forces re-extraction with the current extractor logic).
+        """
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "v1.db"
+            conn = sqlite3.connect(db)
+            conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+            conn.execute(
+                "CREATE TABLE files ("
+                "path TEXT PRIMARY KEY, content_hash TEXT NOT NULL, "
+                "language TEXT, file_role TEXT, package_name TEXT, "
+                "class_skeleton TEXT, summary TEXT, updated_at TEXT)"
+            )
+            conn.execute("INSERT INTO files(path, content_hash) VALUES ('src/old.js', 'h1')")
+            conn.execute("PRAGMA user_version = 1")
+            conn.commit()
+            conn.close()
+
+            conn = connect(db)
+            init_schema(conn)
+            self.assertEqual(get_schema_version(conn), SCHEMA_VERSION)
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(files)")}
+            self.assertIn("extractor_version", cols)
+            version = conn.execute("SELECT extractor_version FROM files").fetchone()[0]
+            self.assertIsNone(version)  # NULL => stale => re-extracted
+            conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

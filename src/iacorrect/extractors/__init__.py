@@ -7,6 +7,7 @@ from pathlib import Path
 from iacorrect.extractors.base import (
     BASE_EXCLUDED_DIRS,
     BASE_EXCLUDED_EXTENSIONS,
+    EXTRACTOR_VERSION,
     ExtractedRelation,
     ExtractedString,
     ExtractedSymbol,
@@ -113,6 +114,7 @@ def extract_file(repo_dir: Path, rel_path: str) -> FileExtraction | None:
 __all__ = [
     "DEFAULT_EXCLUDED_DIRS",
     "DEFAULT_EXCLUDED_EXTENSIONS",
+    "EXTRACTOR_VERSION",
     "REGISTRY",
     "ExtractedRelation",
     "ExtractedString",

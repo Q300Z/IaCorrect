@@ -13,6 +13,7 @@ from pathlib import Path
 
 from iacorrect.config import Settings
 from iacorrect.db import connect, init_schema
+from iacorrect.extractors import EXTRACTOR_VERSION
 from iacorrect.indexer import (
     _compute_change_set,
     _open_index_db,
@@ -109,6 +110,43 @@ class TestOpenIndexDbGuards(unittest.TestCase):
             root = Path(td)
             settings = _settings(root)
             self._seed_db(settings, last_indexed_commit="150")
+            vcs = _FakeVcs(head="150", identity="svn:https://x|trunk")
+            _, last_rev, _, full = _open_index_db(
+                settings, vcs, "150", False, settings.embedding_dim
+            )
+            self.assertFalse(full)
+            self.assertEqual(last_rev, "150")
+
+    def _seed_file(self, settings: Settings, extractor_version: int | None) -> None:
+        conn = connect(settings.db_path)
+        if extractor_version is None:
+            conn.execute("INSERT INTO files(path, content_hash) VALUES ('src/old.js', 'h1')")
+        else:
+            conn.execute(
+                "INSERT INTO files(path, content_hash, extractor_version) "
+                "VALUES ('src/old.js', 'h1', ?)",
+                (extractor_version,),
+            )
+        conn.commit()
+        conn.close()
+
+    def test_stale_extractor_version_forces_full_rebuild(self) -> None:
+        """Rows indexed with an older (or NULL) extractor version force a rebuild."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            settings = _settings(root)
+            self._seed_db(settings, last_indexed_commit="150", repo_identity="svn:https://x|trunk")
+            self._seed_file(settings, extractor_version=None)
+            vcs = _FakeVcs(head="150", identity="svn:https://x|trunk")
+            _, _, _, full = _open_index_db(settings, vcs, "150", False, settings.embedding_dim)
+            self.assertTrue(full)
+
+    def test_current_extractor_version_keeps_incremental(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            settings = _settings(root)
+            self._seed_db(settings, last_indexed_commit="150", repo_identity="svn:https://x|trunk")
+            self._seed_file(settings, extractor_version=EXTRACTOR_VERSION)
             vcs = _FakeVcs(head="150", identity="svn:https://x|trunk")
             _, last_rev, _, full = _open_index_db(
                 settings, vcs, "150", False, settings.embedding_dim
