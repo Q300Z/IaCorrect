@@ -978,162 +978,186 @@ def _finalize_index(
     return co_pairs
 
 
-def _generate_class_summaries(
+_CODE_SUMMARY_SYSTEM_PROMPT = (
+    "You are a software architect. Summarize the business and technical role of this file "
+    "in 2 to 3 concise sentences in English, preserving exact key technical terms, class names, "
+    "and protocol/API concepts. Base your summary strictly on the provided imports, signatures, "
+    "and code snippets; never guess the domain from the project or file name if not shown. "
+    "No bullet points, no markdown."
+)
+
+_DOC_SUMMARY_SYSTEM_PROMPT = (
+    "You are a technical writer. Summarize in 2 to 3 concise sentences in English what this "
+    "documentation file explains (topics covered, workflows, configuration options), preserving "
+    "exact key terms, file names, and option names. Base your summary strictly on the provided "
+    "content; never invent features or steps that are not shown. No bullet points, no markdown."
+)
+
+
+def _select_unsummarized_rows(conn: sqlite3.Connection, role: str) -> list[sqlite3.Row]:
+    """Unsummarized files of one role that have symbols, most informative first."""
+    if role == "code":
+        order = "sym_count DESC, f.path ASC"
+    else:
+        order = "LENGTH(f.class_skeleton) DESC, f.path ASC"
+    return conn.execute(
+        f"""
+        SELECT f.path, f.package_name, f.class_skeleton, COUNT(s.id) AS sym_count
+        FROM files f
+        JOIN symbols s ON s.file_path = f.path
+        WHERE f.file_role = ? AND f.summary IS NULL
+        GROUP BY f.path
+        HAVING sym_count >= 1
+        ORDER BY {order}
+        """,
+        (role,),
+    ).fetchall()
+
+
+def _summarize_group(
     conn: sqlite3.Connection,
+    active_llm: LLMClientProtocol,
     settings: Settings,
     embedder: EmbedderProtocol,
-    max_summaries: int = 60,
-    llm: LLMClientProtocol | None = None,
-    memory_guard: MemoryGuard | None = None,
+    rows: list[sqlite3.Row],
+    system_prompt: str,
+    max_summaries: int,
+    memory_guard: MemoryGuard | None,
+    group_label: str,
 ) -> tuple[int, int]:
-    """Generate concise business+technical summaries balanced across all modules."""
-    own_llm: LLMClient | None = None
-    active_llm: LLMClientProtocol
-    if llm is None:
-        own_llm = LLMClient(settings.summary_llm_base_url, settings.summary_llm_model)
-        active_llm = own_llm
-    else:
-        active_llm = llm
+    """Summarize one role group balanced across modules. Returns (generated, remaining)."""
+    by_module: dict[str, list[sqlite3.Row]] = {}
+    for r in rows:
+        mod = r["path"].split("/", 1)[0]
+        by_module.setdefault(mod, []).append(r)
 
-    try:
-        rows = conn.execute(
-            """
-            SELECT f.path, f.package_name, f.class_skeleton, COUNT(s.id) AS sym_count
-            FROM files f
-            JOIN symbols s ON s.file_path = f.path
-            WHERE f.file_role = 'code' AND f.summary IS NULL
-            GROUP BY f.path
-            HAVING sym_count >= 1
-            ORDER BY
-                sym_count DESC,
-                f.path ASC
-            """
-        ).fetchall()
+    selected: list[sqlite3.Row] = []
+    buckets = [by_module[m] for m in sorted(by_module.keys())]
+    idx = 0
+    while len(selected) < max_summaries and any(idx < len(b) for b in buckets):
+        for b in buckets:
+            if idx < len(b):
+                selected.append(b[idx])
+                if len(selected) >= max_summaries:
+                    break
+        idx += 1
 
-        if not rows:
-            logger.info("No unsummarized code files remaining.")
-            return 0, 0
-
-        by_module: dict[str, list[sqlite3.Row]] = {}
-        for r in rows:
-            mod = r["path"].split("/", 1)[0]
-            by_module.setdefault(mod, []).append(r)
-
-        selected: list[sqlite3.Row] = []
-        buckets = [by_module[m] for m in sorted(by_module.keys())]
-        idx = 0
-        while len(selected) < max_summaries and any(idx < len(b) for b in buckets):
-            for b in buckets:
-                if idx < len(b):
-                    selected.append(b[idx])
-                    if len(selected) >= max_summaries:
-                        break
-            idx += 1
-
-        workers = max(1, settings.summary_workers)
-        if len(selected) > 1000:
-            logger.warning(
-                "%d files to summarize — with %d worker(s) this phase may run for hours "
-                "(duration grows with file count and LLM latency). Use a smaller "
-                "--max-summaries to cap it; the remaining files will be summarized by "
-                "subsequent runs.",
-                len(selected),
-                workers,
-            )
-        logger.info(
-            "Generating summaries for %d files across %d modules via %s (%d workers)...",
+    workers = max(1, settings.summary_workers)
+    if len(selected) > 1000:
+        logger.warning(
+            "%d files to summarize — with %d worker(s) this phase may run for hours "
+            "(duration grows with file count and LLM latency). Use a smaller "
+            "--max-summaries to cap it; the remaining files will be summarized by "
+            "subsequent runs.",
             len(selected),
-            len(buckets),
-            settings.summary_llm_model,
             workers,
         )
-        system_prompt = (
-            "You are a software architect. Summarize the business and technical role of this file "
-            "in 2 to 3 concise sentences in English, preserving exact key technical terms, class names, "
-            "and protocol/API concepts. Base your summary strictly on the provided imports, signatures, "
-            "and code snippets; never guess the domain from the project or file name if not shown. "
-            "No bullet points, no markdown."
+    logger.info(
+        "Generating %s summaries for %d files across %d modules via %s (%d workers)...",
+        group_label,
+        len(selected),
+        len(buckets),
+        settings.summary_llm_model,
+        workers,
+    )
+    outline_label = "Outline (section titles):" if group_label == "docs" else "Skeleton:"
+
+    tasks: list[tuple[str, str, str, list[str], str]] = []
+    for r in selected:
+        fpath = r["path"]
+        pkg = r["package_name"] or ""
+        skel = r["class_skeleton"] or ""
+        imp_rows = conn.execute(
+            "SELECT imported_symbol FROM file_imports WHERE file_path = ? LIMIT 15",
+            (fpath,),
+        ).fetchall()
+        imports_txt = ", ".join(ir["imported_symbol"] for ir in imp_rows)
+        syms = conn.execute(
+            """
+            SELECT name, symbol_type, signature, doc, body_preview, LENGTH(body_preview) AS blen
+            FROM symbols
+            WHERE file_path = ? AND symbol_type != 'method_chunk'
+            ORDER BY
+                CASE
+                    WHEN name LIKE 'get%' OR name LIKE 'set%' OR name LIKE 'is%' THEN 1
+                    ELSE 0
+                END,
+                blen DESC
+            LIMIT 20
+            """,
+            (fpath,),
+        ).fetchall()
+        sig_lines = []
+        for s in syms:
+            line = f"- {s['signature'] or s['name']}"
+            if s["doc"]:
+                line += f" // {s['doc'].splitlines()[0][:100]}"
+            if s["body_preview"]:
+                snippet = " ".join(s["body_preview"].splitlines()[:4])[:220]
+                line += f"\n  {snippet}"
+            sig_lines.append(line)
+        user_prompt = (
+            f"File: {fpath}\nPackage: {pkg}\n"
+            + (f"Imports: {imports_txt}\n" if imports_txt else "")
+            + (f"{outline_label}\n{skel[:700]}\n" if skel else "")
+            + "Main symbols & snippets:\n"
+            + "\n".join(sig_lines)
+        )
+        sym_names = [s["name"] for s in syms]
+        tasks.append((fpath, pkg, skel, sym_names, user_prompt))
+
+    generated = 0
+    failed = 0
+    summarize_start = time.perf_counter()
+    batch_items: list[tuple[str, str, str, str, list[str]]] = []
+
+    def _call_one(
+        item: tuple[str, str, str, list[str], str],
+    ) -> tuple[str, str, str, str, list[str]] | None:
+        fp, pk, sk, snames, uprompt = item
+        try:
+            summary = active_llm.chat(
+                system=system_prompt,
+                user=uprompt,
+                max_tokens=220,
+                temperature=0.1,
+                disable_thinking=True,
+            )
+        except Exception as exc:  # résilience : une erreur LLM ne tue pas la phase
+            first_line = str(exc).splitlines()[0][:120] if str(exc) else "-"
+            logger.warning("Summary failed for %s (%s: %s)", fp, type(exc).__name__, first_line)
+            return None
+        return (fp, pk, sk, summary, snames)
+
+    def _log_progress() -> None:
+        elapsed_min = max(1e-9, (time.perf_counter() - summarize_start) / 60.0)
+        logger.info(
+            "  Summarized %d/%d files (%.2f files/min)...",
+            generated,
+            len(tasks),
+            generated / elapsed_min,
         )
 
-        tasks: list[tuple[str, str, str, list[str], str]] = []
-        for r in selected:
-            fpath = r["path"]
-            pkg = r["package_name"] or ""
-            skel = r["class_skeleton"] or ""
-            imp_rows = conn.execute(
-                "SELECT imported_symbol FROM file_imports WHERE file_path = ? LIMIT 15",
-                (fpath,),
-            ).fetchall()
-            imports_txt = ", ".join(ir["imported_symbol"] for ir in imp_rows)
-            syms = conn.execute(
-                """
-                SELECT name, symbol_type, signature, doc, body_preview, LENGTH(body_preview) AS blen
-                FROM symbols
-                WHERE file_path = ? AND symbol_type != 'method_chunk'
-                ORDER BY
-                    CASE
-                        WHEN name LIKE 'get%' OR name LIKE 'set%' OR name LIKE 'is%' THEN 1
-                        ELSE 0
-                    END,
-                    blen DESC
-                LIMIT 20
-                """,
-                (fpath,),
-            ).fetchall()
-            sig_lines = []
-            for s in syms:
-                line = f"- {s['signature'] or s['name']}"
-                if s["doc"]:
-                    line += f" // {s['doc'].splitlines()[0][:100]}"
-                if s["body_preview"]:
-                    snippet = " ".join(s["body_preview"].splitlines()[:4])[:220]
-                    line += f"\n  {snippet}"
-                sig_lines.append(line)
-            user_prompt = (
-                f"File: {fpath}\nPackage: {pkg}\n"
-                + (f"Imports: {imports_txt}\n" if imports_txt else "")
-                + (f"Skeleton:\n{skel[:700]}\n" if skel else "")
-                + "Main symbols & snippets:\n"
-                + "\n".join(sig_lines)
-            )
-            sym_names = [s["name"] for s in syms]
-            tasks.append((fpath, pkg, skel, sym_names, user_prompt))
-
-        generated = 0
-        failed = 0
-        summarize_start = time.perf_counter()
-        batch_items: list[tuple[str, str, str, str, list[str]]] = []
-
-        def _call_one(
-            item: tuple[str, str, str, list[str], str],
-        ) -> tuple[str, str, str, str, list[str]] | None:
-            fp, pk, sk, snames, uprompt = item
-            try:
-                summary = active_llm.chat(
-                    system=system_prompt,
-                    user=uprompt,
-                    max_tokens=220,
-                    temperature=0.1,
-                    disable_thinking=True,
-                )
-            except Exception as exc:  # résilience : une erreur LLM ne tue pas la phase
-                first_line = str(exc).splitlines()[0][:120] if str(exc) else "-"
-                logger.warning("Summary failed for %s (%s: %s)", fp, type(exc).__name__, first_line)
-                return None
-            return (fp, pk, sk, summary, snames)
-
-        def _log_progress() -> None:
-            elapsed_min = max(1e-9, (time.perf_counter() - summarize_start) / 60.0)
-            logger.info(
-                "  Summarized %d/%d files (%.2f files/min)...",
-                generated,
-                len(tasks),
-                generated / elapsed_min,
-            )
-
-        if workers == 1:
-            for t in tasks:
-                result = _call_one(t)
+    if workers == 1:
+        for t in tasks:
+            result = _call_one(t)
+            if result is None:
+                failed += 1
+                continue
+            batch_items.append(result)
+            generated += 1
+            if len(batch_items) >= 10:
+                if memory_guard is not None:
+                    memory_guard.check_now("summarize batch")
+                _flush_summaries(conn, embedder, batch_items)
+                batch_items.clear()
+                _log_progress()
+    else:
+        pool = ThreadPoolExecutor(max_workers=workers)
+        futures = [pool.submit(_call_one, t) for t in tasks]
+        try:
+            for fut in as_completed(futures):
+                result = fut.result()
                 if result is None:
                     failed += 1
                     continue
@@ -1145,46 +1169,94 @@ def _generate_class_summaries(
                     _flush_summaries(conn, embedder, batch_items)
                     batch_items.clear()
                     _log_progress()
-        else:
-            pool = ThreadPoolExecutor(max_workers=workers)
-            futures = [pool.submit(_call_one, t) for t in tasks]
-            try:
-                for fut in as_completed(futures):
-                    result = fut.result()
-                    if result is None:
-                        failed += 1
-                        continue
-                    batch_items.append(result)
-                    generated += 1
-                    if len(batch_items) >= 10:
-                        if memory_guard is not None:
-                            memory_guard.check_now("summarize batch")
-                        _flush_summaries(conn, embedder, batch_items)
-                        batch_items.clear()
-                        _log_progress()
-            except BaseException:
-                # Ctrl+C / kill: drop queued tasks so shutdown is not blocked by
-                # hundreds of pending LLM calls (only in-flight ones may finish).
-                for fut in futures:
-                    fut.cancel()
-                pool.shutdown(wait=False, cancel_futures=True)
-                raise
-            pool.shutdown(wait=True)
+        except BaseException:
+            # Ctrl+C / kill: drop queued tasks so shutdown is not blocked by
+            # hundreds of pending LLM calls (only in-flight ones may finish).
+            for fut in futures:
+                fut.cancel()
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+        pool.shutdown(wait=True)
 
-        if failed:
-            logger.warning(
-                "%d/%d summaries failed (erreurs LLM) — ils restent non résumés et seront retentés au prochain run.",
-                failed,
-                len(tasks),
+    if failed:
+        logger.warning(
+            "%d/%d summaries failed (erreurs LLM) — ils restent non résumés et seront retentés au prochain run.",
+            failed,
+            len(tasks),
+        )
+
+    if batch_items:
+        if memory_guard is not None:
+            memory_guard.check_now("summarize batch")
+        _flush_summaries(conn, embedder, batch_items)
+
+    remaining = max(0, len(rows) - generated)
+    return generated, remaining
+
+
+def _generate_class_summaries(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    embedder: EmbedderProtocol,
+    max_summaries: int = 60,
+    llm: LLMClientProtocol | None = None,
+    memory_guard: MemoryGuard | None = None,
+) -> tuple[int, int]:
+    """Generate concise business+technical summaries balanced across all modules.
+
+    Two groups are summarized, code first then documentation, each with its own
+    ``max_summaries`` budget: widening coverage to docs never steals budget from
+    code summaries, so code-side retrieval stays comparable across versions.
+    """
+    own_llm: LLMClient | None = None
+    active_llm: LLMClientProtocol
+    if llm is None:
+        own_llm = LLMClient(settings.summary_llm_base_url, settings.summary_llm_model)
+        active_llm = own_llm
+    else:
+        active_llm = llm
+
+    try:
+        total_generated = 0
+        total_remaining = 0
+
+        code_rows = _select_unsummarized_rows(conn, "code")
+        if code_rows:
+            generated, remaining = _summarize_group(
+                conn,
+                active_llm,
+                settings,
+                embedder,
+                code_rows,
+                _CODE_SUMMARY_SYSTEM_PROMPT,
+                max_summaries,
+                memory_guard,
+                "code",
             )
+            total_generated += generated
+            total_remaining += remaining
+        else:
+            logger.info("No unsummarized code files remaining.")
 
-        if batch_items:
-            if memory_guard is not None:
-                memory_guard.check_now("summarize batch")
-            _flush_summaries(conn, embedder, batch_items)
+        doc_rows = _select_unsummarized_rows(conn, "doc")
+        if doc_rows:
+            generated, remaining = _summarize_group(
+                conn,
+                active_llm,
+                settings,
+                embedder,
+                doc_rows,
+                _DOC_SUMMARY_SYSTEM_PROMPT,
+                max_summaries,
+                memory_guard,
+                "docs",
+            )
+            total_generated += generated
+            total_remaining += remaining
+        else:
+            logger.info("No unsummarized doc files remaining.")
 
-        remaining = max(0, len(rows) - generated)
-        return generated, remaining
+        return total_generated, total_remaining
     finally:
         if own_llm is not None and hasattr(own_llm, "close"):
             own_llm.close()

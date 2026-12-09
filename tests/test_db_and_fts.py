@@ -52,6 +52,16 @@ class TestDbAndFts(unittest.TestCase):
         self.assertNotIn('"not"', terms)
         self.assertNotIn('"near"', terms)
 
+    def test_sanitize_fts_query_expands_plurals(self) -> None:
+        # FTS5 unicode61 has no stemming: "exclusions" must also retrieve "exclusion".
+        terms = sanitize_fts_query("exclusions").split(" OR ")
+        self.assertIn('"exclusions"', terms)
+        self.assertIn('"exclusion"', terms)
+        self.assertEqual(len(terms), 2)
+        # "...ss" roots are left untouched (no false de-plural).
+        self.assertEqual(sanitize_fts_query("process").split(" OR "), ['"process"'])
+        self.assertEqual(sanitize_fts_query("tests").split(" OR "), ['"tests"', '"test"'])
+
     def test_fts5_executes_without_syntax_error_on_noisy_input(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             db_path = Path(td) / "test.db"

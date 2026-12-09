@@ -337,12 +337,36 @@ def _extract_query_tokens(raw: str, max_terms: int) -> list[str]:
     return chosen[:max_terms]
 
 
+def _depluralize(token: str) -> str | None:
+    """Crude singular for OR-expansion: ``exclusions`` -> ``exclusion``.
+
+    FTS5 ``unicode61`` matches exact tokens only (no stemming), so a plural query
+    term never matches a singular document (and vice versa). Adding the de-plural
+    form bridges that gap. Conservative rules so we never invent noise: only tokens
+    long enough that a trailing ``s`` is likely an inflection, never ``...ss`` roots.
+    A wrong de-plural (``status`` -> ``statu``) is harmless — it matches nothing.
+    """
+    if len(token) >= 5 and token.endswith("s") and not token.endswith("ss"):
+        return token[:-1]
+    return None
+
+
 def sanitize_fts_query(raw: str, max_terms: int = 28) -> str:
-    """Convert raw text/keywords into a safe FTS5 OR query."""
+    """Convert raw text/keywords into a safe FTS5 OR query.
+
+    Each token is matched exactly, and plural tokens additionally contribute their
+    crude singular so ``exclusions`` also retrieves ``exclusion``.
+    """
     if not raw:
         return ""
     tokens = _extract_query_tokens(raw, max_terms=max_terms)
-    return " OR ".join(f'"{t}"' for t in tokens)
+    expanded: list[str] = []
+    for t in tokens:
+        expanded.append(t)
+        singular = _depluralize(t)
+        if singular is not None and singular not in expanded:
+            expanded.append(singular)
+    return " OR ".join(f'"{t}"' for t in expanded)
 
 
 def build_fts_query(

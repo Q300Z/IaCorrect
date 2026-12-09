@@ -299,6 +299,54 @@ def _is_low_relevance(hit: RetrievalHit, threshold: float) -> bool:
     return hit.vector_similarity is None or hit.vector_similarity < threshold
 
 
+# Query terms signalling the user is after tests / docs / config rather than code.
+_TEST_QUERY_TERMS = frozenset({"test", "tests", "testing", "junit", "spec", "specs"})
+_DOC_QUERY_TERMS = frozenset({"doc", "docs", "documentation", "readme", "guide", "manual", "wiki"})
+_CONFIG_QUERY_TERMS = frozenset(
+    {"config", "configuration", "settings", "properties", "param", "params"}
+)
+
+
+def _path_role_hint(path: str) -> str | None:
+    """Cheap role guess from a file path; used only to decide whether to print a hint."""
+    low = path.lower()
+    name = low.rsplit("/", 1)[-1]
+    if low.endswith((".md", ".rst", ".adoc", ".txt")) or "/docs/" in low or low.startswith("docs/"):
+        return "doc"
+    if low.endswith((".properties", ".yml", ".yaml", ".toml", ".ini", ".cfg", ".conf")):
+        return "config"
+    if (
+        "/test/" in low
+        or "/tests/" in low
+        or "/spec/" in low
+        or name.startswith("test_")
+        or name.endswith(("_test.py", "test.java", "tests.java", ".test.js", ".spec.js"))
+        or name.startswith("test")
+    ):
+        return "test"
+    return None
+
+
+def _maybe_hint_widen_roles(query: str, hits: list[RetrievalHit]) -> None:
+    """Suggest --include-tests when the query targets non-code but every hit is code."""
+    tokens = set(query.lower().replace("_", " ").replace("'", " ").split())
+    wants_test = bool(tokens & _TEST_QUERY_TERMS)
+    wants_doc = bool(tokens & _DOC_QUERY_TERMS)
+    wants_config = bool(tokens & _CONFIG_QUERY_TERMS)
+    if not (wants_test or wants_doc or wants_config):
+        return
+    roles = {_path_role_hint(h.file_path) for h in hits}
+    if (wants_test and "test" in roles) or (wants_doc and "doc" in roles):
+        return
+    if wants_config and "config" in roles:
+        return
+    print(
+        "[IaCorrect] La requête cible des tests/docs/config alors que les résultats sont du code.\n"
+        "  Relancez avec --include-tests pour élargir la recherche à ces rôles.",
+        file=sys.stderr,
+    )
+
+
 def main() -> None:
     logging.basicConfig(
         level=logging.INFO,
@@ -779,6 +827,10 @@ def _dispatch(
                 )
                 if getattr(args, "explain", False) and h.signature:
                     print(f"      sig: {h.signature[:120]}")
+
+            # Targeted hint: query mentions tests/docs/config but all hits are code.
+            if hits and not args.include_tests:
+                _maybe_hint_widen_roles(args.query, hits)
 
     elif args.command == "analyze":
         s = _apply_memory_overrides(_resolve_settings(ws, args.project, args.repo, args.db), args)

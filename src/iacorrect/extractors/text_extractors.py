@@ -61,11 +61,18 @@ class MarkdownExtractor:
                 )
             )
 
+        # File-level FTS content: the section titles form a lexical skeleton so the
+        # fts_file channel (bm25 weight 0.6) can match a doc directly, instead of
+        # only via its individual doc_section symbols. Also used as the doc-summary
+        # prompt outline; analyzer/workspace reads are benign.
+        skeleton = "\n".join(title for title, _, _, _ in sections)[:1600]
+
         return FileExtraction(
             path=rel_path,
             content_hash=content_hash,
             language="markdown",
             file_role="doc",
+            class_skeleton=skeleton,
             symbols=symbols,
         )
 
