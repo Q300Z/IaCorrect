@@ -16,9 +16,17 @@ type AnyArgs = Record<string, unknown>;
 
 /**
  * Reject unknown input keys instead of silently ignoring them.
- * The JSON Schema already declares `additionalProperties: false`, but neither the
- * provider nor the runtime enforces it, so a typo (`top_k` instead of `top`) used to
- * pass silently and mislead the agent. Fail loudly with the list of accepted params.
+ *
+ * OpenCode 2.4.x strips unknown keys BEFORE plugin code ever runs, and in two
+ * separate layers: the built-in `tool-input-repair` hook deletes them from any
+ * schema node declaring `additionalProperties: false` (closed object), and the
+ * runtime's JSON-Schema codec then strips them again during input validation.
+ * A typo (`top_k` instead of `top`) is therefore silently dropped whenever the
+ * schema is closed — the worst outcome, because the agent never learns of it.
+ *
+ * These schemas deliberately stay OPEN (no `additionalProperties: false`) so
+ * unknown keys survive both layers and reach this guard, which fails loudly
+ * with the list of accepted params and lets the agent self-correct.
  */
 function rejectUnknownKeys(input: AnyArgs, tool: string, allowed: string[]): string | null {
   const unknown = Object.keys(input ?? {}).filter((key) => !allowed.includes(key));
@@ -111,6 +119,9 @@ export default Plugin.define({
     });
 
     // 2) Register the IaCorrect tools (V2: ctx.tool.transform + JSON Schema input).
+    // Note: schemas stay open (no `additionalProperties: false`) on purpose — see
+    // `rejectUnknownKeys` above. Closing them makes the runtime strip unknown
+    // keys silently instead of surfacing them here.
     ctx.tool.transform((editor) => {
       editor.add({
         name: "iacorrect_bootstrap",
@@ -127,13 +138,11 @@ export default Plugin.define({
                 type: "object",
                 properties: { name: { type: "string" }, path: { type: "string" } },
                 required: ["name", "path"],
-                additionalProperties: false,
               },
               description: "Optional linked dependency projects (e.g. common-lib or backend)",
             },
           },
           required: [],
-          additionalProperties: false,
         },
         async execute(input, context) {
           const args = input as AnyArgs;
@@ -203,7 +212,6 @@ export default Plugin.define({
             },
           },
           required: ["query"],
-          additionalProperties: false,
         },
         async execute(input, context) {
           const args = input as AnyArgs;
@@ -247,7 +255,6 @@ export default Plugin.define({
             with_deps: { type: "boolean" },
           },
           required: ["issue"],
-          additionalProperties: false,
         },
         async execute(input, context) {
           const args = input as AnyArgs;
@@ -276,7 +283,6 @@ export default Plugin.define({
             max_summaries: { type: "integer", minimum: 1, maximum: 500 },
           },
           required: [],
-          additionalProperties: false,
         },
         async execute(input, context) {
           const args = input as AnyArgs;
@@ -310,7 +316,6 @@ export default Plugin.define({
             project: { type: "string", description: "Project name from iacorrect.toml" },
           },
           required: [],
-          additionalProperties: false,
         },
         async execute(input, context) {
           const args = input as AnyArgs;
