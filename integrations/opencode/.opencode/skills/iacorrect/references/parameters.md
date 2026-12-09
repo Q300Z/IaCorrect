@@ -1,0 +1,84 @@
+# IaCorrect tool parameters
+
+All tool schemas stay **open** on purpose: unknown keys are rejected with an explicit
+error listing the accepted parameters (OpenCode 2.4.x would otherwise strip them
+silently). Never guess a parameter name — the error message lists what is accepted.
+
+## iacorrect_stats
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `project` | string | Optional project name from `iacorrect.toml`. |
+
+## iacorrect_bootstrap
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `repo_path` | string | Repository path, default `.`. |
+| `project_name` | string | Optional project name (defaults to the repo folder name when `deps` is used). |
+| `deps` | array of `{name, path}` | Optional linked dependency projects (e.g. `common-lib`, `backend`), even on other disks. |
+
+Behaviour:
+
+- With `deps`: writes `iacorrect.toml` with one `[projects.<name>]` entry per dependency
+  plus `depends_on`, then runs `index --all --full`.
+- Without `deps`: ensures `.iacorrect/` exists (and adds it to `.gitignore` when a Git
+  repo), then indexes the target repo into `.iacorrect/index.db`.
+
+## iacorrect_search
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `query` | string (required) | Natural language or symbol query. |
+| `project` | string | Project name from `iacorrect.toml`. |
+| `mode` | enum | `fts`, `vector`, `hybrid_rrf`, `hybrid_graph` (plugin default `hybrid_graph`). `fts` is the cheapest (no embedding model loaded). |
+| `top` | integer 1–50 | Plugin default 10. |
+| `with_deps` | boolean | **Ignored unless `project` is set.** |
+| `include_tests` | boolean | Include test files. |
+| `min_sim` | number 0–1 | Drop hits without lexical (FTS) evidence whose vector similarity is below the threshold. Calibrated warning threshold: **0.45** (below it, hits are usually out-of-scope noise). |
+
+## iacorrect_analyze
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `issue` | string (required) | Bug ticket or architecture question. |
+| `project` | string | Project name from `iacorrect.toml`. |
+| `top` | integer 1–30 | Plugin default 12. |
+| `with_deps` | boolean | **Ignored unless `project` is set.** |
+
+Runs 2-pass retrieval plus bounded LLM tool turns end-to-end.
+
+## iacorrect_index
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `project` | string | Project name from `iacorrect.toml`. |
+| `all` | boolean | Index every project of the workspace. |
+| `with_deps` | boolean | Also index the project's dependencies. |
+| `full` | boolean | Force a full (non-incremental) reindex. |
+| `summarize` | boolean | Also generate LLM summaries (auto-confirmed with `-y`). |
+| `max_summaries` | integer 1–500 | Plugin default 20 when `summarize` is set. |
+
+Incremental by default: only changed files are re-indexed.
+
+## Scoping & binary resolution (runner)
+
+Scope resolution order:
+
+1. `iacorrect.toml` (or `IACORRECT_CONFIG` override) exists → `--config <toml>`, plus
+   `--project` when given.
+2. Otherwise `<root>/.iacorrect/index.db` exists → `--repo <root> --db <db>`.
+3. Otherwise fall back to `--project`/`--repo` defaults (the CLI fails explicitly with
+   "Index introuvable" when nothing matches).
+
+Binary resolution order: `IACORRECT_BIN` → `<root>/.venv/bin/iacorrect` (Windows:
+`<root>\.venv\Scripts\iacorrect.exe`) → `~/.local/bin/iacorrect` → `iacorrect` on PATH.
+
+## Environment variables
+
+| Variable | Effect |
+| --- | --- |
+| `IACORRECT_BIN` | Explicit path to the `iacorrect` executable. |
+| `IACORRECT_CONFIG` | Path to `iacorrect.toml` passed via `--config`. |
+| `IACORRECT_ROOT` | Fallback project root when context provides no worktree/directory (Code Mode, subagents). |
+| `IACORRECT_DB_PATH` | CLI-level DB override; priority `--db` > env > toml (ignored with a warning in multi-project workspaces). |
