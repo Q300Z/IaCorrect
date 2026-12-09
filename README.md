@@ -210,15 +210,17 @@ déclarés dans `iacorrect.toml`** (`--project`, lit la section `[projects.*]`).
 
 ### Recall@K (40 commits historiques, `co_changes` sans fuite)
 
-Index : 442 fichiers, 2 944 symboles, 467 `type_relations` (0 corruption), 60 résumés équilibrés sur les 7 modules (2 944 vecteurs symboles + 60 vecteurs résumés) avec `jinaai/jina-embeddings-v2-base-code` :
+Index (HEAD `a703b72b`) : 473 fichiers (228 code, 172 test, 51 doc, 22 config), 2 975 symboles, 1 520 `type_relations`, 2 376 imports, 1 721 `co_changes`, 60 résumés équilibrés sur les 7 modules (2 975 vecteurs symboles + 60 vecteurs résumés) avec `jinaai/jina-embeddings-v2-base-code` :
 
 | Mode | Recall@5 | Recall@10 | Recall@20 | Any@10 | MRR | Avg ms |
 |---|---:|---:|---:|---:|---:|---:|
-| `fts` | 42.0% | 49.8% | 59.6% | 70.0% | 0.470 | 3.5 |
-| `vector` | 43.0% | 55.6% | 69.1% | 75.0% | 0.491 | 57.1 |
-| `hybrid_rrf` | 46.8% | **59.9%** | 71.7% | **80.0%** | **0.512** | 42.6 |
-| `hybrid_graph` | **48.7%** | **59.9%** | **74.2%** | **80.0%** | 0.508 | 43.5 |
-| `sym_hybrid` | 46.6% | 58.6% | 71.5% | 77.5% | 0.510 | 45.0 |
+| `fts` | 46.1% | 51.6% | 57.0% | 75.0% | 0.459 | **3.4** |
+| `vector` | 42.5% | 54.5% | 66.2% | 72.5% | 0.477 | 72.4 |
+| `hybrid_rrf` | 53.0% | **58.7%** | 67.0% | **80.0%** | 0.527 | 61.3 |
+| `hybrid_graph` | **54.2%** | **58.7%** | **70.8%** | **80.0%** | **0.544** | 53.1 |
+| `sym_hybrid` | 42.4% | 56.2% | 66.0% | 75.0% | 0.522 | 58.9 |
+
+> Mesure reproductible : `iacorrect benchmark --limit 40` (cases historiques minées sans fuite depuis `co_changes`). Comparé à la mesure précédente (index plus restreint : 442 fichiers, 467 `type_relations`) : `hybrid_graph` renforce sa tête (`Recall@5` 48.7% → 54.2%, MRR 0.508 → 0.544) grâce au canal graphe enrichi (1 520 `type_relations` vs 467) ; le `Recall@20` recule de ~3 à 5 pts sur tous les modes (effet du corpus agrandi à 473 fichiers) ; les latences montent de ~10 à 25 ms avec le volume d'index, le `fts` restant quasi instantané.
 
 ### Comparaison A/B : Indexé (`iacorrect`) vs Agent sans index (style OpenCode)
 
