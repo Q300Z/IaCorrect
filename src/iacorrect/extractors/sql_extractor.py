@@ -68,6 +68,8 @@ def _find_internal_proc_end(text: str, start: int, proc_name: str) -> int:
 
 class SqlExtractor:
     extensions = (".sql", ".pls", ".pkb", ".pks")
+    EXCLUDED_DIRS: frozenset[str] = frozenset()
+    EXCLUDED_EXTENSIONS: frozenset[str] = frozenset()
 
     def extract(self, rel_path: str, text: str, content_hash: str) -> FileExtraction:
         symbols: list[ExtractedSymbol] = []

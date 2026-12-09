@@ -46,6 +46,7 @@ class PythonExtractor:
             "*.egg-info",
         }
     )
+    EXCLUDED_EXTENSIONS: frozenset[str] = frozenset()
 
     def extract(self, rel_path: str, text: str, content_hash: str) -> FileExtraction:
         lines = text.splitlines()

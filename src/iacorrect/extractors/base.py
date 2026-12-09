@@ -8,9 +8,11 @@ from pathlib import Path
 from typing import Protocol
 
 # Exclusions owned by the tooling layer (VCS, editors, tool caches, binary assets).
-# Language-specific build artifacts live in each extractor's EXCLUDED_DIRS /
-# EXCLUDED_EXTENSIONS class attributes; the effective sets are the union of
-# both layers (see extractors.default_excluded_dirs / default_excluded_extensions).
+# Language-specific build artifacts are DECLARED in each extractor via the
+# EXCLUDED_DIRS / EXCLUDED_EXTENSIONS contract (see FileExtractor below); the
+# effective sets are aggregated ONCE at import time by extractors/__init__.py
+# (DEFAULT_EXCLUDED_DIRS / DEFAULT_EXCLUDED_EXTENSIONS, fail-fast: an extractor
+# missing a declaration raises AttributeError at startup, never silently).
 BASE_EXCLUDED_DIRS: frozenset[str] = frozenset(
     {
         ".git",
@@ -88,7 +90,18 @@ class FileExtraction:
 
 
 class FileExtractor(Protocol):
+    """Contract every language extractor must satisfy.
+
+    Exclusion attributes are MANDATORY: each extractor declares the build
+    artifacts of its own language/toolchain (empty frozenset when none).
+    extractors/__init__.py aggregates them at import time with direct attribute
+    access, so a missing declaration fails loudly at startup instead of
+    silently dropping the language's artifacts from the exclusion sets.
+    """
+
     extensions: tuple[str, ...]
+    EXCLUDED_DIRS: frozenset[str]
+    EXCLUDED_EXTENSIONS: frozenset[str]
 
     def extract(self, rel_path: str, text: str, content_hash: str) -> FileExtraction: ...
 

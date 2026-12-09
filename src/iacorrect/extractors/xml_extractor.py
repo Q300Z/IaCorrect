@@ -67,6 +67,8 @@ def _find_line(text: str, needle: str, start_pos: int = 0) -> tuple[int, int]:
 
 class XmlExtractor:
     extensions = (".xml",)
+    EXCLUDED_DIRS: frozenset[str] = frozenset()
+    EXCLUDED_EXTENSIONS: frozenset[str] = frozenset()
 
     def extract(self, rel_path: str, text: str, content_hash: str) -> FileExtraction:
         ui_strings: list[ExtractedString] = []

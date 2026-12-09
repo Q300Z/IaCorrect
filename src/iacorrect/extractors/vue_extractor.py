@@ -38,6 +38,7 @@ class VueExtractor:
     extensions = (".vue",)
     # Nuxt/Vite build outputs (node_modules and dist are shared with the JS layer).
     EXCLUDED_DIRS: frozenset[str] = frozenset({"node_modules", "dist", "build", ".output", ".nuxt"})
+    EXCLUDED_EXTENSIONS: frozenset[str] = frozenset()
 
     def extract(self, rel_path: str, text: str, content_hash: str) -> FileExtraction:
         lines = text.splitlines()

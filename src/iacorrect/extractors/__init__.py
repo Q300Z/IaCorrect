@@ -56,25 +56,34 @@ def supported_extensions() -> tuple[str, ...]:
     return tuple(REGISTRY.keys())
 
 
-def default_excluded_dirs() -> frozenset[str]:
-    """Union of tooling-level and per-language default excluded directories.
+#: Effective default exclusion sets — aggregated ONCE at import time ("compile
+#: time" for a pure-Python package): tooling layer + every extractor's declared
+#: artifacts. Direct attribute access (no getattr fallback): an extractor
+#: missing its EXCLUDED_DIRS / EXCLUDED_EXTENSIONS declaration raises
+#: AttributeError here, at startup — a forgotten declaration can never silently
+#: drop a language's build artifacts from indexing.
+DEFAULT_EXCLUDED_DIRS: frozenset[str] = frozenset(BASE_EXCLUDED_DIRS)
+DEFAULT_EXCLUDED_EXTENSIONS: frozenset[str] = frozenset(BASE_EXCLUDED_EXTENSIONS)
+for _extractor in _EXTRACTORS:
+    DEFAULT_EXCLUDED_DIRS = DEFAULT_EXCLUDED_DIRS | _extractor.EXCLUDED_DIRS
+    DEFAULT_EXCLUDED_EXTENSIONS = DEFAULT_EXCLUDED_EXTENSIONS | _extractor.EXCLUDED_EXTENSIONS
+del _extractor
 
-    Each extractor may own language-specific build artifacts via its
-    ``EXCLUDED_DIRS`` class attribute; the tooling layer (VCS, editors, caches)
-    contributes ``BASE_EXCLUDED_DIRS``. User config only ever adds on top.
+
+def default_excluded_dirs() -> frozenset[str]:
+    """Tooling-level + per-language default excluded directories (aggregated at import).
+
+    Each extractor declares its own language-specific build artifacts via the
+    ``EXCLUDED_DIRS`` contract attribute; the tooling layer (VCS, editors,
+    caches) contributes ``BASE_EXCLUDED_DIRS``. User config only ever adds on
+    top of this set.
     """
-    dirs = set(BASE_EXCLUDED_DIRS)
-    for extractor in _EXTRACTORS:
-        dirs |= set(getattr(extractor, "EXCLUDED_DIRS", frozenset()))
-    return frozenset(dirs)
+    return DEFAULT_EXCLUDED_DIRS
 
 
 def default_excluded_extensions() -> frozenset[str]:
-    """Union of tooling-level and per-language default excluded extensions."""
-    exts = set(BASE_EXCLUDED_EXTENSIONS)
-    for extractor in _EXTRACTORS:
-        exts |= set(getattr(extractor, "EXCLUDED_EXTENSIONS", frozenset()))
-    return frozenset(exts)
+    """Tooling-level + per-language default excluded extensions (aggregated at import)."""
+    return DEFAULT_EXCLUDED_EXTENSIONS
 
 
 def get_extractor(rel_path: str) -> FileExtractor | None:
@@ -102,6 +111,8 @@ def extract_file(repo_dir: Path, rel_path: str) -> FileExtraction | None:
 
 
 __all__ = [
+    "DEFAULT_EXCLUDED_DIRS",
+    "DEFAULT_EXCLUDED_EXTENSIONS",
     "REGISTRY",
     "ExtractedRelation",
     "ExtractedString",

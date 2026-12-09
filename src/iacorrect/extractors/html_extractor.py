@@ -24,6 +24,8 @@ _TAG_RE = re.compile(r"<[^>]+>")
 
 class HtmlExtractor:
     extensions = (".html", ".htm", ".xhtml")
+    EXCLUDED_DIRS: frozenset[str] = frozenset()
+    EXCLUDED_EXTENSIONS: frozenset[str] = frozenset()
 
     def extract(self, rel_path: str, text: str, content_hash: str) -> FileExtraction:
         cleaned = _STRIP_NOISE_RE.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)

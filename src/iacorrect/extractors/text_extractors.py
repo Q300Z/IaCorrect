@@ -14,6 +14,8 @@ from iacorrect.extractors.base import (
 
 class MarkdownExtractor:
     extensions = (".md",)
+    EXCLUDED_DIRS: frozenset[str] = frozenset()
+    EXCLUDED_EXTENSIONS: frozenset[str] = frozenset()
 
     def extract(self, rel_path: str, text: str, content_hash: str) -> FileExtraction:
         lines = text.splitlines()
@@ -72,6 +74,8 @@ class TextConfigExtractor:
     """Generic extractor for config, build, shell, and plain-text files."""
 
     extensions = (".toml", ".yaml", ".yml", ".sh", ".gradle", ".kts", ".txt")
+    EXCLUDED_DIRS: frozenset[str] = frozenset()
+    EXCLUDED_EXTENSIONS: frozenset[str] = frozenset()
 
     def extract(self, rel_path: str, text: str, content_hash: str) -> FileExtraction:
         fname = Path(rel_path).name
@@ -103,6 +107,8 @@ class TextConfigExtractor:
 
 class PropertiesExtractor:
     extensions = (".properties",)
+    EXCLUDED_DIRS: frozenset[str] = frozenset()
+    EXCLUDED_EXTENSIONS: frozenset[str] = frozenset()
 
     def extract(self, rel_path: str, text: str, content_hash: str) -> FileExtraction:
         ui_strings: list[ExtractedString] = []

@@ -116,11 +116,32 @@ class TestLanguageExclusionOwnership(unittest.TestCase):
         self.assertLessEqual(_LEGACY_EXTS, set(default_excluded_extensions()))
 
     def test_all_registered_extractors_expose_valid_attrs(self):
+        """Contract test: every extractor MUST declare both exclusion attributes.
+
+        Direct attribute access (no getattr fallback): mirrors the fail-fast
+        aggregation done at import time in extractors/__init__.py.
+        """
         for extractor in REGISTRY.values():
-            dirs = getattr(extractor, "EXCLUDED_DIRS", frozenset())
-            exts = getattr(extractor, "EXCLUDED_EXTENSIONS", frozenset())
+            dirs = extractor.EXCLUDED_DIRS
+            exts = extractor.EXCLUDED_EXTENSIONS
             self.assertIsInstance(dirs, frozenset)
             self.assertIsInstance(exts, frozenset)
+
+    def test_aggregated_constants_match_union_at_import(self):
+        """DEFAULT_* constants are the import-time union (computed once, cached)."""
+        from iacorrect.extractors import DEFAULT_EXCLUDED_DIRS, DEFAULT_EXCLUDED_EXTENSIONS
+        from iacorrect.extractors.base import BASE_EXCLUDED_DIRS, BASE_EXCLUDED_EXTENSIONS
+
+        expected_dirs = set(BASE_EXCLUDED_DIRS)
+        expected_exts = set(BASE_EXCLUDED_EXTENSIONS)
+        for extractor in REGISTRY.values():
+            expected_dirs |= set(extractor.EXCLUDED_DIRS)
+            expected_exts |= set(extractor.EXCLUDED_EXTENSIONS)
+        self.assertEqual(set(DEFAULT_EXCLUDED_DIRS), expected_dirs)
+        self.assertEqual(set(DEFAULT_EXCLUDED_EXTENSIONS), expected_exts)
+        # Functions return the cached constants (same object, not recomputed)
+        self.assertIs(default_excluded_dirs(), DEFAULT_EXCLUDED_DIRS)
+        self.assertIs(default_excluded_extensions(), DEFAULT_EXCLUDED_EXTENSIONS)
 
 
 class TestSettingsIntegration(unittest.TestCase):
@@ -282,6 +303,113 @@ class TestSvnIgnoreWalkIntegration(unittest.TestCase):
                 self.assertFalse(indexer._is_supported_file("src/Main.java", settings))
             with mock.patch.object(indexer, "_load_svn_ignores", return_value=None):
                 self.assertTrue(indexer._is_supported_file("src/Main.java", settings))
+
+
+class TestMixedLanguageProject(unittest.TestCase):
+    """Jakarta EE-style project: Java + JSP + JS + HTML in a single repo.
+
+    Exclusion sets are language-agnostic (union of every registered
+    language's artifacts + the tooling layer), so a mixed-language project
+    gets ALL languages' build artifacts excluded while every language's
+    source stays indexable — no per-language activation needed.
+    """
+
+    def _make_jakarta_repo(self, root: Path) -> None:
+        # --- Sources of every language (must be kept) ---
+        java_dir = root / "src" / "main" / "java" / "com" / "acme"
+        java_dir.mkdir(parents=True)
+        (java_dir / "Invoice.java").write_text("class Invoice {}", encoding="utf-8")
+        jsp_dir = root / "src" / "main" / "webapp" / "WEB-INF" / "views"
+        jsp_dir.mkdir(parents=True)
+        (jsp_dir / "invoice.jsp").write_text("<html><body>OK</body></html>", encoding="utf-8")
+        webapp = root / "src" / "main" / "webapp"
+        (webapp / "index.html").write_text("<html><body>home</body></html>", encoding="utf-8")
+        js_dir = webapp / "resources" / "js"
+        js_dir.mkdir(parents=True)
+        (js_dir / "app.js").write_text("function init() {}", encoding="utf-8")
+        (root / "pom.xml").write_text("<project/>", encoding="utf-8")
+
+        # --- Build artifacts of every language (must be excluded) ---
+        (root / "target" / "classes" / "com" / "acme").mkdir(parents=True)
+        (root / "target" / "classes" / "com" / "acme" / "Invoice.class").write_bytes(b"\xca\xfe")
+        (root / "target" / "surefire-reports").mkdir(parents=True)
+        (root / "target" / "surefire-reports" / "TEST-junit.xml").write_text(
+            "<x/>", encoding="utf-8"
+        )
+        (root / "build" / "libs").mkdir(parents=True)
+        (root / "build" / "libs" / "acme.war").write_bytes(b"PK")
+        (root / ".mvn" / "wrapper").mkdir(parents=True)
+        (root / ".mvn" / "wrapper" / "maven-wrapper.jar").write_bytes(b"PK")
+        (root / "node_modules" / "jquery").mkdir(parents=True)
+        (root / "node_modules" / "jquery" / "jquery.min.js").write_text("!min", encoding="utf-8")
+        # A .java file inside node_modules: excluded by the DIR rule, proving
+        # exclusions are language-agnostic (artifact of a JS package).
+        (root / "node_modules" / "fake-java-pkg").mkdir(parents=True)
+        (root / "node_modules" / "fake-java-pkg" / "Widget.java").write_text(
+            "class Widget {}", encoding="utf-8"
+        )
+        # Minified JS shipped inside the sources tree: excluded by EXTENSION.
+        (js_dir / "vendor.min.js").write_text("!min", encoding="utf-8")
+
+    def test_walk_keeps_all_languages_sources_and_drops_all_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_jakarta_repo(root)
+            settings = Settings(project_root=root)
+            files = indexer._walk_repo(settings)
+            self.assertEqual(
+                files,
+                [
+                    "pom.xml",
+                    "src/main/java/com/acme/Invoice.java",
+                    "src/main/webapp/WEB-INF/views/invoice.jsp",
+                    "src/main/webapp/index.html",
+                    "src/main/webapp/resources/js/app.js",
+                ],
+            )
+
+    def test_mixed_project_exclusions_cover_every_language(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_jakarta_repo(root)
+            settings = Settings(project_root=root)
+            # Java toolchain artifacts
+            self.assertFalse(
+                indexer._is_supported_file("target/classes/com/acme/Invoice.class", settings)
+            )
+            self.assertFalse(indexer._is_supported_file("build/libs/acme.war", settings))
+            self.assertFalse(indexer._is_supported_file(".mvn/wrapper/maven-wrapper.jar", settings))
+            # JS toolchain artifacts (incl. a .java file living in node_modules)
+            self.assertFalse(
+                indexer._is_supported_file("node_modules/jquery/jquery.min.js", settings)
+            )
+            self.assertFalse(
+                indexer._is_supported_file("node_modules/fake-java-pkg/Widget.java", settings)
+            )
+            # Minified asset inside the sources tree
+            self.assertFalse(
+                indexer._is_supported_file("src/main/webapp/resources/js/vendor.min.js", settings)
+            )
+            # Every language's source stays supported
+            self.assertTrue(
+                indexer._is_supported_file("src/main/java/com/acme/Invoice.java", settings)
+            )
+            self.assertTrue(
+                indexer._is_supported_file("src/main/webapp/WEB-INF/views/invoice.jsp", settings)
+            )
+            self.assertTrue(indexer._is_supported_file("src/main/webapp/index.html", settings))
+            self.assertTrue(
+                indexer._is_supported_file("src/main/webapp/resources/js/app.js", settings)
+            )
+
+    def test_union_sets_contain_every_language_artifact(self):
+        dirs = default_excluded_dirs()
+        exts = default_excluded_extensions()
+        # Java + JS + Vue + Python artifacts all present simultaneously
+        for d in ("target", "build", ".mvn", "node_modules", "dist", "__pycache__", ".venv", "bin"):
+            self.assertIn(d, dirs)
+        for e in (".class", ".jar", ".war", ".min.js", ".min.css"):
+            self.assertIn(e, exts)
 
 
 if __name__ == "__main__":

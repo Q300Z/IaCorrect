@@ -49,6 +49,8 @@ def _parse_attrs(tag_text: str) -> dict[str, str]:
 
 class JspExtractor:
     extensions = (".jsp", ".jspx", ".tag")
+    EXCLUDED_DIRS: frozenset[str] = frozenset()
+    EXCLUDED_EXTENSIONS: frozenset[str] = frozenset()
 
     def extract(self, rel_path: str, text: str, content_hash: str) -> FileExtraction:
         imports: list[str] = []
