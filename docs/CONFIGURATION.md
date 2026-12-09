@@ -113,7 +113,7 @@ Variables principales dans `.env` (centralisables aussi dans `iacorrect.toml` vi
 - `IACORRECT_CACHE_DIR` (par défaut `~/.cache/iacorrect/fastembed` afin de ne pas polluer le dépôt analysé)
 - `IACORRECT_MAX_RAM_MB`, `IACORRECT_MAX_RAM_PERCENT` (défaut `70`), `IACORRECT_MIN_FREE_RAM_MB` (défaut `1024`), `IACORRECT_EMBED_BATCH_SIZE` (défaut `16`), `IACORRECT_INDEX_BATCH_FILES` (défaut `100`) : protection anti-OOM (`MemoryGuard`) et indexation en streaming par lots (également configurables via `[memory]` dans `iacorrect.toml`).
 
-> **Respect de `.gitignore` et des dossiers générés** : lors de l'indexation, IaCorrect respecte automatiquement le `.gitignore` du dépôt (via `git ls-files` en Git, ou filtrage `.gitignore` en SVN / dossier simple), exclut les dossiers générés (`node_modules`, `.nuxt`, `.output`, `output`, `.next`, `.svelte-kit`, `.turbo`, `dist`, `target`, `build`, `coverage`, `vendor`, `third_party`, `.cache`, `.iacorrect`, `__pycache__`, `.venv`, `venv`, `.idea`, `.vscode`, `.mvn`, `.gradle`, etc.), les fichiers `CACHEDIR.TAG` et les bundles JS minifiés. Des exclusions supplémentaires sont configurables via `[index]` (voir la section 4).
+> **Respect de `.gitignore`, `svn:ignore` et des dossiers générés** : lors de l'indexation, IaCorrect respecte automatiquement le `.gitignore` du dépôt (via `git ls-files` en Git, ou filtrage `.gitignore` en SVN / dossier simple) ainsi que les propriétés `svn:ignore` des répertoires SVN (lecture récursive via `svn propget -R`, mise en cache par processus) ; il exclut les dossiers générés (`node_modules`, `.nuxt`, `.output`, `output`, `.next`, `.svelte-kit`, `.turbo`, `dist`, `target`, `build`, `coverage`, `vendor`, `third_party`, `.cache`, `.iacorrect`, `__pycache__`, `.venv`, `venv`, `.idea`, `.vscode`, `.mvn`, `.gradle`, etc.), les fichiers `CACHEDIR.TAG` et les bundles JS minifiés. Ces exclusions par défaut sont **possédées par language** dans le code (`EXCLUDED_DIRS`/`EXCLUDED_EXTENSIONS` de chaque extracteur, plus une couche outillage VCS/éditeurs/caches) ; vos exclusions `[index]` s'y **ajoutent** (elles ne retirent jamais les défauts, et acceptent des glob comme `*.egg-info`). Des exclusions supplémentaires sont configurables via `[index]` (voir la section 4).
 
 ---
 
@@ -196,8 +196,9 @@ data_dir = "./data"
 
 [index]
 # Dossiers et motifs supplémentaires à exclure lors de l'indexation
-# (s'ajoutent aux exclusions par défaut : node_modules, dist, output, .venv, etc.)
-exclude_dirs = ["gen", "fixtures"]
+# (s'ajoutent aux exclusions par défaut — possédées par language dans le code :
+#  node_modules, dist, output, .venv, target, etc. ; les glob sont acceptés)
+exclude_dirs = ["gen", "fixtures", "*.egg-info"]
 # Motifs fnmatch appliqués au chemin ET au nom du fichier (ex. "secrets/*", "*.keys")
 exclude_patterns = ["secrets/*", "*.keys"]
 ```
@@ -273,7 +274,7 @@ Les anciens projets Java/JSP/SQL contiennent souvent un mélange d'UTF-8 et de W
 - **`.xml`** : extraction ciblée pour Spring, Struts, MyBatis/iBATIS (`xml_query` avec numéros de ligne exacts), `web.xml` et `pom.xml`.
 - **`.sql` / `.pls` / `.pkb` / `.pks`** : extraction des DDL et packages PL/SQL.
 
-Les répertoires générés ou lourds (`.git`, `.svn`, `target`, `build`, `output`, `coverage`, `node_modules`, `vendor`, `third_party`, `.idea`, `.mvn`, `.gradle`, `.venv`, `__pycache__`, etc.) et binaires (`.class`, `.jar`, `.war`, images, archives) sont exclus par défaut ; complétez la liste via `[index].exclude_dirs` / `[index].exclude_patterns` (voir la section 4).
+Les répertoires générés ou lourds (`.git`, `.svn`, `target`, `build`, `output`, `coverage`, `node_modules`, `vendor`, `third_party`, `.idea`, `.mvn`, `.gradle`, `.venv`, `__pycache__`, etc.) et binaires (`.class`, `.jar`, `.war`, images, archives) sont exclus par défaut — chaque liste est possédée par le module de langage correspondant dans le code (ex. `target`/`.mvn`/`.gradle` côté Java, `node_modules`/`.next` côté JS, `__pycache__`/`.venv` côté Python) ; complétez la liste via `[index].exclude_dirs` / `[index].exclude_patterns` (voir la section 4). Les dépôts SVN respectent en plus les propriétés `svn:ignore` des répertoires.
 
 ### Résumés métier incrémentaux (`--summarize`)
 

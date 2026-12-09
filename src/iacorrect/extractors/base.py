@@ -7,6 +7,43 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
+# Exclusions owned by the tooling layer (VCS, editors, tool caches, binary assets).
+# Language-specific build artifacts live in each extractor's EXCLUDED_DIRS /
+# EXCLUDED_EXTENSIONS class attributes; the effective sets are the union of
+# both layers (see extractors.default_excluded_dirs / default_excluded_extensions).
+BASE_EXCLUDED_DIRS: frozenset[str] = frozenset(
+    {
+        ".git",
+        ".svn",
+        ".iacorrect",
+        ".cache",
+        "output",
+        "bin",
+        "coverage",
+        "vendor",
+        "third_party",
+        "third-party",
+        ".idea",
+        ".vscode",
+    }
+)
+BASE_EXCLUDED_EXTENSIONS: frozenset[str] = frozenset(
+    {
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".ico",
+        ".svg",
+        ".pdf",
+        ".zip",
+        ".gz",
+        ".tar",
+        ".bin",
+        ".exe",
+    }
+)
+
 
 @dataclass
 class ExtractedSymbol:

@@ -203,6 +203,20 @@ def extract_js_blocks(
 
 class JsExtractor:
     extensions = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx")
+    # Build outputs of the JS/TS toolchain (bundlers, frameworks, test runners).
+    EXCLUDED_DIRS: frozenset[str] = frozenset(
+        {
+            "node_modules",
+            "dist",
+            "build",
+            ".next",
+            ".nuxt",
+            ".output",
+            ".svelte-kit",
+            ".turbo",
+        }
+    )
+    EXCLUDED_EXTENSIONS: frozenset[str] = frozenset({".min.js", ".min.css"})
 
     def extract(self, rel_path: str, text: str, content_hash: str) -> FileExtraction:
         imports, symbols, ui_strings = extract_js_blocks(rel_path, text)

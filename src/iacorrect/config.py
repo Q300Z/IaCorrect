@@ -7,6 +7,8 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from iacorrect.extractors import default_excluded_dirs, default_excluded_extensions
+
 
 def load_dotenv(path: Path) -> None:
     """Load KEY=VALUE pairs from a .env file into os.environ without overwriting existing keys."""
@@ -96,58 +98,12 @@ class Settings:
         default_factory=lambda: max(1, int(os.getenv("IACORRECT_INDEX_BATCH_FILES", "100")))
     )
 
-    excluded_dirs: frozenset[str] = frozenset(
-        {
-            ".git",
-            ".svn",
-            ".iacorrect",
-            ".cache",
-            ".nuxt",
-            ".output",
-            "output",
-            ".next",
-            ".svelte-kit",
-            ".turbo",
-            "dist",
-            "target",
-            "build",
-            "bin",
-            "coverage",
-            "node_modules",
-            "vendor",
-            "third_party",
-            "third-party",
-            "__pycache__",
-            ".venv",
-            "venv",
-            ".idea",
-            ".mvn",
-            ".gradle",
-            ".vscode",
-        }
-    )
+    # Default exclusions are owned per language by the extractors (build artifacts)
+    # plus a tooling layer (VCS, editors, caches, binaries); user config only adds
+    # on top of these defaults (never removes).
+    excluded_dirs: frozenset[str] = field(default_factory=default_excluded_dirs)
     exclude_patterns: tuple[str, ...] = ()
-    excluded_extensions: frozenset[str] = frozenset(
-        {
-            ".class",
-            ".jar",
-            ".war",
-            ".png",
-            ".jpg",
-            ".jpeg",
-            ".gif",
-            ".ico",
-            ".svg",
-            ".pdf",
-            ".zip",
-            ".gz",
-            ".tar",
-            ".min.js",
-            ".min.css",
-            ".bin",
-            ".exe",
-        }
-    )
+    excluded_extensions: frozenset[str] = field(default_factory=default_excluded_extensions)
 
     def __post_init__(self) -> None:
         self.project_root = Path(self.project_root).expanduser().resolve()
@@ -233,7 +189,7 @@ class WorkspaceConfig:
     min_free_ram_mb: int = 1024
     embed_batch_size: int = 16
     index_batch_files: int = 100
-    excluded_dirs: frozenset[str] = field(default_factory=lambda: Settings.excluded_dirs)
+    excluded_dirs: frozenset[str] = field(default_factory=default_excluded_dirs)
     exclude_patterns: tuple[str, ...] = ()
     projects: dict[str, ProjectConfig] = field(default_factory=dict)
 
@@ -317,7 +273,7 @@ class WorkspaceConfig:
         extra_excl_dirs = {
             str(d).strip() for d in (index_sec.get("exclude_dirs") or []) if str(d).strip()
         }
-        excluded_dirs = Settings.excluded_dirs | frozenset(extra_excl_dirs)
+        excluded_dirs = default_excluded_dirs() | frozenset(extra_excl_dirs)
         exclude_patterns = tuple(
             str(p).strip() for p in (index_sec.get("exclude_patterns") or []) if str(p).strip()
         )

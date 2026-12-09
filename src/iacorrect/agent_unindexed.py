@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from iacorrect.config import Settings
+from iacorrect.extractors import default_excluded_dirs
 from iacorrect.fs_tools import read_source_slice, safe_resolve
 from iacorrect.llm import LLMClient, UsageAccumulator
 
@@ -94,7 +95,7 @@ TOOLS: list[dict] = [
 ]
 
 
-_DEFAULT_EXCLUDED_DIRS = frozenset({".git", ".svn", "target", "build", ".idea", ".mvn"})
+_DEFAULT_EXCLUDED_DIRS = default_excluded_dirs()
 
 
 def _exec_tool(

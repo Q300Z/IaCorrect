@@ -58,6 +58,81 @@ def _is_git_ignored(repo_dir: Path, rel_path: str) -> bool:
     return False
 
 
+_SVN_IGNORE_CACHE: dict[Path, dict[str, tuple[str, ...]] | None] = {}
+
+
+def _parse_svn_propget_recursive(output: str) -> dict[str, tuple[str, ...]]:
+    """Parse ``svn propget -R svn:ignore`` output into {dir_rel: (patterns, ...)}.
+
+    svn prints a path header line (``foo :``) followed by one pattern per line;
+    both indented and non-indented pattern lines are accepted. ``!``-negated
+    patterns are skipped (not supported, same as the gitignore fallback).
+    """
+    result: dict[str, list[str]] = {}
+    current: str | None = None
+    for raw in output.splitlines():
+        line = raw.rstrip()
+        if not line.strip():
+            continue
+        if not line[0].isspace() and line.endswith(":"):
+            header = line[:-1].rstrip()
+            current = "" if header in (".", "./") else header
+            result.setdefault(current, [])
+        elif current is not None:
+            pat = line.strip()
+            if pat and not pat.startswith("!"):
+                result[current].append(pat)
+    return {k: tuple(v) for k, v in result.items() if v}
+
+
+def _load_svn_ignores(repo_dir: Path) -> dict[str, tuple[str, ...]] | None:
+    """Read svn:ignore properties recursively (cached per repo).
+
+    Returns None when the directory is not an SVN working copy, when the svn
+    binary is unavailable, or when the command fails — callers then simply
+    apply no svn-based exclusions (previous behavior).
+    """
+    if not (repo_dir / ".svn").exists():
+        return None
+    if repo_dir in _SVN_IGNORE_CACHE:
+        return _SVN_IGNORE_CACHE[repo_dir]
+    result: dict[str, tuple[str, ...]] | None = None
+    try:
+        res = subprocess.run(
+            ["svn", "--non-interactive", "propget", "-R", "svn:ignore", "."],
+            cwd=str(repo_dir),
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=30,
+        )
+        if res.returncode == 0:
+            result = _parse_svn_propget_recursive(res.stdout)
+    except (OSError, subprocess.TimeoutExpired):
+        result = None
+    _SVN_IGNORE_CACHE[repo_dir] = result
+    return result
+
+
+def _is_svn_ignored(rel_path: str, ignores: dict[str, tuple[str, ...]] | None) -> bool:
+    """Check whether rel_path (or an ancestor directory) matches an svn:ignore pattern.
+
+    Patterns are matched against the entry name and the path relative to the
+    property-owning directory, at every ancestor level (root included).
+    """
+    if not ignores:
+        return False
+    parts = rel_path.replace("\\", "/").split("/")
+    for i in range(len(parts)):
+        pats = ignores.get("/".join(parts[:i]))
+        if not pats:
+            continue
+        entry = "/".join(parts[i:])
+        if any(fnmatch.fnmatch(entry, pat) or fnmatch.fnmatch(parts[i], pat) for pat in pats):
+            return True
+    return False
+
+
 def _ensure_iacorrect_gitignored(repo_dir: Path, db_path: Path) -> None:
     """Ensure .iacorrect/ is ignored in Git when storing the DB inside the repository."""
     if not (repo_dir / ".git").exists():
@@ -118,6 +193,17 @@ def _is_minified_js(full_path: Path, rel_path: str = "") -> bool:
     return file_size > 20_000 and avg_len > 300
 
 
+def _dir_excluded(name: str, excluded_dirs: frozenset[str]) -> bool:
+    """Whether a directory name is excluded (exact match, or glob for wildcard entries)."""
+    if name in excluded_dirs:
+        return True
+    return any(
+        fnmatch.fnmatch(name, pat)
+        for pat in excluded_dirs
+        if "*" in pat or "?" in pat or "[" in pat
+    )
+
+
 def _matches_exclude_pattern(rel_path: str, settings: Settings) -> bool:
     if not settings.exclude_patterns:
         return False
@@ -131,7 +217,7 @@ def _matches_exclude_pattern(rel_path: str, settings: Settings) -> bool:
 
 def _is_supported_file(rel_path: str, settings: Settings, check_gitignore: bool = True) -> bool:
     p = Path(rel_path)
-    if any(part in settings.excluded_dirs for part in p.parts):
+    if any(_dir_excluded(part, settings.excluded_dirs) for part in p.parts):
         return False
     if p.name.upper() == "CACHEDIR.TAG":
         return False
@@ -147,12 +233,14 @@ def _is_supported_file(rel_path: str, settings: Settings, check_gitignore: bool 
             and full.stat().st_size <= settings.max_file_bytes
             and not _is_minified_js(full, rel_path)
         ):
-            return not (check_gitignore and _is_git_ignored(settings.repo_dir, rel_path))
+            if check_gitignore and _is_git_ignored(settings.repo_dir, rel_path):
+                return False
+            return not _is_svn_ignored(rel_path, _load_svn_ignores(settings.repo_dir))
     return False
 
 
 def _walk_repo(settings: Settings) -> list[str]:
-    """Walk repository respecting .gitignore and pruning excluded directories."""
+    """Walk repository respecting .gitignore, svn:ignore and pruning excluded directories."""
     if (settings.repo_dir / ".git").exists():
         out = subprocess.run(
             [
@@ -181,9 +269,15 @@ def _walk_repo(settings: Settings) -> list[str]:
     files = []
     root_str = str(settings.repo_dir)
     exts = supported_extensions()
+    svn_ignores = _load_svn_ignores(settings.repo_dir)
 
     for dirpath, dirnames, filenames in os.walk(root_str):
-        dirnames[:] = sorted(d for d in dirnames if d not in settings.excluded_dirs)
+        dirnames[:] = sorted(d for d in dirnames if not _dir_excluded(d, settings.excluded_dirs))
+        rel_dir = Path(dirpath).relative_to(settings.repo_dir).as_posix()
+        if svn_ignores and rel_dir != ".":
+            dirnames[:] = [
+                d for d in dirnames if not _is_svn_ignored(f"{rel_dir}/{d}", svn_ignores)
+            ]
         for fname in filenames:
             if fname.upper() == "CACHEDIR.TAG":
                 continue
@@ -199,6 +293,8 @@ def _walk_repo(settings: Settings) -> list[str]:
             if full.stat().st_size > settings.max_file_bytes or _is_minified_js(full, rel):
                 continue
             if _is_git_ignored(settings.repo_dir, rel):
+                continue
+            if _is_svn_ignored(rel, svn_ignores):
                 continue
             files.append(rel)
     files.sort()

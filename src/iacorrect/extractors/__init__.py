@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from iacorrect.extractors.base import (
+    BASE_EXCLUDED_DIRS,
+    BASE_EXCLUDED_EXTENSIONS,
     ExtractedRelation,
     ExtractedString,
     ExtractedSymbol,
@@ -52,6 +54,27 @@ REGISTRY: dict[str, FileExtractor] = {
 def supported_extensions() -> tuple[str, ...]:
     """Return all supported file extensions."""
     return tuple(REGISTRY.keys())
+
+
+def default_excluded_dirs() -> frozenset[str]:
+    """Union of tooling-level and per-language default excluded directories.
+
+    Each extractor may own language-specific build artifacts via its
+    ``EXCLUDED_DIRS`` class attribute; the tooling layer (VCS, editors, caches)
+    contributes ``BASE_EXCLUDED_DIRS``. User config only ever adds on top.
+    """
+    dirs = set(BASE_EXCLUDED_DIRS)
+    for extractor in _EXTRACTORS:
+        dirs |= set(getattr(extractor, "EXCLUDED_DIRS", frozenset()))
+    return frozenset(dirs)
+
+
+def default_excluded_extensions() -> frozenset[str]:
+    """Union of tooling-level and per-language default excluded extensions."""
+    exts = set(BASE_EXCLUDED_EXTENSIONS)
+    for extractor in _EXTRACTORS:
+        exts |= set(getattr(extractor, "EXCLUDED_EXTENSIONS", frozenset()))
+    return frozenset(exts)
 
 
 def get_extractor(rel_path: str) -> FileExtractor | None:
