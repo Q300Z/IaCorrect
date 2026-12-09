@@ -11,6 +11,7 @@ import sqlite3
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -22,12 +23,11 @@ from iacorrect.extractors import (
     FileExtraction,
     extract_file,
     get_extractor,
-    supported_extensions,
 )
 from iacorrect.llm import LLMClient
 from iacorrect.memory_guard import MemoryGuard
 from iacorrect.protocols import EmbedderProtocol, LLMClientProtocol
-from iacorrect.vcs import detect_vcs
+from iacorrect.vcs import VcsBackend, detect_vcs
 
 logger = logging.getLogger(__name__)
 
@@ -240,7 +240,16 @@ def _is_supported_file(rel_path: str, settings: Settings, check_gitignore: bool 
 
 
 def _walk_repo(settings: Settings) -> list[str]:
-    """Walk repository respecting .gitignore, svn:ignore and pruning excluded directories."""
+    """Full-scan entry point: enumerate candidate files, then filter each one
+    through _is_supported_file — the single source of truth for extensions,
+    exclusions, ignores, size and minification checks.
+
+    Git enumerates tracked + untracked non-ignored files itself, so per-file
+    gitignore checks are skipped there; the filesystem branch relies on
+    _is_supported_file for gitignore/svn:ignore filtering. Directory pruning
+    during the walk is a performance optimization only (the per-file predicate
+    re-checks every path component anyway).
+    """
     if (settings.repo_dir / ".git").exists():
         out = subprocess.run(
             [
@@ -258,46 +267,30 @@ def _walk_repo(settings: Settings) -> list[str]:
             text=True,
             check=True,
         ).stdout
-        files = [
-            line.strip()
-            for line in out.splitlines()
-            if line.strip() and _is_supported_file(line.strip(), settings, check_gitignore=False)
-        ]
-        files.sort()
-        return files
-
-    files = []
-    root_str = str(settings.repo_dir)
-    exts = supported_extensions()
-    svn_ignores = _load_svn_ignores(settings.repo_dir)
-
-    for dirpath, dirnames, filenames in os.walk(root_str):
-        dirnames[:] = sorted(d for d in dirnames if not _dir_excluded(d, settings.excluded_dirs))
-        rel_dir = Path(dirpath).relative_to(settings.repo_dir).as_posix()
-        if svn_ignores and rel_dir != ".":
-            dirnames[:] = [
-                d for d in dirnames if not _is_svn_ignored(f"{rel_dir}/{d}", svn_ignores)
-            ]
-        for fname in filenames:
-            if fname.upper() == "CACHEDIR.TAG":
-                continue
-            low = fname.lower()
-            if any(low.endswith(ext) for ext in settings.excluded_extensions):
-                continue
-            if not (low.endswith(exts) or low in ("makefile", "gnumakefile")):
-                continue
-            full = Path(dirpath) / fname
-            rel = full.relative_to(settings.repo_dir).as_posix()
-            if _matches_exclude_pattern(rel, settings):
-                continue
-            if full.stat().st_size > settings.max_file_bytes or _is_minified_js(full, rel):
-                continue
-            if _is_git_ignored(settings.repo_dir, rel):
-                continue
-            if _is_svn_ignored(rel, svn_ignores):
-                continue
-            files.append(rel)
-    files.sort()
+        raw_paths = [line.strip() for line in out.splitlines() if line.strip()]
+        check_gitignore = False
+    else:
+        raw_paths = []
+        svn_ignores = _load_svn_ignores(settings.repo_dir)
+        for dirpath, dirnames, filenames in os.walk(str(settings.repo_dir)):
+            dirnames[:] = sorted(
+                d for d in dirnames if not _dir_excluded(d, settings.excluded_dirs)
+            )
+            rel_dir = Path(dirpath).relative_to(settings.repo_dir).as_posix()
+            if svn_ignores and rel_dir != ".":
+                dirnames[:] = [
+                    d for d in dirnames if not _is_svn_ignored(f"{rel_dir}/{d}", svn_ignores)
+                ]
+            raw_paths.extend(
+                (Path(dirpath) / fname).relative_to(settings.repo_dir).as_posix()
+                for fname in filenames
+            )
+        check_gitignore = True
+    files = sorted(
+        rel
+        for rel in set(raw_paths)
+        if _is_supported_file(rel, settings, check_gitignore=check_gitignore)
+    )
     return files
 
 
@@ -397,8 +390,14 @@ def index_repository(
     llm: LLMClientProtocol | None = None,
     memory_guard: MemoryGuard | None = None,
 ) -> dict:
-    """Index or incrementally update the repository in SQLite."""
-    vcs = detect_vcs(settings.repo_dir)
+    """Index or incrementally update the repository in SQLite.
+
+    Thin orchestrator: each phase lives in its own testable function —
+    _open_index_db (consistency guards / rebuild), _compute_change_set (VCS
+    diff), _purge_deleted_and_stale, _index_candidate_batches (extract /
+    embed / write) and _finalize_index (co-change + metadata).
+    """
+    vcs = detect_vcs(settings.repo_dir, expected=settings.expected_vcs)
     head_rev = vcs.head_revision()
     if memory_guard is not None:
         memory_guard.check_now("index start")
@@ -408,6 +407,71 @@ def index_repository(
     )
     emb_dim = active_embedder.dim
 
+    conn, last_rev, prev_dirty, full = _open_index_db(settings, vcs, head_rev, full, emb_dim)
+
+    candidate_paths, deleted_paths, current_dirty = _compute_change_set(
+        conn, settings, vcs, last_rev, head_rev, prev_dirty
+    )
+
+    actually_deleted = _purge_deleted_and_stale(conn, settings, deleted_paths)
+
+    batch = _index_candidate_batches(
+        conn, settings, active_embedder, sorted(candidate_paths), full, memory_guard
+    )
+
+    co_pairs = _finalize_index(
+        conn,
+        settings,
+        vcs,
+        head_rev,
+        last_rev,
+        prev_dirty,
+        current_dirty,
+        emb_dim,
+        had_changes=bool(deleted_paths) or batch.upserted_files > 0,
+    )
+
+    summaries_generated = 0
+    summaries_remaining = 0
+    if summarize:
+        summaries_generated, summaries_remaining = _generate_class_summaries(
+            conn,
+            settings,
+            active_embedder,
+            max_summaries=max_summaries,
+            llm=llm,
+            memory_guard=memory_guard,
+        )
+
+    stats = get_stats(conn)
+    conn.close()
+    return {
+        "head_commit": head_rev,
+        "upserted_files": batch.upserted_files,
+        "deleted_files": actually_deleted,
+        "embedded_symbols": batch.embedded_symbols,
+        "reused_symbols": batch.reused_symbols,
+        "cochange_pairs_updated": co_pairs,
+        "summaries_generated": summaries_generated,
+        "summaries_eligible_remaining": summaries_remaining,
+        "stats": stats,
+    }
+
+
+def _open_index_db(
+    settings: Settings,
+    vcs: VcsBackend,
+    head_rev: str,
+    full: bool,
+    emb_dim: int,
+) -> tuple[sqlite3.Connection, str | None, set[str], bool]:
+    """Open the index DB, applying every consistency guard that forces a rebuild.
+
+    Guards: unreadable meta -> rebuild; embedding model/dim change -> rebuild;
+    repository identity change (``svn switch``, repo swap) -> rebuild; non-linear
+    history or rollback -> rebuild. Returns (conn, last_rev, prev_dirty, full).
+    """
+    meta: dict[str, str] = {}
     # Guard against missing/corrupt meta or embedding model/dim mismatch
     if not full and settings.db_path.exists():
         try:
@@ -428,6 +492,18 @@ def index_repository(
                 prev_dim,
                 settings.embedding_model,
                 emb_dim,
+            )
+            full = True
+
+        # Checkout identity guard: `svn switch` (or a repo swap) changes the
+        # identity without necessarily changing the revision number.
+        identity = vcs.repository_identity()
+        prev_identity = meta.get("repo_identity")
+        if prev_identity and prev_identity != identity:
+            logger.info(
+                "Repository identity changed (%s -> %s); forcing full rebuild.",
+                prev_identity,
+                identity,
             )
             full = True
 
@@ -460,6 +536,24 @@ def index_repository(
         init_schema(conn, emb_dim)
         last_rev = None
         prev_dirty.clear()
+
+    return conn, last_rev, prev_dirty, full
+
+
+def _compute_change_set(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    vcs: VcsBackend,
+    last_rev: str | None,
+    head_rev: str,
+    prev_dirty: set[str],
+) -> tuple[set[str], set[str], set[str]]:
+    """Compute upsert candidates, deletions and dirty paths for this run.
+
+    Three modes: full scan (no previous revision), filesystem incremental
+    (no VCS), and VCS-driven incremental (diff since last revision + uncommitted
+    changes + re-verification of previously dirty paths).
+    """
 
     deleted_paths: set[str] = set()
     candidate_paths: set[str] = set()
@@ -520,8 +614,19 @@ def index_repository(
                 len(deleted_paths),
             )
 
-    # Stream extraction, embedding, and SQLite writes in bounded file batches
-    now_iso = datetime.now(UTC).isoformat()
+    return candidate_paths, deleted_paths, current_dirty
+
+
+def _purge_deleted_and_stale(
+    conn: sqlite3.Connection, settings: Settings, deleted_paths: set[str]
+) -> int:
+    """Delete indexed data for removed files, then prune stale DB rows.
+
+    Stale rows are files that are no longer supported (e.g. exclusion config
+    changes such as bin/) or no longer exist on disk. Git-ignored paths never
+    surface as deletion candidates, so stale rows would otherwise linger forever
+    and pollute search results.
+    """
     actually_deleted = 0
     if deleted_paths:
         with conn:
@@ -532,10 +637,6 @@ def index_repository(
                     conn.execute("DELETE FROM files WHERE path = ?", (dpath,))
                     actually_deleted += 1
 
-    # Prune DB rows for files that are no longer supported (e.g. exclusion
-    # config changes such as bin/) or no longer exist on disk. Git-ignored
-    # paths never surface as deletion candidates, so stale rows would
-    # otherwise linger forever and pollute search results.
     stale_paths = []
     for row in conn.execute("SELECT path FROM files"):
         spath = row["path"]
@@ -554,7 +655,27 @@ def index_repository(
         actually_deleted += len(stale_paths)
         logger.info("Pruned %d stale DB entries (unsupported or deleted).", len(stale_paths))
 
-    sorted_candidates = sorted(candidate_paths)
+    return actually_deleted
+
+
+@dataclass
+class _BatchStats:
+    """Aggregated counters of the extract/embed/write phase."""
+
+    upserted_files: int = 0
+    embedded_symbols: int = 0
+    reused_symbols: int = 0
+
+
+def _index_candidate_batches(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    active_embedder: EmbedderProtocol,
+    sorted_candidates: list[str],
+    full: bool,
+    memory_guard: MemoryGuard | None,
+) -> _BatchStats:
+    """Stream extraction, embedding, and SQLite writes in bounded file batches."""
     batch_files = max(1, settings.index_batch_files)
     embed_bs = max(1, settings.embed_batch_size)
     total_upserted = 0
@@ -568,6 +689,7 @@ def index_repository(
     t_extract_s = 0.0
     t_embed_s = 0.0
     t_write_s = 0.0
+    now_iso = datetime.now(UTC).isoformat()
 
     for batch_no, start_idx in enumerate(range(0, len(sorted_candidates), batch_files), 1):
         if memory_guard is not None:
@@ -803,6 +925,25 @@ def index_repository(
                 batch_paths[-1],
             )
 
+    return _BatchStats(
+        upserted_files=total_upserted,
+        embedded_symbols=total_embedded,
+        reused_symbols=total_reused,
+    )
+
+
+def _finalize_index(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    vcs: VcsBackend,
+    head_rev: str,
+    last_rev: str | None,
+    prev_dirty: set[str],
+    current_dirty: set[str],
+    emb_dim: int,
+    had_changes: bool,
+) -> int:
+    """Apply co-change pairs (if the revision moved) and persist run metadata."""
     cochange_commits: list[list[str]] = []
     if last_rev != head_rev:
         cochange_commits = vcs.cochange_commits(
@@ -810,7 +951,7 @@ def index_repository(
         )
 
     co_pairs = 0
-    if deleted_paths or total_upserted or last_rev != head_rev or current_dirty != prev_dirty:
+    if had_changes or last_rev != head_rev or current_dirty != prev_dirty:
         with conn:
             if cochange_commits:
                 co_pairs = _apply_co_changes(conn, cochange_commits, settings.max_cochange_files)
@@ -820,6 +961,9 @@ def index_repository(
                 # Identity of the indexed repository: lets read commands warn when the
                 # index is queried for a different repo (silent wrong-index trap).
                 ("repo_root", str(settings.repo_dir.resolve())),
+                # Checkout identity (repo URL, or svn root + branch path): detects
+                # svn switch and repo swaps that revision numbers alone cannot.
+                ("repo_identity", vcs.repository_identity()),
                 ("embedding_model", settings.embedding_model),
                 ("embedding_dim", str(emb_dim)),
                 ("last_dirty_paths", json.dumps(sorted(current_dirty))),
@@ -831,32 +975,7 @@ def index_repository(
                     """,
                     (k, v),
                 )
-
-    summaries_generated = 0
-    summaries_remaining = 0
-    if summarize:
-        summaries_generated, summaries_remaining = _generate_class_summaries(
-            conn,
-            settings,
-            active_embedder,
-            max_summaries=max_summaries,
-            llm=llm,
-            memory_guard=memory_guard,
-        )
-
-    stats = get_stats(conn)
-    conn.close()
-    return {
-        "head_commit": head_rev,
-        "upserted_files": total_upserted,
-        "deleted_files": actually_deleted,
-        "embedded_symbols": total_embedded,
-        "reused_symbols": total_reused,
-        "cochange_pairs_updated": co_pairs,
-        "summaries_generated": summaries_generated,
-        "summaries_eligible_remaining": summaries_remaining,
-        "stats": stats,
-    }
+    return co_pairs
 
 
 def _generate_class_summaries(

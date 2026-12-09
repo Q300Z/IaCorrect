@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 
 import sqlite_vec
@@ -120,8 +121,35 @@ def connect(db_path: Path, read_only: bool = False) -> sqlite3.Connection:
     return conn
 
 
+#: Current schema version. Bump this AND add a migration entry in _MIGRATIONS
+#: when the schema changes (ALTER TABLE etc.); existing databases are migrated
+#: in order on the next init_schema() call.
+SCHEMA_VERSION = 1
+
+
+def get_schema_version(conn: sqlite3.Connection) -> int:
+    """Return the database schema version (PRAGMA user_version; 0 = pre-versioning)."""
+    row = conn.execute("PRAGMA user_version").fetchone()
+    return int(row[0]) if row else 0
+
+
+def _migrate_v1_baseline(conn: sqlite3.Connection) -> None:
+    """v1 baseline: the CREATE TABLE IF NOT EXISTS schema above. No-op body.
+
+    Future migrations look like:
+        def _migrate_v2_add_column(conn): conn.execute("ALTER TABLE files ADD COLUMN ...")
+    """
+
+
+#: Ordered migrations keyed by target version (applied 1-based, in order).
+_MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
+    1: _migrate_v1_baseline,
+}
+
+
 def init_schema(conn: sqlite3.Connection, embedding_dim: int = 768) -> None:
-    """Create all relational, FTS5, and separated vec0 tables if they do not exist."""
+    """Create all relational, FTS5, and separated vec0 tables if they do not exist,
+    then apply any pending schema migrations (PRAGMA user_version)."""
     conn.executescript(
         f"""
         CREATE TABLE IF NOT EXISTS meta (
@@ -240,6 +268,17 @@ def init_schema(conn: sqlite3.Connection, embedding_dim: int = 768) -> None:
         """
     )
     conn.commit()
+
+    current = get_schema_version(conn)
+    if current > SCHEMA_VERSION:
+        raise RuntimeError(
+            f"Database schema version {current} is newer than supported version "
+            f"{SCHEMA_VERSION}; upgrade IaCorrect."
+        )
+    for version in range(current + 1, SCHEMA_VERSION + 1):
+        _MIGRATIONS[version](conn)
+        conn.execute(f"PRAGMA user_version = {version}")
+        conn.commit()
 
 
 def _split_single_identifier(raw_tok: str) -> list[str]:

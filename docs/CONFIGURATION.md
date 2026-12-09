@@ -221,6 +221,8 @@ vcs = "git"
 path = "./repos/billing-api"
 ```
 
+> **Sémantique de `vcs`** : valeurs acceptées `"auto"` (défaut), `"git"` ou `"svn"`. Il s'agit d'une **déclaration de cohérence**, pas d'un forçage : IaCorrect détecte toujours le VCS réel du dépôt (`.git` / `.svn`), mais si la détection contredit la déclaration (`vcs = "svn"` sur un dépôt git, par exemple), un warning est émis — ce qui vous alerte immédiatement sur une déclaration obsolète ou un dépôt mal cloné. Une valeur inconnue provoque une erreur explicite au chargement de la configuration.
+
 Utilisation en CLI :
 
 ```bash

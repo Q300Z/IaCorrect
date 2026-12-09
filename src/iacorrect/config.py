@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from iacorrect.extractors import default_excluded_dirs, default_excluded_extensions
+from iacorrect.vcs import BACKENDS
 
 
 def load_dotenv(path: Path) -> None:
@@ -55,13 +56,21 @@ def _env_int(name: str, default: int | None) -> int | None:
 
 @dataclass
 class Settings:
-    """Central configuration for indexing, retrieval, and LLM analysis."""
+    """Central configuration for indexing, retrieval, and LLM analysis.
 
+    Flat dataclass on purpose (single object threaded through every module).
+    Sections below mirror the toml layout; resolution order is:
+    env vars > iacorrect.toml > defaults (see WorkspaceConfig.from_toml and
+    settings_for_project for the multi-project two-stage resolution).
+    """
+
+    # --- Paths (resolved in __post_init__) ---
     project_root: Path = field(default_factory=_default_project_root)
     repo_dir: Path = None  # type: ignore[assignment]
     db_path: Path = None  # type: ignore[assignment]
     cache_dir: Path = None  # type: ignore[assignment]
 
+    # --- LLM (analysis + class summaries) ---
     llm_base_url: str = field(
         default_factory=lambda: os.getenv("LLM_BASE_URL", "http://localhost:11434/v1")
     )
@@ -75,6 +84,8 @@ class Settings:
         default_factory=lambda: os.getenv("SUMMARY_LLM_MODEL", "qwen2.5-coder:7b")
     )
     summary_workers: int = field(default_factory=lambda: int(os.getenv("SUMMARY_WORKERS", "4")))
+
+    # --- Embeddings ---
     embedding_model: str = field(
         default_factory=lambda: os.getenv(
             "EMBEDDING_MODEL",
@@ -82,6 +93,8 @@ class Settings:
         )
     )
     embedding_dim: int = 768
+
+    # --- Indexing limits & memory guard ---
     max_file_bytes: int = 1_000_000
     max_cochange_files: int = 15
     max_ram_mb: int | None = field(default_factory=lambda: _env_int("IACORRECT_MAX_RAM_MB", None))
@@ -98,12 +111,18 @@ class Settings:
         default_factory=lambda: max(1, int(os.getenv("IACORRECT_INDEX_BATCH_FILES", "100")))
     )
 
+    # --- File discovery exclusions ---
     # Default exclusions are owned per language by the extractors (build artifacts)
     # plus a tooling layer (VCS, editors, caches, binaries); user config only adds
     # on top of these defaults (never removes).
     excluded_dirs: frozenset[str] = field(default_factory=default_excluded_dirs)
     exclude_patterns: tuple[str, ...] = ()
     excluded_extensions: frozenset[str] = field(default_factory=default_excluded_extensions)
+
+    # --- VCS ---
+    # Backend declared in configuration (toml [projects.*].vcs): "auto", "git" or "svn".
+    # Detection always wins, but a mismatch is logged as a warning (consistency check).
+    expected_vcs: str = "auto"
 
     def __post_init__(self) -> None:
         self.project_root = Path(self.project_root).expanduser().resolve()
@@ -291,10 +310,17 @@ class WorkspaceConfig:
             else:
                 proj_db = (data_dir / f"{name}.db").resolve()
 
+            raw_vcs = str(pdata.get("vcs") or "auto")
+            if raw_vcs not in {"auto", *BACKENDS}:
+                raise ValueError(
+                    f"Project '{name}': vcs must be one of "
+                    f"{sorted({'auto', *BACKENDS})}, got {raw_vcs!r}"
+                )
+
             projects[name] = ProjectConfig(
                 name=name,
                 path=proj_path,
-                vcs=str(pdata.get("vcs") or "auto"),
+                vcs=raw_vcs,
                 depends_on=list(pdata.get("depends_on") or []),
                 description=str(pdata.get("description") or ""),
                 db_path=proj_db,
@@ -380,4 +406,5 @@ class WorkspaceConfig:
             index_batch_files=self.index_batch_files,
             excluded_dirs=self.excluded_dirs,
             exclude_patterns=self.exclude_patterns,
+            expected_vcs=proj.vcs,
         )
