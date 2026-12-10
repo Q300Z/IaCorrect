@@ -4,7 +4,7 @@ description: >-
   Autonomous codebase intelligence using IaCorrect (SQLite FTS5 + sqlite-vec + type graph).
   Use on any project to auto-bootstrap the index if missing, search symbols/concepts, and analyze tickets.
 license: MIT
-compatibility: opencode >= 1.0.0
+compatibility: opencode >= 2.0.0
 ---
 
 # IaCorrect Skill
@@ -74,6 +74,11 @@ Key traps:
 - `with_deps` is **ignored unless `project` is set** (search and analyze).
 - `min_sim` drops hits without lexical (FTS) evidence whose vector similarity is below
   the threshold; 0.45 is the calibrated warning threshold.
+- In Code Mode / subagent contexts (no worktree info) root detection can fall back to
+  the home directory: pass `repo`/`db` explicitly to any tool (runtime escape hatch),
+  or set `IACORRECT_ROOT` when starting the server.
+- `iacorrect_bootstrap` (with `deps`) **refuses to overwrite** an existing
+  `iacorrect.toml`; edit it manually or rename it first.
 
 ## Troubleshooting
 

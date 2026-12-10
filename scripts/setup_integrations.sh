@@ -7,6 +7,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 INSTALL_ANTIGRAVITY=1
 INSTALL_OPENCODE=1
 OPENCODE_TARGET=""
+CHECK=0
 
 usage() {
   cat <<'EOF'
@@ -19,6 +20,8 @@ Options:
   --opencode-only         Installe uniquement le plugin OpenCode
   --target <chemin>       Installe OpenCode localement dans <chemin>/.opencode
                           (par défaut : installation globale dans ~/.config/opencode)
+  --check                 Valide le plugin Antigravity et compare la copie OpenCode
+                          sans rien modifier (code de sortie non nul si dérive)
   -h, --help              Affiche cette aide
 EOF
 }
@@ -38,6 +41,10 @@ while [[ $# -gt 0 ]]; do
       OPENCODE_TARGET="$2"
       shift 2
       ;;
+    --check)
+      CHECK=1
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -49,6 +56,63 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+# Mode vérification : aucune modification, code de sortie non nul si dérive.
+if [[ "${CHECK}" -eq 1 ]]; then
+  echo "=== IaCorrect — Vérification (--check) : aucun fichier ne sera modifié ==="
+  CHECK_EXIT=0
+
+  if [[ "${INSTALL_ANTIGRAVITY}" -eq 1 ]]; then
+    if command -v agy >/dev/null 2>&1; then
+      if agy plugin validate --strict "${REPO_ROOT}/integrations/antigravity/iacorrect" >/dev/null 2>&1; then
+        echo "OK   Plugin Antigravity (validation stricte)."
+      else
+        echo "KO   Plugin Antigravity : validation stricte échouée." >&2
+        CHECK_EXIT=1
+      fi
+    else
+      echo "SKIP Validation Antigravity : 'agy' introuvable."
+    fi
+  fi
+
+  if [[ "${INSTALL_OPENCODE}" -eq 1 ]]; then
+    if [[ -n "${OPENCODE_TARGET}" ]]; then
+      DEST_DIR="${OPENCODE_TARGET}/.opencode"
+    else
+      DEST_DIR="${HOME}/.config/opencode"
+    fi
+    if [[ ! -d "${DEST_DIR}" ]]; then
+      echo "KO   OpenCode : ${DEST_DIR} n'existe pas (rien à comparer)." >&2
+      CHECK_EXIT=1
+    else
+      DRIFT=0
+      while IFS= read -r -d '' src_file; do
+        rel="${src_file#"${REPO_ROOT}/integrations/opencode/.opencode/"}"
+        if [[ ! -f "${DEST_DIR}/${rel}" ]] || ! cmp -s "${src_file}" "${DEST_DIR}/${rel}"; then
+          echo "KO   Divergence OpenCode : ${rel}" >&2
+          DRIFT=1
+        fi
+      done < <(find "${REPO_ROOT}/integrations/opencode/.opencode" -type f -print0)
+      if [[ ! -f "${DEST_DIR}/package.json" ]] || ! cmp -s "${REPO_ROOT}/integrations/opencode/package.json" "${DEST_DIR}/package.json"; then
+        echo "KO   Divergence OpenCode : package.json" >&2
+        DRIFT=1
+      fi
+      if [[ "${DRIFT}" -eq 0 ]]; then
+        echo "OK   Plugin OpenCode synchronisé (${DEST_DIR})."
+      else
+        echo "→ Relancez ce script sans --check pour resynchroniser." >&2
+        CHECK_EXIT=1
+      fi
+    fi
+  fi
+
+  if [[ "${CHECK_EXIT}" -eq 0 ]]; then
+    echo "=== Vérification OK ==="
+  else
+    echo "=== Vérification en échec ===" >&2
+  fi
+  exit "${CHECK_EXIT}"
+fi
 
 echo "=== IaCorrect — Configuration des intégrations ==="
 

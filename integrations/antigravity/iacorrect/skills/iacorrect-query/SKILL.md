@@ -27,8 +27,10 @@ they are managed by the search engine.
 
 Traps: `symbol_type` is extractor-dependent — probe with `SELECT DISTINCT symbol_type`
 before filtering; class fields are NOT rows in `symbols` (they live in
-`files.class_skeleton`, their types in `type_relations` `uses_type`). For exact columns
-of any table use the live source of truth: `PRAGMA table_info(<table>)`.
+`files.class_skeleton`, their types in `type_relations` `uses_type`); the enumerated
+values of `relation` / `file_role` are subsets that vary by repo — sample with
+`SELECT … GROUP BY <col>` before assuming a value exists. For exact columns of any
+table use the live source of truth: `PRAGMA table_info(<table>)`.
 
 ## Steps
 

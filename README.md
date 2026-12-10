@@ -118,7 +118,14 @@ Pour les projets liés dans `iacorrect.toml`, ajoutez `--project <nom> --with-de
 
 ## Intégrations OpenCode & Antigravity CLI
 
-IaCorrect peut être branché directement dans vos agents de code :
+IaCorrect peut être branché directement dans vos agents de code. **Installation en un coup depuis ce dépôt** (CLI + les deux intégrations) :
+
+```bash
+./scripts/setup_integrations.sh          # CLI + Antigravity + OpenCode
+./scripts/setup_integrations.sh --check  # vérifie la synchronisation sans rien modifier
+```
+
+Manuellement, sinon :
 
 - **OpenCode** (`integrations/opencode/`) : copiez ou liez `integrations/opencode/.opencode/` dans votre projet cible :
   ```bash

@@ -37,6 +37,24 @@ function rejectUnknownKeys(input: AnyArgs, tool: string, allowed: string[]): str
   );
 }
 
+/**
+ * Apply explicit `repo`/`db` overrides to the CLI command.
+ *
+ * Runtime escape hatch for contexts where root detection cannot be trusted
+ * (Code Mode / subagents without worktree info — see resolveRoot): the agent
+ * can point the tool at the right index without restarting the server with
+ * IACORRECT_ROOT. Relative paths resolve against the project root.
+ *
+ * When either override is present, callers skip `defaultScopeArgs` entirely,
+ * so a stale `--db` derived from a wrong root cannot poison the command.
+ */
+function pushOverrides(cmd: string[], root: string, args: AnyArgs): void {
+  const repo = args.repo as string | undefined;
+  const db = args.db as string | undefined;
+  if (repo) cmd.push("--repo", path.isAbsolute(repo) ? repo : path.resolve(root, repo));
+  if (db) cmd.push("--db", path.isAbsolute(db) ? db : path.resolve(root, db));
+}
+
 const PROJECT_MARKERS = [
   ".git",
   "iacorrect.toml",
@@ -172,6 +190,16 @@ export default Plugin.define({
               "",
             );
             const tomlPath = path.join(root, "iacorrect.toml");
+            if (existsSync(tomlPath)) {
+              // Never clobber an existing (possibly hand-tuned, multi-project) config.
+              return {
+                content:
+                  `iacorrect_bootstrap : « ${tomlPath} » existe déjà — non écrasé ` +
+                  `(une configuration multi-projet y serait peut-être définie). ` +
+                  `Options : éditer ce fichier puis lancer iacorrect_index (all: true) ; ` +
+                  `ou le renommer/supprimer puis relancer bootstrap avec deps.`,
+              };
+            }
             writeFileSync(tomlPath, lines.join("\n"), "utf-8");
             return { content: await runIaCorrect(root, ["index", "--config", tomlPath, "--all", "--full"]) };
           }
@@ -210,6 +238,8 @@ export default Plugin.define({
               description:
                 "Drop hits without lexical (FTS) evidence whose vector similarity is below this threshold (e.g. 0.45) to avoid false positives on out-of-scope queries",
             },
+            repo: { type: "string", description: "Repository path override (--repo; relative paths resolve against the project root)" },
+            db: { type: "string", description: "SQLite index path override (--db; relative paths resolve against the project root)" },
           },
           required: ["query"],
         },
@@ -223,6 +253,8 @@ export default Plugin.define({
             "with_deps",
             "include_tests",
             "min_sim",
+            "repo",
+            "db",
           ]);
           if (rejected) return { content: rejected };
           const root = resolveRoot(context);
@@ -234,10 +266,12 @@ export default Plugin.define({
             "--top",
             String(args.top ?? 10),
           ];
-          cmd.push(...defaultScopeArgs(root, args.project as string | undefined));
+          const scope = args.repo || args.db ? [] : defaultScopeArgs(root, args.project as string | undefined);
+          cmd.push(...scope);
           if (args.project && args.with_deps !== false) cmd.push("--with-deps");
           if (args.include_tests) cmd.push("--include-tests");
           if (args.min_sim !== undefined) cmd.push("--min-sim", String(args.min_sim));
+          pushOverrides(cmd, root, args);
           return { content: await runIaCorrect(root, cmd) };
         },
       });
@@ -253,17 +287,21 @@ export default Plugin.define({
             project: { type: "string", description: "Project name from iacorrect.toml" },
             top: { type: "integer", minimum: 1, maximum: 30 },
             with_deps: { type: "boolean" },
+            repo: { type: "string", description: "Repository path override (--repo; relative paths resolve against the project root)" },
+            db: { type: "string", description: "SQLite index path override (--db; relative paths resolve against the project root)" },
           },
           required: ["issue"],
         },
         async execute(input, context) {
           const args = input as AnyArgs;
-          const rejected = rejectUnknownKeys(args, "analyze", ["issue", "project", "top", "with_deps"]);
+          const rejected = rejectUnknownKeys(args, "analyze", ["issue", "project", "top", "with_deps", "repo", "db"]);
           if (rejected) return { content: rejected };
           const root = resolveRoot(context);
           const cmd = ["analyze", args.issue as string, "--top", String(args.top ?? 12)];
-          cmd.push(...defaultScopeArgs(root, args.project as string | undefined));
+          const scope = args.repo || args.db ? [] : defaultScopeArgs(root, args.project as string | undefined);
+          cmd.push(...scope);
           if (args.project && args.with_deps !== false) cmd.push("--with-deps");
+          pushOverrides(cmd, root, args);
           return { content: await runIaCorrect(root, cmd) };
         },
       });
@@ -281,6 +319,8 @@ export default Plugin.define({
             full: { type: "boolean" },
             summarize: { type: "boolean" },
             max_summaries: { type: "integer", minimum: 1, maximum: 500 },
+            repo: { type: "string", description: "Repository path override (--repo; relative paths resolve against the project root)" },
+            db: { type: "string", description: "SQLite index path override (--db; relative paths resolve against the project root)" },
           },
           required: [],
         },
@@ -293,16 +333,19 @@ export default Plugin.define({
             "full",
             "summarize",
             "max_summaries",
+            "repo",
+            "db",
           ]);
           if (rejected) return { content: rejected };
           const root = resolveRoot(context);
-          const cmd = ["index", ...defaultScopeArgs(root, args.project as string | undefined)];
+          const cmd = ["index", ...(args.repo || args.db ? [] : defaultScopeArgs(root, args.project as string | undefined))];
           if (args.all) cmd.push("--all");
           if (args.with_deps) cmd.push("--with-deps");
           if (args.full) cmd.push("--full");
           if (args.summarize) {
             cmd.push("--summarize", "--max-summaries", String(args.max_summaries ?? 20), "-y");
           }
+          pushOverrides(cmd, root, args);
           return { content: await runIaCorrect(root, cmd) };
         },
       });
@@ -322,18 +365,22 @@ export default Plugin.define({
             project: { type: "string", description: "Project name from iacorrect.toml" },
             json: { type: "boolean", description: "Return {columns, rows, truncated} as JSON" },
             max_rows: { type: "integer", minimum: 0, description: "Max rows to display (0 = unlimited, default 100)" },
+            repo: { type: "string", description: "Repository path override (--repo; relative paths resolve against the project root)" },
+            db: { type: "string", description: "SQLite index path override (--db; relative paths resolve against the project root)" },
           },
           required: ["sql"],
         },
         async execute(input, context) {
           const args = input as AnyArgs;
-          const rejected = rejectUnknownKeys(args, "query", ["sql", "project", "json", "max_rows"]);
+          const rejected = rejectUnknownKeys(args, "query", ["sql", "project", "json", "max_rows", "repo", "db"]);
           if (rejected) return { content: rejected };
           const root = resolveRoot(context);
           const cmd = ["query", "--sql", args.sql as string];
           if (args.json) cmd.push("--json");
           if (args.max_rows !== undefined) cmd.push("--max-rows", String(args.max_rows));
-          cmd.push(...defaultScopeArgs(root, args.project as string | undefined));
+          const scope = args.repo || args.db ? [] : defaultScopeArgs(root, args.project as string | undefined);
+          cmd.push(...scope);
+          pushOverrides(cmd, root, args);
           return { content: await runIaCorrect(root, cmd) };
         },
       });
@@ -345,17 +392,19 @@ export default Plugin.define({
           type: "object",
           properties: {
             project: { type: "string", description: "Project name from iacorrect.toml" },
+            repo: { type: "string", description: "Repository path override (--repo; relative paths resolve against the project root)" },
+            db: { type: "string", description: "SQLite index path override (--db; relative paths resolve against the project root)" },
           },
           required: [],
         },
         async execute(input, context) {
           const args = input as AnyArgs;
-          const rejected = rejectUnknownKeys(args, "stats", ["project"]);
+          const rejected = rejectUnknownKeys(args, "stats", ["project", "repo", "db"]);
           if (rejected) return { content: rejected };
           const root = resolveRoot(context);
-          return {
-            content: await runIaCorrect(root, ["stats", ...defaultScopeArgs(root, args.project as string | undefined)]),
-          };
+          const cmd = ["stats", ...(args.repo || args.db ? [] : defaultScopeArgs(root, args.project as string | undefined))];
+          pushOverrides(cmd, root, args);
+          return { content: await runIaCorrect(root, cmd) };
         },
       });
     });

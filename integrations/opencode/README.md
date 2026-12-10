@@ -9,7 +9,9 @@ Portable OpenCode plugin, slash commands, and skill for [`iacorrect`](https://gi
 - `.opencode/commands/iacorrect-search.md` — `/iacorrect-search` command.
 - `.opencode/commands/iacorrect-analyze.md` — `/iacorrect-analyze` command.
 - `.opencode/commands/iacorrect-index.md` — `/iacorrect-index` command.
+- `.opencode/commands/iacorrect-query.md` — `/iacorrect-query` command (read-only SQL).
 - `.opencode/skills/iacorrect/SKILL.md` — Agent skill explaining tool selection and multi-project usage.
+- `.opencode/skills/iacorrect/references/` — On-demand references : `parameters.md` (tool parameters + env vars), `schema-map.md` (index schema), `troubleshooting.md` (common errors).
 - `package.json` — Minimal `@opencode/plugin` dependency manifest.
 
 ## Prerequisites
@@ -18,6 +20,18 @@ Portable OpenCode plugin, slash commands, and skill for [`iacorrect`](https://gi
 2. An indexed repository (or run `/iacorrect-index` after installing).
 
 ## Installation
+
+### One-shot (from the IaCorrect repository)
+
+`scripts/setup_integrations.sh` installs the CLI (`uv tool install --editable`), the
+Antigravity plugin, and this OpenCode plugin in one go — strict validation for
+Antigravity, dependency install for OpenCode:
+
+```bash
+./scripts/setup_integrations.sh                                        # CLI + both integrations (OpenCode global)
+./scripts/setup_integrations.sh --opencode-only --target /path/to/repo  # project-local OpenCode
+./scripts/setup_integrations.sh --check                                # verify sync drift, change nothing
+```
 
 ### Option A: Project-local (recommended)
 
@@ -54,6 +68,9 @@ cd ~/.config/opencode && bun install
 | --- | --- | --- |
 | `IACORRECT_BIN` | Explicit path to the `iacorrect` executable | `<root>/.venv/bin/iacorrect` (Windows : `<root>\.venv\Scripts\iacorrect.exe`), `~/.local/bin/iacorrect`, or `iacorrect` |
 | `IACORRECT_CONFIG` | Path to `iacorrect.toml` passed via `--config` | Auto-discovered by `iacorrect` in working directory |
+| `IACORRECT_ROOT` | Fallback project root when the context provides no worktree/directory (Code Mode, subagents) | none (worktree detection) |
+| `IACORRECT_DB_PATH` | CLI-level database override, inherited by every subprocess (priority `--db` > env > toml) | none (auto-discovery) |
+| `IACORRECT_TIMEOUT_MS` | Per-invocation CLI timeout, in milliseconds | `600000` (10 min) |
 
 ## Examples
 

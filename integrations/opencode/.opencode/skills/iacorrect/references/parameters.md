@@ -9,6 +9,8 @@ silently). Never guess a parameter name — the error message lists what is acce
 | Param | Type | Notes |
 | --- | --- | --- |
 | `project` | string | Optional project name from `iacorrect.toml`. |
+| `repo` | string | Repository path override (`--repo`); relative paths resolve against the project root. |
+| `db` | string | SQLite index path override (`--db`); relative paths resolve against the project root. |
 
 ## iacorrect_bootstrap
 
@@ -21,9 +23,13 @@ silently). Never guess a parameter name — the error message lists what is acce
 Behaviour:
 
 - With `deps`: writes `iacorrect.toml` with one `[projects.<name>]` entry per dependency
-  plus `depends_on`, then runs `index --all --full`.
+  plus `depends_on`, then runs `index --all --full`. **Refuses to overwrite** an existing
+  `iacorrect.toml` (explicit error) — edit it manually or rename it first.
 - Without `deps`: ensures `.iacorrect/` exists (and adds it to `.gitignore` when a Git
   repo), then indexes the target repo into `.iacorrect/index.db`.
+
+`repo`/`db` overrides: not applicable to `bootstrap` (it uses `repo_path` and creates
+the index itself); every other tool accepts `repo`/`db` as a runtime escape hatch.
 
 ## iacorrect_search
 
@@ -36,6 +42,8 @@ Behaviour:
 | `with_deps` | boolean | **Ignored unless `project` is set.** |
 | `include_tests` | boolean | Include test files. |
 | `min_sim` | number 0–1 | Drop hits without lexical (FTS) evidence whose vector similarity is below the threshold. Calibrated warning threshold: **0.45** (below it, hits are usually out-of-scope noise). Note: this threshold applies to cosine similarity, **not** to the displayed RRF score (top hits are typically 0.02–0.05). |
+| `repo` | string | Repository path override (`--repo`); relative paths resolve against the project root. |
+| `db` | string | SQLite index path override (`--db`); relative paths resolve against the project root. |
 
 ## iacorrect_analyze
 
@@ -45,6 +53,8 @@ Behaviour:
 | `project` | string | Project name from `iacorrect.toml`. |
 | `top` | integer 1–30 | Plugin default 12. |
 | `with_deps` | boolean | **Ignored unless `project` is set.** |
+| `repo` | string | Repository path override (`--repo`); relative paths resolve against the project root. |
+| `db` | string | SQLite index path override (`--db`); relative paths resolve against the project root. |
 
 Runs 2-pass retrieval plus bounded LLM tool turns end-to-end.
 
@@ -58,6 +68,8 @@ Runs 2-pass retrieval plus bounded LLM tool turns end-to-end.
 | `full` | boolean | Force a full (non-incremental) reindex. |
 | `summarize` | boolean | Also generate LLM summaries (auto-confirmed with `-y`). |
 | `max_summaries` | integer 1–500 | Plugin default 20 when `summarize` is set. |
+| `repo` | string | Repository path override (`--repo`); relative paths resolve against the project root. |
+| `db` | string | SQLite index path override (`--db`); relative paths resolve against the project root. |
 
 Incremental by default: only changed files are re-indexed. `full: true` now empties and
 rebuilds the tables **in place** (no file deletion), so it survives Windows file locks
@@ -72,6 +84,8 @@ instead of failing an unlink.
 | `project` | string | Project name from `iacorrect.toml`. |
 | `json` | boolean | Return `{columns, rows, truncated}` as JSON instead of a text table. |
 | `max_rows` | integer ≥0 | Max rows displayed (0 = unlimited, default 100). |
+| `repo` | string | Repository path override (`--repo`); relative paths resolve against the project root. |
+| `db` | string | SQLite index path override (`--db`); relative paths resolve against the project root. |
 
 Use for **structural/enumeration** questions the index can answer directly: fields of a
 type, classes extending/implementing X, files importing a symbol, schema exploration

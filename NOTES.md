@@ -832,3 +832,68 @@ pas la qualité de retrieval.
 
 ### Reste à faire
 - Commit NOTES + push. Push toujours bloqué SSH (agent vide) → `ssh-add ~/.ssh/id_rsa`.
+
+## Session 2026-12-10 (8) — Critique + correctifs des intégrations (OpenCode & Antigravity)
+
+**Demande** : « Analyse et critique les intégrations » → rapport livré (8 forces
+vérifiées, 4 critiques graves, 6 moyennes, 9 mineures — tout prouvé en live), puis
+« Vas-y » : **tous les correctifs appliqués**.
+
+### Correctifs graves
+1. `rules/AGENTS.md` (AG) : promesse « Auto-Sync PostToolUse » contredite par
+   `hooks.json` (`enabled: false`) → règle nuancée : fraîcheur garantie par le garde
+   au `search`, hook optionnel à activer, sync au démarrage de session.
+2. `plugin.json` (AG) : 4e `suggestedPrompt` faisait échouer `agy plugin validate
+   --strict` (max 3 — prouvé par expérience contrôlée) → retiré ; la validation
+   repasse (vérifié en live). Version 0.1.0 → **0.2.0**.
+3. `iacorrect_bootstrap` (OC) : `writeFileSync(iacorrect.toml)` sans garde → refuse
+   désormais d'écraser un toml existant (message explicite + alternatives).
+4. Contexte Code Mode : root retombant sur le home, 5 outils/6 inutilisables sans
+   `IACORRECT_ROOT` → paramètres optionnels `repo`/`db` ajoutés aux 6 outils
+   (escape hatch runtime ; relatifs résolus contre la racine). **Si `repo`/`db`
+   présents, `defaultScopeArgs` est court-circuité** — sinon un `--db` dérivé d'un
+   root erroné empoisonne la commande (argparse : le dernier `--repo` gagne mais
+   le `--db` périmé reste). Testé en live via Code Mode : `iacorrect_stats` OK
+   avec `repo`/`db` explicites.
+
+### Correctifs moyens
+5. `runIaCorrect` : timeout par défaut **600 s** (`IACORRECT_TIMEOUT_MS` pour
+   surcharger) + message dédié ; `maxBuffer` 4 → **16 Mio** + message dédié sur
+   `ERR_CHILD_PROCESS_STDIO_MAXBUFFER`.
+6. Parité `data/*.db` : `defaultScopeArgs` (OC) adopte un index legacy **unique**
+   `data/*.db` quand ni toml ni `.iacorrect/index.db` (comme les hooks AG).
+7. Dérive `--top` : skill analyze AG 10 → **12** (défaut CLI `analyze` = 12, vérifié).
+8. Schéma-map AG : piège 3 (« sous-ensembles `relation`/`file_role` par repo »)
+   ajouté, aligné sur `schema-map.md` OC.
+9. Skill bootstrap AG : install **locale** (`uv tool install --editable`) préférée à
+   `git+https` (qui ignore les commits locaux non poussés).
+10. README AG : `scripts/lib.sh` documenté, détection `.iacorrect/index.db`,
+    fire-and-forget explicité, one-shot `setup_integrations.sh` documenté.
+11. `@opencode/plugin` : `latest` → **`^2.4.6`** (version installée vérifiée).
+12. `setup_integrations.sh` : mode **`--check`** (validation AG + comparaison
+    fichier à fichier OC, sortie non nulle si dérive, ne modifie rien) ; README
+    racine + README OC documentent le one-shot et `--check`.
+13. Hooks AG refactorés : **`scripts/lib.sh`** (résolution binaire + parsing
+    payload — ~15 lignes dupliquées extraites) ; `compatibility` skill OC
+    `>= 1.0.0` → `>= 2.0.0` (API V2 ciblée).
+
+### Outillage de vérification
+- **`scripts/check_integrations.sh`** (nouveau, +x) : 1/4 syntaxe bash (scripts +
+  hooks), 2/4 syntaxe TS + smoke runner (portée par défaut, ENOENT, timeout —
+  import direct du runner ; le plugin ne s'importe pas hors OpenCode : import de
+  valeur `Plugin.define`), 3/4 `agy plugin validate --strict`, 4/4 dérive
+  schema-map vs index réel (tables documentées ↔ `sqlite_master`, les 2 fichiers).
+  **Tout passe** (7 tables logiques synchronisées des deux côtés).
+- NB Node : `node --check` accepte le TS ; le type-striipping ne résout PAS
+  `.js`→`.ts` (OpenCode/bun le font) → smoke fonctionnel limité au runner.
+
+### État
+- **150/150 tests Python** (`uv run --with pytest -- pytest` — pytest absent du .venv).
+- Resync vérifiée : `setup_integrations.sh --check` OK ; copie globale OC identique
+  (`cmp` + `diff -rq` propre hors fichiers personnels) ; `~/.gemini/config/plugins/
+  iacorrect` identique à la source (sync par `agy plugin install`, `agy plugin list`
+  affiche 0.2.0).
+- Hooks AG testés fonctionnellement : payload JSON → injection session OK ;
+  payload vide → `{}` exit 0 (dégradation gracieuse).
+- **Push toujours bloqué** : agent SSH vide → `ssh-add ~/.ssh/id_rsa` puis
+  `git push` (6 commits en attente : 5 précédents + celui-ci).

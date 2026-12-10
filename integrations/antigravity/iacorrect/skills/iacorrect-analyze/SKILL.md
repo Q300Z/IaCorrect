@@ -12,7 +12,7 @@ Use this skill when triaging a bug report, stack trace, or feature request in an
 1. Resolve the CLI binary: prefer `.venv/bin/iacorrect` if present, otherwise `iacorrect`.
 2. Pass the issue description to `iacorrect analyze`:
    ```bash
-   .venv/bin/iacorrect analyze "<issue description>" --top 10
+   .venv/bin/iacorrect analyze "<issue description>" --top 12
    ```
 3. Useful options:
    - `--project <name> --with-deps` (always include `--with-deps` when `iacorrect.toml` links related projects via `depends_on`, such as frontend + backend across different disks) or `--all`.

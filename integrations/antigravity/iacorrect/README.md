@@ -6,12 +6,20 @@ Integrates [IaCorrect](https://github.com/Q300Z/IaCorrect) codebase intelligence
 
 - `plugin.json` — Plugin manifest and suggested prompts.
 - `hooks.json` — `iacorrect-session-context` (`SessionStart`, enabled) and `iacorrect-auto-reindex` (`PostToolUse`, disabled by default).
-- `scripts/session_status.sh` — Detects `iacorrect.toml` or `data/*.db` and injects a session hint.
+- `scripts/lib.sh` — Shared helpers (hook payload parsing + `iacorrect` binary resolution), sourced by both hooks.
+- `scripts/session_status.sh` — Detects `iacorrect.toml`, `.iacorrect/index.db`, or `data/*.db`, injects a session hint, and triggers a background incremental sync.
 - `scripts/post_edit_reindex.sh` — Runs incremental `iacorrect index` after file edits when enabled.
 - `rules/AGENTS.md` — Instructs the agent to prefer `iacorrect search` / `iacorrect analyze` over broad recursive greps.
 - `skills/` — `iacorrect-bootstrap`, `iacorrect-search`, `iacorrect-analyze`, `iacorrect-index`, and `iacorrect-query` (read-only SQL console for structural/enumeration questions) skills.
 
 ## Validation & Installation
+
+From the IaCorrect repository root, the one-shot installer handles the CLI, Antigravity,
+and OpenCode in one go (`--antigravity-only` / `--opencode-only` to narrow the scope):
+
+```bash
+./scripts/setup_integrations.sh --antigravity-only
+```
 
 Validate the plugin strictly:
 
@@ -34,6 +42,8 @@ agy plugin list
 ## Auto-Reindex Hook
 
 The `iacorrect-auto-reindex` (`PostToolUse`) hook in `hooks.json` is disabled by default (`"enabled": false`) so indexing only runs on commit/pull (via `scripts/install_git_hooks.sh`, or `scripts/install_git_hooks.ps1` on Windows) or session start. To enable per-edit reindexing, set `"enabled": true` under `iacorrect-auto-reindex` in `hooks.json`.
+
+Both hooks run `iacorrect index` in the background and ignore its output (fire-and-forget by design): an indexing failure is never surfaced — verify freshness with `iacorrect stats` when in doubt. `iacorrect search` also reindexes automatically before searching (freshness gate).
 
 ## Windows
 

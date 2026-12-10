@@ -1,35 +1,22 @@
 #!/usr/bin/env bash
+# PostToolUse hook: incremental reindex after write_file / edit_file.
+# Disabled by default ("enabled": false in hooks.json) — see README.md.
+# Fire-and-forget: the index runs in the background, output ignored (by design);
+# verify freshness with `iacorrect stats` when in doubt.
 set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib.sh
+. "$SCRIPT_DIR/lib.sh"
 
 PAYLOAD="$(cat || true)"
-# python3 (Linux/macOS) puis python (Windows/Git Bash, venv uv) ; jq en dernier recours
-PY=""
-if command -v python3 >/dev/null 2>&1; then PY=python3; elif command -v python >/dev/null 2>&1; then PY=python; fi
-CWD=""
-if [ -n "$PY" ]; then
-  CWD="$(printf '%s' "$PAYLOAD" | "$PY" -c 'import json,sys; d=json.load(sys.stdin) if sys.stdin else {}; print(d.get("cwd",""))' 2>/dev/null || true)"
-fi
-if [ -z "$CWD" ] && command -v jq >/dev/null 2>&1; then
-  CWD="$(printf '%s' "$PAYLOAD" | jq -r '.cwd // empty' 2>/dev/null || true)"
-fi
+CWD="$(iacorrect_parse_cwd "$PAYLOAD")"
 
 if [ -z "$CWD" ] || [ ! -d "$CWD" ]; then
   printf '{}\n'
   exit 0
 fi
 
-BIN="${IACORRECT_BIN:-}"
-if [ -z "$BIN" ] && [ -x "$CWD/.venv/bin/iacorrect" ]; then
-  BIN="$CWD/.venv/bin/iacorrect"
-elif [ -z "$BIN" ] && [ -x "$CWD/.venv/Scripts/iacorrect.exe" ]; then
-  BIN="$CWD/.venv/Scripts/iacorrect.exe"
-elif [ -z "$BIN" ] && command -v iacorrect >/dev/null 2>&1; then
-  BIN="$(command -v iacorrect)"
-elif [ -z "$BIN" ] && [ -x "$HOME/.local/bin/iacorrect" ]; then
-  BIN="$HOME/.local/bin/iacorrect"
-elif [ -z "$BIN" ] && [ -x "$HOME/.local/bin/iacorrect.exe" ]; then
-  BIN="$HOME/.local/bin/iacorrect.exe"
-fi
+BIN="$(iacorrect_resolve_bin "$CWD")"
 
 if [ -n "$BIN" ]; then
   if [ -f "$CWD/iacorrect.toml" ]; then

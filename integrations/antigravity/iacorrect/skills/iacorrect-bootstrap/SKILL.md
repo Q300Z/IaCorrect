@@ -11,8 +11,13 @@ When `iacorrect.toml`, `.iacorrect/index.db`, or `data/*.db` does not exist yet:
 
 1. **Locate or install `iacorrect`**:
    - Check `.venv/bin/iacorrect`, `command -v iacorrect`, or `~/.local/bin/iacorrect`.
-   - If missing, install globally once:
-     `uv tool install git+https://github.com/Q300Z/IaCorrect.git`
+   - If missing, install globally once. **Preferred** when an IaCorrect checkout is
+     available locally (e.g. a sibling directory or a monorepo): install from it so you
+     get the exact code you have —
+     `uv tool install --editable <path/to/IaCorrect>` (what `scripts/setup_integrations.sh` does).
+   - Otherwise install from GitHub main:
+     `uv tool install git+https://github.com/Q300Z/IaCorrect.git` — note this pulls
+     whatever is pushed on `main`; local unpushed fixes are **not** included.
 2. **Detect project layout**:
    - **Single project** (`.git` or `.svn` at root):
      Run `iacorrect index --full --repo . --db .iacorrect/index.db`.

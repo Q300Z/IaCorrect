@@ -1,36 +1,20 @@
 #!/usr/bin/env bash
+# SessionStart hook: detect an existing IaCorrect index, inject a session hint,
+# and trigger a background incremental sync. Degrades gracefully ({}, exit 0).
 set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib.sh
+. "$SCRIPT_DIR/lib.sh"
 
 PAYLOAD="$(cat || true)"
-# python3 (Linux/macOS) puis python (Windows/Git Bash, venv uv) ; jq en dernier recours
-PY=""
-if command -v python3 >/dev/null 2>&1; then PY=python3; elif command -v python >/dev/null 2>&1; then PY=python; fi
-CWD=""
-if [ -n "$PY" ]; then
-  CWD="$(printf '%s' "$PAYLOAD" | "$PY" -c 'import json,sys; d=json.load(sys.stdin) if sys.stdin else {}; print(d.get("cwd",""))' 2>/dev/null || true)"
-fi
-if [ -z "$CWD" ] && command -v jq >/dev/null 2>&1; then
-  CWD="$(printf '%s' "$PAYLOAD" | jq -r '.cwd // empty' 2>/dev/null || true)"
-fi
+CWD="$(iacorrect_parse_cwd "$PAYLOAD")"
 
 if [ -z "$CWD" ] || [ ! -d "$CWD" ]; then
   printf '{}\n'
   exit 0
 fi
 
-# Resolve iacorrect binary
-BIN="${IACORRECT_BIN:-}"
-if [ -z "$BIN" ] && [ -x "$CWD/.venv/bin/iacorrect" ]; then
-  BIN="$CWD/.venv/bin/iacorrect"
-elif [ -z "$BIN" ] && [ -x "$CWD/.venv/Scripts/iacorrect.exe" ]; then
-  BIN="$CWD/.venv/Scripts/iacorrect.exe"
-elif [ -z "$BIN" ] && command -v iacorrect >/dev/null 2>&1; then
-  BIN="$(command -v iacorrect)"
-elif [ -z "$BIN" ] && [ -x "$HOME/.local/bin/iacorrect" ]; then
-  BIN="$HOME/.local/bin/iacorrect"
-elif [ -z "$BIN" ] && [ -x "$HOME/.local/bin/iacorrect.exe" ]; then
-  BIN="$HOME/.local/bin/iacorrect.exe"
-fi
+BIN="$(iacorrect_resolve_bin "$CWD")"
 
 HAS_INDEX=0
 DB_ARG=""
@@ -59,6 +43,7 @@ else
   MSG="No IaCorrect index found yet in this workspace. Activate skill 'iacorrect-bootstrap' on your first codebase task to automatically configure and index it (greenfield or legacy Git/SVN)."
 fi
 
+PY="$(iacorrect_python)"
 if [ -n "$PY" ]; then
   "$PY" -c 'import json,sys; print(json.dumps({"injectSteps":[{"systemMessage":{"systemMessage":sys.argv[1]}}]}))' "$MSG" 2>/dev/null || printf '{}\n'
 else
