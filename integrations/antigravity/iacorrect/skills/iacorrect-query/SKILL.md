@@ -9,6 +9,27 @@ Use this skill for **structural/enumeration** questions (« liste tout », « to
 champs de ce type », « qui étend X ») that ranked search is not designed for. Search
 orients; query enumerates.
 
+## Schema map (logical tables)
+
+The index has ~7 logical tables. `sqlite_master` also lists FTS5 shadow tables
+(`fts_*_content`, `fts_*_idx`, …) and vec0 internals (`vec_*_chunks`, …) — ignore those,
+they are managed by the search engine.
+
+| Table | Contains | Key columns |
+| --- | --- | --- |
+| `files` | one row per indexed file | `path`, `language`, `file_role`, `class_skeleton`, `summary` |
+| `symbols` | extracted symbols (AST/regex) | `name`, `parent_name`, `symbol_type`, `start_line`, `end_line` |
+| `type_relations` | type edges | `source_class`, `relation` (extends/implements/uses_type), `target_type` |
+| `file_imports` | imports per file | `file_path`, `imported_symbol` |
+| `co_changes` | co-change history (VCS) | `file_a`, `file_b`, `weight` |
+| `ui_strings` | UI / routing / i18n strings | `file_path`, `line`, `kind`, `key`, `text` |
+| `meta` | index metadata | `key`, `value` |
+
+Traps: `symbol_type` is extractor-dependent — probe with `SELECT DISTINCT symbol_type`
+before filtering; class fields are NOT rows in `symbols` (they live in
+`files.class_skeleton`, their types in `type_relations` `uses_type`). For exact columns
+of any table use the live source of truth: `PRAGMA table_info(<table>)`.
+
 ## Steps
 
 1. Resolve the CLI binary: prefer `.venv/bin/iacorrect` if present, otherwise `iacorrect`.

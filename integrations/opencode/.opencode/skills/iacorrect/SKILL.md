@@ -40,9 +40,10 @@ IaCorrect indexes a repository (Git, SVN, or plain directory) into a SQLite data
   RRF — never compare the two.
 - **Enumerate exhaustively** (« liste tout »): use `iacorrect_query` for structural
   questions answered by the index itself — fields of a type, classes extending/implementing
-  X, files importing a symbol, schema exploration (`PRAGMA table_info(...)`). It is
-  read-only SQL (SELECT/WITH/PRAGMA/EXPLAIN). For raw exhaustive listing, follow up with
-  grep on the files the index points to.
+  X, files importing a symbol, schema exploration. Read `references/schema-map.md` first
+  for the logical-table map (which table, key columns, traps); then `PRAGMA table_info(...)`
+  for exact columns. It is read-only SQL (SELECT/WITH/PRAGMA/EXPLAIN). For raw exhaustive
+  listing, follow up with grep on the files the index points to.
 
 ## Search discipline (anti-hallucination)
 

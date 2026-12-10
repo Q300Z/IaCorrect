@@ -760,3 +760,37 @@ zéro dérive) ; `docs/*.md` relégué en référence approfondie « si dépôt 
 
 ### Reste à faire
 - Commit + push. Push toujours bloqué SSH (agent vide) → `ssh-add ~/.ssh/id_rsa`.
+
+## Session 2026-12-10 (6) — « Carte du schéma » compacte (schema-map) dans les 2 intégrations
+
+### Constat utilisateur (valide)
+PRAGMA seul ne suffit pas : `sqlite_master` expose **41 tables** (≈30 de bruit : tables
+d'ombre FTS5 `fts_*_content/_idx`, internes vec0 `vec_*_chunks/_rowids`) et le dump DDL
+complet = **~1 700 tokens** → explosion de contexte. Le schéma *logique* utile ≈ 7 tables.
+
+### Décision (arbitrage utilisateur)
+Carte compacte = **disclosure progressive appliqué au schéma** : fichier référence dédié
+(lu à la demande) → *quelle table viser* → puis PRAGMA pour colonnes exactes. Coût ~400
+tokens vs 1 700. Complémentaire à PRAGMA (carte = où regarder, PRAGMA = colonnes).
+
+### Contenu (toutes colonnes/valeurs vérifiées live sur `.iacorrect/index.db`)
+- `references/schema-map.md` (nouveau, OpenCode) : tableau 7 tables logiques (`files`,
+  `symbols`, `type_relations`, `file_imports`, `co_changes`, `ui_strings`, `meta`) avec
+  colonnes clés + questions types ; valeurs énumérées (`relation` extends/implements/
+  uses_type ; `file_role` code/test/doc/config) ; tables FTS/vec listées mais « ne pas
+  requêter en direct » ; **3 pièges** (`symbol_type` à sonder via DISTINCT ; champs ≠
+  symboles ; sous-ensembles par repo) ; drill-down PRAGMA.
+- **Correction anti-hallucination** : `meta` contient `repo_root`/`repo_identity`/
+  `embedding_model`/`embedding_dim`/`last_indexed_commit`/`last_dirty_paths` — **pas**
+  `schema_version` (vérifié live) → la carte ne l'affirme pas.
+- SKILL.md OpenCode : bullet « Enumerate exhaustively » point vers `references/schema-map.md`.
+- Commande `iacorrect-query.md` : guideline 2 = « pick the table from the schema map ».
+- Skill Antigravity `iacorrect-query` : section « Schema map » inline compacte (7 tables + pièges).
+
+### Fichiers (4) + copies globales resync (diff -rq aligné, hors blender-mcp/note.md)
+- NOUVEAU `integrations/opencode/.opencode/skills/iacorrect/references/schema-map.md`
+- `…/skills/iacorrect/SKILL.md`, `…/commands/iacorrect-query.md`
+- `integrations/antigravity/iacorrect/skills/iacorrect-query/SKILL.md`
+
+### Reste à faire
+- Commit + push. Push toujours bloqué SSH (agent vide) → `ssh-add ~/.ssh/id_rsa`.
