@@ -27,7 +27,7 @@ from iacorrect.db import connect
 from iacorrect.embeddings import Embedder
 from iacorrect.indexer import get_stats, index_repository
 from iacorrect.memory_guard import MemoryGuard, MemoryLimitExceeded
-from iacorrect.retriever import HybridRetriever, RetrievalHit
+from iacorrect.retriever import HybridRetriever, RetrievalHit, annotate_staleness
 from iacorrect.workspace import WorkspaceRetriever
 
 
@@ -104,6 +104,37 @@ def _warn_index_repo_mismatch(s: Settings) -> None:
             f"mais la cible courante est « {target} ».\n"
             "  Les résultats risquent de venir d'un autre dépôt. Réindexez la bonne cible "
             "(iacorrect index --repo <chemin>) ou vérifiez --repo / --db / IACORRECT_DB_PATH.",
+            file=sys.stderr,
+        )
+
+
+def _refresh_index_before_search(s: Settings, embedder: Embedder, guard: MemoryGuard) -> None:
+    """Incrementally re-index the target repo so ``search`` reflects on-disk state.
+
+    Best-effort freshness gate run by ``search`` before retrieving: only
+    changed/added/deleted files are reprocessed (unchanged ones keep their
+    embeddings, so a clean run is cheap). Operational failures are reported on
+    stderr but never block the search — the downstream staleness marking then
+    flags results whose spans may be outdated.
+    """
+    try:
+        res = index_repository(
+            s, full=False, summarize=False, embedder=embedder, memory_guard=guard
+        )
+    except (sqlite3.Error, OSError, MemoryLimitExceeded) as exc:
+        print(
+            f"[IaCorrect] ⚠ Ré-indexation avant recherche échouée ({exc}).\n"
+            "  Les résultats peuvent être désynchronisés ; un hit marqué « désync » a un "
+            "span de lignes potentiellement obsolète.",
+            file=sys.stderr,
+        )
+        return
+    upserted = res.get("upserted_files", 0)
+    deleted = res.get("deleted_files", 0)
+    if upserted or deleted:
+        print(
+            f"[IaCorrect] Index rafraîchi avant recherche : {upserted} fichier(s) mis à jour, "
+            f"{deleted} supprimé(s).",
             file=sys.stderr,
         )
 
@@ -483,6 +514,11 @@ def main() -> None:
     p_search.add_argument(
         "--explain", action="store_true", help="Show matched symbol signature/details"
     )
+    p_search.add_argument(
+        "--no-reindex",
+        action="store_true",
+        help="Ne pas ré-indexer avant la recherche (résultats potentiellement obsolètes acceptés)",
+    )
 
     p_analyze = sub.add_parser(
         "analyze", parents=[common], help="Analyze an issue end-to-end with LLM"
@@ -701,13 +737,19 @@ def _dispatch(
 
     elif args.command == "search":
         s = _apply_memory_overrides(_resolve_settings(ws, args.project, args.repo, args.db), args)
-        if not (ws is not None and args.project and args.with_deps):
+        is_workspace_search = ws is not None and args.project and args.with_deps
+        if not is_workspace_search:
             # Check before loading the embedding model (~600 MB) to fail fast.
             _require_index(s)
             _warn_index_repo_mismatch(s)
-        with MemoryGuard.from_settings(s, hard_kill=True):
+        with MemoryGuard.from_settings(s, hard_kill=True) as guard:
             embedder = Embedder(s.embedding_model, s.cache_dir)
-            if ws is not None and args.project and args.with_deps:
+            # Freshness gate: re-index changed files before searching so returned
+            # line spans match the current on-disk state (skip on --no-reindex and
+            # for multi-project workspace search, which spans several DBs).
+            if not is_workspace_search and not getattr(args, "no_reindex", False):
+                _refresh_index_before_search(s, embedder, guard)
+            if is_workspace_search:
                 with WorkspaceRetriever(ws, args.project, embedder) as retriever:
                     hits = retriever.search_files(
                         lexical_query=args.query,
@@ -727,6 +769,8 @@ def _dispatch(
                         top_k=args.top,
                         include_tests=args.include_tests,
                     )
+                    # Flag results whose file changed on disk since it was indexed.
+                    annotate_staleness(conn, hits, s.repo_dir)
                 finally:
                     conn.close()
 
@@ -768,6 +812,7 @@ def _dispatch(
                         round(h.vector_similarity, 4) if h.vector_similarity is not None else None
                     ),
                     "sources": h.sources,
+                    "stale": h.stale,
                 }
                 for h in hits
             ]
@@ -821,12 +866,28 @@ def _dispatch(
                 sim_tag = (
                     f", sim={h.vector_similarity:.2f}" if h.vector_similarity is not None else ""
                 )
+                stale_tag = (
+                    "  ⚠ DÉSYNCHRONISÉ — fichier modifié depuis l'index, "
+                    "relire le fichier avant de croire le span"
+                    if h.stale
+                    else ""
+                )
                 print(
                     f"{i:2d}. {proj_tag}{loc}{sym_tag}  "
-                    f"(score={h.score:.4f}{sim_tag}, via={','.join(h.sources)})"
+                    f"(score={h.score:.4f}{sim_tag}, via={','.join(h.sources)}){stale_tag}"
                 )
                 if getattr(args, "explain", False) and h.signature:
                     print(f"      sig: {h.signature[:120]}")
+
+            stale_n = sum(1 for h in hits if h.stale)
+            if stale_n:
+                print(
+                    f"[IaCorrect] ⚠ {stale_n}/{len(hits)} résultat(s) désynchronisé(s) : le fichier "
+                    "a changé après indexation — relisez-le avant de vous fier au span. "
+                    "`iacorrect index` resynchronise ; search le fait désormais "
+                    "automatiquement (désactivable via --no-reindex).",
+                    file=sys.stderr,
+                )
 
             # Targeted hint: query mentions tests/docs/config but all hits are code.
             if hits and not args.include_tests:

@@ -119,7 +119,9 @@ def _make_db(
 
 def _run_search(td: Path, db: Path, repo: Path, extra: list[str]) -> tuple[int, str, str]:
     """Run `search` hermetically (chdir + fake embedder) and capture outputs."""
-    argv = ["search", *extra, "--repo", str(repo), "--db", str(db)]
+    # --no-reindex: these tests probe search output against a hand-built DB; the
+    # default freshness gate would re-index the repo and clobber those fixtures.
+    argv = ["search", *extra, "--no-reindex", "--repo", str(repo), "--db", str(db)]
     old_cwd = os.getcwd()
     os.chdir(td)
     try:

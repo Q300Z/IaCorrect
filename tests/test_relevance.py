@@ -135,7 +135,9 @@ class TestSearchRelevanceCli(unittest.TestCase):
     def _search(self, td: Path, extra: list[str]) -> tuple[int, str, str]:
         db = td / "index.db"
         _make_search_db(db)
-        argv = ["search", *extra, "--repo", str(td), "--db", str(db)]
+        # --no-reindex: these tests probe search relevance output against a
+        # hand-built DB; the default freshness gate would re-index and clobber it.
+        argv = ["search", *extra, "--no-reindex", "--repo", str(td), "--db", str(db)]
         old_cwd = os.getcwd()
         os.chdir(td)  # hermetic: no iacorrect.toml picked up from the project repo
         try:

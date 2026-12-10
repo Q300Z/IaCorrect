@@ -93,6 +93,21 @@ La commande `search` interroge l'index local sans appeler le LLM :
 .venv/bin/iacorrect search "<requête>" [options]
 ```
 
+### Fraîcheur de l'index (garde automatique)
+
+Avant chaque recherche, `search` relance une **indexation incrémentale** du dépôt (seuls les
+fichiers modifiés, ajoutés ou supprimés sont retraités ; les embeddings des fichiers inchangés
+sont réutilisés, donc un run « index à jour » coûte quelques millisecondes). Les lignes et
+spans retournés correspondent ainsi à l'état actuel du disque, même après une édition manuelle
+hors IaCorrect.
+
+- `--no-reindex` : saute la garde (recherche plus rapide sur un index connu à jour ; les
+  résultats peuvent alors être obsolètes).
+- Les hits dont le fichier a changé **après** l'indexation (course, ou `--no-reindex`) sont
+  marqués `stale` : champ `"stale": true` en JSON, tag « ⚠ DÉSYNCHRONISÉ » en sortie texte.
+  Relisez alors le fichier avant de vous fier au span.
+- La garde ne s'applique pas à la recherche multi-projet (`--project` + `--with-deps`).
+
 ### Modes disponibles (`--mode`)
 
 | Mode | Description | Cas d'usage |
@@ -109,7 +124,7 @@ La commande `search` interroge l'index local sans appeler le LLM :
 - `--include-tests` (alias `--all-roles`) : inclut dans les résultats les fichiers dont le rôle n'est pas `code` — tests, documentation (`.md`, `.txt`) et configuration (`.toml`, `.yaml`, `Makefile`, etc.), exclus de la recherche par défaut.
 - Si aucun résultat n'est trouvé, IaCorrect affiche un message explicite : une astuce `--include-tests` si l'index contient des fichiers non `code`, un message dédié si `--min-sim` a tout filtré, ou un avertissement « index vide » si aucun fichier n'a été indexé (exclus par `exclude_dirs`/`exclude_patterns` ou extension non supportée).
 - `--explain` : affiche la signature du symbole correspondant sous chaque résultat.
-- `--json` : retourne les résultats complets au format JSON (`file_path`, `start_line`, `end_line`, `symbol_name`, `signature`, `score`, `vector_similarity`, `sources`).
+- `--json` : retourne les résultats complets au format JSON (`file_path`, `start_line`, `end_line`, `symbol_name`, `signature`, `score`, `vector_similarity`, `sources`, `stale`).
 - `--project <nom>` : cible un projet dans `iacorrect.toml`.
 - `--with-deps` : étend la recherche aux dépendances `depends_on` du projet ciblé.
 

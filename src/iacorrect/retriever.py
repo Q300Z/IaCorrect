@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import sqlite3
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from iacorrect.db import sanitize_fts_query
 from iacorrect.embeddings import pack_vector
@@ -27,6 +28,45 @@ class RetrievalHit:
     # Raw best cosine similarity (1 - distance) across vector KNN hits for this
     # file; None when the file was only reached lexically or via the graph.
     vector_similarity: float | None = None
+    # True when the file changed on disk after it was indexed (line spans and
+    # content may be outdated). Set by annotate_staleness() after retrieval.
+    stale: bool = False
+
+
+def annotate_staleness(conn: sqlite3.Connection, hits: list[RetrievalHit], repo_dir: Path) -> int:
+    """Flag hits whose file no longer matches the indexed snapshot.
+
+    Compares the file-level ``content_hash`` stored in the index against the
+    hash of the current on-disk content, using the exact same computation as
+    the extractor (``sha256_text(read_text_robust(path))``). A hit is marked
+    ``stale`` when the file was modified, deleted, or is absent from the index
+    — i.e. its stored line spans can no longer be trusted. Returns the number
+    of stale hits. Best-effort and read-only: a file that cannot be read is
+    treated as stale rather than raising.
+    """
+    from iacorrect.extractors import read_text_robust, sha256_text
+
+    current_hashes: dict[str, str | None] = {}
+    stale_count = 0
+    for hit in hits:
+        fp = hit.file_path
+        row = conn.execute("SELECT content_hash FROM files WHERE path = ?", (fp,)).fetchone()
+        if row is None:
+            # Not indexed at all (e.g. added after the last run): spans untrustworthy.
+            hit.stale = True
+            stale_count += 1
+            continue
+        if fp not in current_hashes:
+            full = repo_dir / fp
+            try:
+                current_hashes[fp] = sha256_text(read_text_robust(full)) if full.is_file() else None
+            except OSError:
+                current_hashes[fp] = None
+        current = current_hashes[fp]
+        hit.stale = current is None or current != row["content_hash"]
+        if hit.stale:
+            stale_count += 1
+    return stale_count
 
 
 class HybridRetriever:

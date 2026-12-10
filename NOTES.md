@@ -314,7 +314,99 @@ live + tests synthétiques (pas de théorie) :
   (budget résumés 60→151) + mention CommonJS dans la liste des extracteurs.
 
 ### Reste à faire
-- Commit + push de tout le working tree (code + tests + NOTES + README).
+- Commit + push de tout le working tree (code + tests + NOTES + README). FAIT : 963b909 poussé.
+
+## Session 2026-12-09 (bis) — A/B benchmark + E2E agents + feedback LLM
+
+### A/B benchmark nginx-proxy-manager (avant 7fc2549 vs après 963b909, 40 commits, sans résumés)
+Worktree `/tmp/opencode/iacorrect_bench/wt_old` (7fc2549) + venv uv sync ; bases
+`index_npm_old.db` vs `index_npm.db`. **Recall@5 en hausse sur les 5 modes**
+(fts +0.9, vector +1.7, hybrid_rrf +4.2, hybrid_graph +4.2, sym_hybrid +2.5),
+MRR +0.03 sur 4/5 ; symboles 682 → 671 (élimination faux positifs appels
+multi-lignes). Logs : `bench_npm_old.log`, `bench_npm.log`, `stats_npm_old.log`.
+
+### E2E « agent de maintenance » sur les 5 repos (ground truth par grep, verdicts LLM)
+- API-COMPTA : index 9 symboles parfaits (CommonJS capturé : auth.js js_default_export,
+  ctrlFac exports.X). Tâche auth ✅ (top 2 = ground truth) ; tâche factures ⚠️
+  (bon fichier #1 mais `deleteFac` plutôt que `createFac`/`getAllFac` ; « créer une
+  facture » classe deleteFac sim=0.43 alors que createFac a un doc FR « Crée une
+  nouvelle facture » → anomalie de ranking intra-fichier ; createFac atteignable
+  seulement via FTS littéral).
+- nginx-proxy-manager : tâches certbot/proxy hosts ❌ — fichiers indexés mais
+  **lacune d'extraction découverte** : motif dominant du codebase = propriété
+  fléchée d'objet littéral (`installPlugins: async (k) => {}` puis
+  `module.exports = certbot`) — NON couvert par les regex (`_PROTO_FUNC_RE` ne
+  couvre que `name: function`). Quantifié : **131 occurrences / 19 fichiers**
+  (vs 353 motifs function couverts). internal/certificate.js (1296 lignes) =
+  3 symboles ; lib/certbot.js = 0. Second axe : chaînes express `router.get/.route()`
+  non capturées (routes sans symboles).
+- javaee7-samples ✅ : top 5 intégralement bean-validation/resource-validation.
+- scribejava ✅ : #1 OAuth2AccessToken.getRefreshToken sim=0.72, #2 TokenAutoRenewer,
+  #5 getRefreshTokenEndpoint ; canal vec_summary visible.
+- stock ✅ : #2 P2PSyncService sim=0.71 (span 60-768), #4 P2PSyncDialog.vue (Vue OK).
+- E2E `analyze` (scribejava, gemma4-26b @ 8080, 2 passes + outils) : ✅ bout-en-bout
+  OK ; citation de lignes vérifiée (OAuth2AccessTokenJsonExtractor:106 =
+  `json.getString(OAuthConstants.REFRESH_TOKEN)`) ; diagnostic plausible
+  (refresh_token optionnel RFC 6749 → perte à l'extraction) + correctif/risques/tests.
+  Bug cosmétique : `likely_paths` avec underscores (chemins mal formatés).
+
+### Feedback LLM final (verdict)
+Points forts : extraction fiable sur langages corrigés ; ranking pertinent sur gros
+repos ; analyze ancré dans le code ; amélioration mesurable (A/B). Faiblesses :
+(1) lacune propriétés-flèches JS (priorité #1 de correction), (2) routes express
+non capturées, (3) anomalie ranking intra-fichier FR/EN, (4) boost co_change
+dominant en petit dépôt.
+
+### Prochaines étapes candidates
+1. Corriger la lacune propriétés-flèches (`_OBJECT_ARROW_RE` : `name: (async) (args) =>`)
+   + tests + re-index npm + A/B re-benchmark.
+2. Investiguer l'anomalie createFac vs deleteFac (ranking intra-fichier).
+3. Optionnel : routes express en symboles ; formatage `likely_paths`.
+
+## Session 2026-12-09 (ter) — Audit qualité des spans (bornes de lignes)
+
+### Méthode
+Distribution des longueurs de spans (5 index) + audit automatique de TOUTES les
+méthodes/constructeurs Java (4 913 spans, scribejava + javaee) + vérifications
+live des bornes (début = signature/annotation, fin = accolade fermante) +
+détection des spans dépassant la fin de fichier.
+
+### Résultats (code actuel, commit 963b909)
+- Distribution saine : médianes 5-9 lignes ; méthodes Java moyenne 8,1 l, max 125 l
+  (méthode de test) ; classes moyenne 32,5 l.
+- 4 913 méthodes Java : **0 fin suspecte** ; 4 débuts légèrement imparfaits, tous
+  anodins (1 déclaration sur 2 lignes = correct ; 3 `call()` de classes anonymes sur
+  des lignes « minifiées », décalage de 1 ligne).
+- Classes Java vérifiées live : bornes exactes (OidcService 53-931, ServerOperations
+  29-357, SecureServletTest 63-349 avec annotation incluse).
+- Gros spans = légitimes : classes couvrant ~90 % d'un gros fichier, pom.xml (config
+  entière), libs vendorisées (jquery/atmosphere), SFC Vue (P2PSyncDialog 1-760),
+  sections README. Aucun « emportement de moitié de fichier » par bug.
+- Anomalie SQL (11 spans `end_line > fichier`, +1 ligne, javaee uniquement) :
+  **index périmé** — index_javaee.db buildé 10:29, correctif SQL sans point-virgule
+  postérieur (commit 11:08). Extracteur actuel testé live sur create.sql (fichier
+  sans `;`) : spans parfaits 1-1…9-9. Reconstruction de index_javaee.db lancée
+  (--full) pour valider.
+
+### Validation post-reconstruction (REBUILD_OK 14:34)
+- index_javaee.db rebuildé : **0 débordement** sur 5 364 symboles (vs 11 avant).
+- create.sql (entitygraph) : spans 1-1…9-9 parfaits. 1 806/1 806 fichiers ont
+  `extractor_version = 1` ; `PRAGMA user_version = 2`. Confirme : les débordements
+  venaient de l'index périmé, pas du code actuel.
+
+### Impact MAJ 963b909 sur les index existants (question utilisateur)
+- `EXTRACTOR_VERSION` NOUVEAU dans cette MAJ (absent de base.py à 963b909~1 ;
+  SCHEMA_VERSION était 1). Donc tout index pré-MAJ a des lignes périmées (NULL ou
+  colonne absente) → garde `indexer.py:522-527` (+ repli sqlite3.Error l.492-495)
+  → `full = True` → **rebuild complet de zéro**, une seule fois.
+- Migration incrémentale de la sortie extracteur : NON implémentée (design
+  « tout ou rien »). Techniquement faisable (re-extraction par fichier l.730-736 +
+  réutilisation embeddings par content_hash l.760-767) mais à coder.
+- Après ce rebuild unique, les runs suivants redeviennent incrémentaux.
+
+### Conclusion
+Les numéros de ligne sont pertinents et précis ; aucun bug d'emportement. Seule
+cause des débordements observés = index construits avant le correctif SQL.
 
 ## Prochaines étapes
 1. Confirmer le fix win32 (3340fa2) au prochain run bureau ; retirer la note sinon.
@@ -348,3 +440,113 @@ live + tests synthétiques (pas de théorie) :
 14. [~] README + benchmark : v3 en cours (stock/npm/javaee/apicompta faits,
     scribejava avec résumés LLM relancé) ; tableau README à remplir avec v3.
 15. [x] Nouveaux repos indexés (stock, javaee7-samples) + benchmark étendu (v3).
+
+## Session 2026-12-09 (ter) — Config llama.cpp locale (qwen4-35b)
+- Contexte : tests VRAM/parallèle sur RX 9070 16 Go (Vulkan/radv), routeur podman `llama-server` (port 8080, `--models-preset /models.ini --models-max 1`).
+- Mesures : KV très léger (modèle hybride 30 SSM + 10 attn ≈ 6,3 Ko/token → ~1 Go à 128k) ; VRAM 99,5% pleine ; préfill ~500 t/s (12 couches MoE en CPU, `n-cpu-moe=12`) ; décode ~30 t/s ; drafts MTP acceptés 58-78%.
+- Test `parallel=2` (2×64k) : fonctionnel mais famine croisée — pendant un gros prefill (33k tok, 68 s), l'autre slot décode à 0,3-1,3 t/s. **Annulé.**
+- Config finale `/home/tboutin/Documents/ia_local/models.ini` [qwen4-35b] : `ctx-size=131072`, `parallel=1`, `load-on-startup=true` (clé preset exclusive, vérifiée dans README llama.cpp) ; `~/.config/opencode/opencode.json` : `limit.context=131072`.
+- Le routeur charge qwen4-35b auto au démarrage (log `load_startup: (startup) loading model`), n_slots=1, n_ctx_slot=131072, santé `/health` ok.
+- Analyse posts Strata/GSQ-RCO/EXL3 (CUDA-only, non applicables à AMD) : goulot d'étranglement = MoE en CPU ; 32 Go VRAM supprimerait ~75% du blocage prefill.
+
+## Session 2026-12-09 (soir) — Benchs backend/quant (RX 9070, harness `~/Documents/ia_local/bench/`)
+- Harness : `bench.ini` (ctx 32768 fixe, MTP conservé), `run_bench.sh` (container bench port 8081, fallbacks sans-MTP), `run_all.sh` (orchestrateur nohup, flock), `bench_direct.py` (bench d'un serveur live), prompts ~21,5k tok dans `bench/prompts/`. Résultats : `bench/results.txt` (vulkan prod), `bench/results_rocm.txt` (+ `.raw` brut).
+- **Bench 1 Vulkan + IQ3_XXS (prod live)** : decode 54,7 t/s ; prefill 740 t/s (19 806 tok).
+- **ROCm (2 passes conformes)** : IQ3_XXS decode 72,7-79,1 t/s, prefill 588 (passe 1, anomalie probable cache froid) / 1805 t/s (passe 2) ; IQ2_XS decode 82,3-91,2 t/s, prefill 2160-2230 t/s ; IQ2_XXS decode 75,1-92,1 t/s, prefill 2303-2362 t/s.
+- Constats : ROCm >> Vulkan sur ce GPU (decode +35-65%, prefill jusqu'à 3x) ; `n-cpu-moe=0` (IQ2_XS/XXS) supprime le goulot prefill (89k tok : ~164 s → ~40 s). Pas d'OOM MTP sous ROCm à ctx 32768 (l'OOM initial était à ctx 131072).
+- Les 3 quants sont maintenant en cache disque (~75 Go au total, 157 Go libres).
+- À faire : (1) valider ROCm en prod à ctx 131072 (l'OOM MTP d'origine) ; (2) valider la qualité IQ2_XS sur tâches réelles (tool calling) avant bascule ; (3) décision backend/model.
+
+## Session 2026-12-09 (nuit) — Phase 3 terminée + bascule prod ROCm/Unsloth
+- **Phase 3** (`bench/run_phase3.sh`, DONE_PHASE3 posé) :
+  - Qualité v2 (max_tokens corrigés) : IQ3_XXS 12/12 PASS vs IQ2_XS 11/12 — équivalent sur nos tâches (`bench/quality_iq3_v2.jsonl`, `quality_iq2_v2.jsonl`).
+  - Ladder ROCm (`bench/ctx3_results.txt`) : **IQ3_XXS@131k OK** avec réglages légers batch 1024/ubatch 256/moe-cache 1024 → decode 104,7 t/s, prefill 345 t/s, VRAM 16,3 Go. IQ2_XS OK à 131k/163k/196k (decode 120-123,5 t/s, prefill ~1900-1950 t/s). Les OOM phase 2 venaient de batch 2048/ubatch 512.
+  - moe-cache (`bench/moecache_results.txt`) : 1536 MiB OK à ctx 32k (decode 103,6) ; 3072 MiB = OOM compute buffer. **1024 MiB = plafond validé pour IQ3_XXS@131k.**
+- **Recommandations Unsloth appliquées** (docs/models/qwen4, page du 8 déc.) : engram `per_layer_token_embd` (~11 Go) lu à la demande (`--load-mode mmap --lazy-mode on -ot ...=CPU`) — il était résident en RAM (worker RSS 10,3 Go, swap saturé 4/4 Go) ; MTP profondeur 2 confirmé (~1,3x, acceptance 0,68) ; sampling thinking temp 1.0/top-p 0.95/top-k 20/min-p 0.
+- **Bascule** (`bench/switch_rocm_unsloth.sh`, lanzé via setsid) : prod → ROCm + IQ3_XXS + ctx 131k réglages légers + engram lazy + sampling Unsloth. Fallback auto si échec : `models.ini.bak-20261209` + vulkan. Logs : `bench/switch.log`. Ancienne config sauvegardée dans `models.ini.bak-20261209`.
+- Attendu : decode ~100-120 t/s (vs 54,7 Vulkan), RAM libérée (~10 Go), plus de swap.
+- **Post-mortem (23:04) — la reco lazy/mmap d'Unsloth a échoué en prod** : prompt réel 77k tokens → prefill
+  154 t/s avec 3 stalls massifs (jusqu'à 184 s pour 1k tokens), decode oscillant 6↔67 t/s (moyenne 38 au lieu
+  de ~105). Cause : `--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU` oblige à relire l'engram
+  (11 Go) depuis le disque sous pression mémoire (swap 4/4) → major page faults, 1 cœur CPU à 100 % pendant
+  les pauses (constaté par l'utilisateur). llama.cpp prévenait déjà : « consider using --load-mode none ».
+  ROCm n'est PAS en cause (phase 3 : 104,7 t/s stable SANS lazy/mmap). bench_probe a aussi crashé (RemoteDisconnected).
+- **Annulation par l'utilisateur à 23:04** : retour vulkan + ancienne config (`models.ini`), config ROCm
+  conservée dans `models.ini.opti` (contient encore les 3 lignes lazy/mmap à retirer si réessai). Backup .bak supprimé.
+- État actuel : vulkan + ancienne config (batch 2048/ubatch 512/moe-cache 1536) — decode mesuré ~69 t/s stable
+  (23:16, pas de stall). Swap périmé 4/4 (à vider : `sudo swapoff -a && sudo swapon -a`).
+- Piste A (si envie des ~105 t/s) : ROCm = `models.ini.opti` MOINS load-mode/lazy-mode/override-tensor ;
+  valider d'abord un prompt long (60-80k) — la phase 3 n'a testé que du court contexte, l'échec est apparu à 77k.
+- **23:29 : bascule corrigée lancée** (`bench/switch_rocm_fix.sh`, setsid) : ROCm sans lazy/mmap (phase 3 +
+  sampling Unsloth), config écrite dans `models.ini`, sauvegarde vulkan dans `models.ini.bak-vulkan`.
+  Validation intégrée : probe court 21k + probe long 84k (`bench/long_probe.py`, corpus `bench/prompts/long84k.txt`)
+  + détection stalls inter-chunks (`bench/stall_check.py`, seuil 60 s). Fallback auto vulkan si échec.
+  Logs : `bench/switch_fix.log`. Attendu : decode ~90-105 t/s stable (vs ~69 vulkan actuel).
+  `models.ini.opti` = version avec lazy/mmap, obsolète (ne plus l'utiliser).
+
+### Échec de la bascule ROCm corrigée (23:31) → fallback vulkan auto OK — DIAGNOSTIC
+- Le script a tourné proprement, mais les probes ont échoué : decode 29,7 t/s (court) / 20,9 t/s (long),
+  trou de 105 s pendant le prefill long. Fallback vulkan déclenché auto → prod saine (~37-69 t/s).
+- **Config ROCm écartée** : cmdline worker conforme (pas de lazy/mmap), phase 3 = 104,7 t/s avec la même config.
+- **Cause = état mémoire système au moment du run**, pas la config :
+  - swap zram 4/4 Go **déjà saturé** (résidu du thrashing de 23h, jamais vidé) ;
+  - `page allocation failure` + `Failed to pin framebuffer: -ENOMEM` dans le journal noyau pendant le chargement ;
+  - RAM disponible 22 Go mais zram plein = pages anon compressées non récupérées ;
+  - ktorrent actif (48 % CPU sur un cœur pendant les tests).
+- Preuve : le même binaire/config en phase 3 (22h, système propre) = 345/104,7 t/s ; hier soir sous
+  pression mémoire = 6-67 t/s. ROCm ne cause pas les stalls, c'est la mémoire hôte qui manque.
+- **Actions correctives dans `bench/switch_rocm_fix.sh`** (prêt pour un nouvel essai) :
+  1. log de l'état swap/RAM au lancement ;
+  2. boucle de **stabilisation** : decode court jusqu'à ≥ 80 t/s (max 6 tentatives, 30 s d'écart) avant les probes ;
+  3. config source dédiée `models.ini.rocm-fix` recopiée dans `models.ini` à chaque bascule (plus d'ambiguïté
+     avec l'ini vulkan restauré par le fallback) ; fallback vulkan inchangé (`models.ini.bak-vulkan`).
+- **Prérequis pour le prochain essai** : vider le swap périmé (`sudo swapoff -a && sudo swapon -a` — action
+  utilisateur/sudo) et éviter ktorrent pendant le run. Sans ça, l'échec est quasi garanti.
+
+## Session 2026-12-10 — Garde de fraîcheur à la recherche (désync index → search)
+
+### Problème résolu
+L'index pouvait être obsolète au moment du `search` (édition manuelle, hook désactivé) :
+le LLM consommateur voyait des fichiers/spans diverger de la réponse de l'outil.
+Diagnostic : `search` ouvrait la DB en lecture seule sans contrôle de fraîcheur
+(`cli.py` `_open_readonly`) ; hook Antigravity `post_edit_reindex.sh` présent mais `enabled: false`.
+
+### Décisions (validées par l'utilisateur)
+- **Approche retenue : garde de fraîcheur à la recherche**, activée par défaut — pas de démon
+  principal (`iacorrect watch` = complément optionnel non retenu : lifecycle fragile
+  Windows/Eclipse). Marche sur édition manuelle ; bon marché sur git (~qq ms sans changement).
+- Option `--no-reindex` pour désactiver la garde.
+- Marquage post-recherche « désync » des hits dont le hash fichier diffère de l'index
+  (course, garde désactivée/échouée) → le LLM sait relire le fichier.
+- La garde réutilise l'`Embedder` déjà chargé par `search` (pas de surcoût modèle) et
+  l'indexeur incrémental (seuls les fichiers au hash modifié sont re-embeddés ; embeddings
+  réutilisables par `content_hash`).
+
+### Implémentation (141/141 tests, ruff clean)
+- `retriever.py` : `RetrievalHit.stale: bool = False` + `annotate_staleness(conn, hits, repo_dir)`
+  (compare `files.content_hash` à `sha256_text(read_text_robust(chemin))` = calcul exact de
+  l'extracteur ; fichier absent/modifié/supprimé/non indexé → stale ; best-effort read-only).
+- `cli.py` : `_refresh_index_before_search(s, embedder, guard)` — appelle `index_repository(s,
+  full=False, summarize=False, embedder=..., memory_guard=...)` avant recherche ; échec
+  opérationnel = warning stderr, ne bloque jamais la recherche ; message stderr « Index
+  rafraîchi avant recherche : N fichier(s) mis à jour » si changements. Parser search :
+  `--no-reindex`. Sortie : champ `stale` dans le JSON `--json` ; tag texte
+  « ⚠ DÉSYNCHRONISÉ — … » sur le hit + récapitulatif stderr. Garde sautée en recherche
+  multi-projet workspace (`--with-deps`, plusieurs DB).
+- Coût no-op vérifié : `_finalize_index` se court-circuite sans changement (indexer.py:981).
+- Tests : `tests/test_freshness_gate.py` (8 tests : annotate_staleness unitaire + 3 scénarios
+  CLI gate/no-reindex/repo propre). `test_repo_identity.py` + `test_relevance.py` : ajout de
+  `--no-reindex` dans leurs runners (leurs DB factices seraient « réparées » par la garde).
+
+### Vérification live (vrai embedder jina, repo smoke 2 fichiers)
+- Fichier modifié → `search` : « Index rafraîchi avant recherche : 1 fichier(s) mis à jour »,
+  nouveau symbole trouvé avec span exact, embeddings réutilisés (2 reused / 2 nouveaux).
+- `--no-reindex` après modification : hit « ⚠ DÉSYNCHRONISÉ » + récap stderr.
+- Repo propre : garde silencieuse (aucun message).
+
+### Reste à faire (reporté, hors périmètre immédiat)
+- Migration incrémentale de l'extracteur (reconnaissance faite, candidat ultérieur).
+- Correctif propriétés-flèches JS (`_OBJECT_ARROW_RE`, 131 occ./19 fichiers npm) ; anomalie
+  createFac/deleteFac ; routes express ; formatage `likely_paths`.
+- Nettoyage : `git worktree remove /tmp/opencode/iacorrect_bench/wt_old`.
+- Hook Antigravity `post_edit_reindex.sh` : toujours `enabled: false` (complément possible).
