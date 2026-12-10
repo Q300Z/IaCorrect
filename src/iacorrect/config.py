@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -220,6 +221,17 @@ class WorkspaceConfig:
         load_dotenv(root_dir / ".env")
 
         data = tomllib.loads(resolved_toml.read_text(encoding="utf-8"))
+        if not data:
+            # Empty (or comments-only) config parses fine but defines nothing:
+            # surface it instead of silently falling back to defaults.
+            print(
+                f"[IaCorrect] ⚠ Fichier de configuration vide : {resolved_toml}\n"
+                "  Aucun projet défini : --project échouera et --all ne listera rien.\n"
+                "  Exemple :\n"
+                "    [projects.mon_projet]\n"
+                '    path = "D:/chemin/vers/projet"',
+                file=sys.stderr,
+            )
         llm_sec = data.get("llm") or {}
         emb_sec = data.get("embeddings") or {}
         storage_sec = data.get("storage") or {}

@@ -548,5 +548,60 @@ Diagnostic : `search` ouvrait la DB en lecture seule sans contrôle de fraîcheu
 - Migration incrémentale de l'extracteur (reconnaissance faite, candidat ultérieur).
 - Correctif propriétés-flèches JS (`_OBJECT_ARROW_RE`, 131 occ./19 fichiers npm) ; anomalie
   createFac/deleteFac ; routes express ; formatage `likely_paths`.
-- Nettoyage : `git worktree remove /tmp/opencode/iacorrect_bench/wt_old`.
+- Nettoyage : `git worktree remove /tmp/opencode/iacorrect_bench/wt_old`. ✅ FAIT (wt_old supprimé).
 - Hook Antigravity `post_edit_reindex.sh` : toujours `enabled: false` (complément possible).
+- **Push commit `5899468` bloqué** : clé SSH `~/.ssh/id_rsa` protégée par passphrase, agent vide
+  (`ssh-add -l` → aucune identité). Demander `ssh-add ~/.ssh/id_rsa` ou push manuel utilisateur.
+
+## Session 2026-12-10 (2) — Pack robustesse REX Windows (WinError 32 + feedback usage)
+
+### Sources
+1. Traceback utilisateur bureau : `iacorrect index --project application` → `PermissionError
+   [WinError 32]` sur `unlink_sqlite_db` (base 658 Mo verrouillée par un autre processus).
+2. Feedback usage réel (workspace Eclipse, 25 bases par-projets, toml de 1 octet) : stats en
+   échec sans découverte, warning « Index incohérent » répétitif, scores RRF vs seuil sim
+   confondus, accents cassés en pwsh.
+
+### Corrections implémentées (validées par l'utilisateur : pack complet + console SQL)
+- **WinError 32 (db.py + indexer.py)** : `unlink_sqlite_db` avec retries (3×, 1 s) puis
+  `IndexLockedError` actionnable (capturé comme CliError dans main, zéro traceback). Nouveau
+  `reset_index_db(db_path)` : rebuild **sur place** (DROP de toutes les tables, busy_timeout
+  10 s déjà actif → un `search` concurrent se termine au lieu de bloquer un unlink) ; repli
+  suppression fichier si base illisible. Les 2 chemins full-rebuild de `_open_index_db`
+  (indexer.py:530 et needs_rebuild) utilisent `reset_index_db`.
+- **Découverte index manquants (cli.py)** : `_suggest_existing_indexes` — l'erreur
+  `_require_index` liste les `*.db` de `.iacorrect/` (cible, repo, cwd ; tri mtime desc,
+  max 8) avec taille + `repo_root` lu en méta → « Ciblez-en un avec --db ».
+- **Toml vide (config.py)** : `WorkspaceConfig.from_toml` avertit si le TOML parsé est vide
+  (`{}`) — avant, un fichier de 1 octet passait en silence vers les défauts.
+- **Warning incohérence (cli.py)** : `_warn_index_repo_mismatch` donne désormais la parade
+  copiable : `→ Pour utiliser l'index existant, ajoutez : --repo <stocké>` + alternative
+  `iacorrect index --repo <cible>`.
+- **Encodage** : `_force_utf8_stdio()` en tête de `main()` (reconfigure UTF-8 stdout/stderr,
+  PEP 528, gardé) ; plugin OpenCode : `PYTHONIOENCODING=utf-8` dans l'env du spawn
+  (`iacorrect-runner.ts`) — cause racine : pipes Windows = cp1252 sur Windows français.
+- **Console SQL `query` (cli.py)** : commande `query --sql` en lecture seule (allow-list
+  SELECT/WITH/PRAGMA/EXPLAIN + connexion `mode=ro`), sortie tableau texte ou `--json`
+  (`columns`/`rows`/`truncated`), `--max-rows` (défaut 100, 0=illimité). Répond à la lacune
+  « requêtes structurelles » (champs de type X via `type_relations`/`symbols` déjà en base).
+  Ajoutée à la complétion bash + au tuple `need_ws`.
+- **Docs** : USAGE §3 « Console SQL lecture seule (`query`) » ; §8 limites : deux métriques
+  (RRF vs cosinus/seuil 0.45), saturation vectorielle gros lots de classes similaires,
+  orientation vs énumération, notes Windows (UTF-8 forcé, WinError 32 traité) ; compte de
+  tests corrigé (150).
+
+### Tests (150/150, ruff check + format clean)
+- `tests/test_robustness_feedback.py` (9 tests) : reset_index_db (vidage + repli fichier
+  corrompu), découverte dans `_require_index`, warning toml vide, hint `--repo` du mismatch,
+  query (texte/JSON/écriture refusée/SQL invalide).
+
+### Vérification live (vrai binaire, repo Java smoke)
+- `query` texte + `--json` OK (symboles `Otv`/`getOwner`, relations `uses_type`) ; `DELETE`
+  refusé (exit 1) ; SQL invalide → « Requête SQL en échec » + conseil PRAGMA ; PRAGMA OK.
+- `index --full` sur base existante : reset sur place, fichier préservé (3,2 Mo).
+- Toml vide → warning + exit 1 ; index manquant → liste des bases existantes (taille + dépôt) ;
+  mismatch → suggestion `--repo` copiable.
+
+### Reste à faire
+- **Push** des commits `5899468` (garde fraîcheur) + celui-ci (bloqué passphrase SSH, cf. plus haut).
+- Antivirus Windows : si WinError 32 réapparaît malgré le reset sur place, exclure `.iacorrect/*.db`.

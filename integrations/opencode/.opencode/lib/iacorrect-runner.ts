@@ -45,7 +45,8 @@ export async function runIaCorrect(root: string, args: string[]): Promise<string
   try {
     const { stdout, stderr } = await execFileAsync(bin, args, {
       cwd: root,
-      env: process.env,
+      // Force UTF-8 decoding of accents on Windows (legacy code page otherwise).
+      env: { ...process.env, PYTHONIOENCODING: "utf-8" },
       maxBuffer: 4 * 1024 * 1024,
     });
     return [stdout.trim(), stderr.trim()].filter(Boolean).join("\n");

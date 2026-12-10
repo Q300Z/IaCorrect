@@ -162,6 +162,30 @@ Exemples :
 .venv/bin/iacorrect search "xyzquinelignore123" --min-sim 0.45
 ```
 
+### Console SQL lecture seule (`query`)
+
+`search` répond à « où est ce pattern ? », pas à « liste tout ». Pour les requêtes
+**structurelles et exhaustives** (tous les champs d'un type, toutes les classes
+étendant `X`…), la console `query` expose l'index SQLite existant en lecture seule :
+
+```bash
+# Toutes les relations de type d'un fichier (extends/implements/uses_type)
+.venv/bin/iacorrect query --sql "SELECT source_class, relation, target_type FROM type_relations WHERE file_path = 'Otv.java'"
+
+# Champs déclarés d'une classe (squelettes + relations de type)
+.venv/bin/iacorrect query --sql "SELECT name, start_line, end_line FROM symbols WHERE symbol_type = 'field' AND parent_name = 'OtvPatrouilleOtv'"
+
+# Exploration du schéma
+.venv/bin/iacorrect query --sql "PRAGMA table_info(symbols)"
+
+# Export machine
+.venv/bin/iacorrect query --sql "SELECT path, language FROM files" --json --max-rows 0
+```
+
+Seules les requêtes `SELECT`/`WITH`/`PRAGMA`/`EXPLAIN` sont acceptées (connexion
+`mode=ro` : aucune écriture possible). `--max-rows` (défaut 100, `0` = illimité)
+borne l'affichage texte ; `--json` exporte `columns`/`rows`/`truncated`.
+
 ---
 
 ## 4. Analyse de tickets & questions d'architecture (`analyze`)
@@ -308,7 +332,7 @@ Compare le pipeline indexé (`iacorrect`) face à un agent sans index (style Ope
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 
-# Suite de tests unitaires et E2E (64 tests)
+# Suite de tests unitaires et E2E (150 tests)
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
@@ -350,6 +374,21 @@ les modes (`--mode`) et les noms de projets de `iacorrect.toml` (`--project`).
   réelles) ne déclenche pas l'alerte même si l'autre moitié de la requête est hors
   périmètre (ex. « LDAP »). Le garde-fou évalue la meilleure preuve par fichier,
   pas la requête entière : le recoupement final revient à l'agent.
+- **Deux métriques, deux seuils** : le score affiché par défaut est un score **RRF**
+  (fusion de rangs, typiquement 0,02–0,05 en tête) ; le seuil de 0,45 du garde-fou
+  porte sur la **similarité cosinus** (`sim=` / `vector_similarity`), une autre
+  métrique. Ne comparez pas les deux.
+- **Saturation vectorielle sur les gros lots de classes similaires** : des centaines
+  de classes générées au squelette proche compriment le cosinus (0,2–0,4 sur requêtes
+  larges) — IaCorrect reste un outil d'**orientation** (« où est ce pattern ? »),
+  pas d'énumération. Pour lister exhaustivement, combinez : `search` (hypothèse) →
+  `query` (requêtes structurelles sur l'index) → grep (énumération brute).
+- **Windows** : stdout/stderr sont forcés en UTF-8 au démarrage (`_force_utf8_stdio`),
+  y compris quand la CLI est lancée par un agent via un pipe. Les rebuilds complets
+  ne suppriment plus le fichier base mais vidient les tables **sur place**
+  (`reset_index_db`), avec retries et erreur actionnable si un autre processus
+  verrouille le fichier (WinError 32) : terminez les `iacorrect` concurrents ou
+  excluez le fichier de l'antivirus.
 
 ### Bonnes pratiques
 

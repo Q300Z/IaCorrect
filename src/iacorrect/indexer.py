@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from iacorrect.config import Settings
-from iacorrect.db import connect, init_schema, split_identifier_tokens, unlink_sqlite_db
+from iacorrect.db import connect, init_schema, reset_index_db, split_identifier_tokens
 from iacorrect.embeddings import Embedder, pack_vector
 from iacorrect.extractors import (
     EXTRACTOR_VERSION,
@@ -527,7 +527,9 @@ def _open_index_db(
             full = True
 
     if full:
-        unlink_sqlite_db(settings.db_path)
+        # In-place reset (DROP tables) rather than file deletion: on Windows a
+        # concurrent reader would otherwise trip WinError 32 on the unlink.
+        reset_index_db(settings.db_path)
 
     _ensure_iacorrect_gitignored(settings.repo_dir, settings.db_path)
     conn = connect(settings.db_path)
@@ -550,7 +552,7 @@ def _open_index_db(
             "Non-linear history or rollback (%s -> %s); rebuilding index.", last_rev, head_rev
         )
         conn.close()
-        unlink_sqlite_db(settings.db_path)
+        reset_index_db(settings.db_path)
         conn = connect(settings.db_path)
         init_schema(conn, emb_dim)
         last_rev = None

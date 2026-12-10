@@ -2,12 +2,23 @@
 
 from __future__ import annotations
 
+import contextlib
 import re
 import sqlite3
+import time
 from collections.abc import Callable
 from pathlib import Path
 
 import sqlite_vec
+
+
+class IndexLockedError(RuntimeError):
+    """Raised when the database file is held by another process and cannot be replaced.
+
+    Carries an actionable message (printed as-is by the CLI, like CliError) — on
+    Windows this is the WinError 32 sharing-violation case.
+    """
+
 
 _CAMEL_RE_1 = re.compile(r"([a-z0-9])([A-Z])")
 _CAMEL_RE_2 = re.compile(r"([A-Z]+)([A-Z][a-z])")
@@ -96,12 +107,74 @@ _GENERIC_CODE_NOISE = frozenset(
 )
 
 
-def unlink_sqlite_db(db_path: Path) -> None:
-    """Remove SQLite DB file and its WAL/SHM sidecar files if present."""
-    for suffix in ("", "-wal", "-shm"):
-        p = Path(f"{db_path}{suffix}")
-        if p.exists():
-            p.unlink()
+def unlink_sqlite_db(db_path: Path, attempts: int = 3, delay: float = 1.0) -> None:
+    """Remove SQLite DB file and its WAL/SHM sidecar files if present.
+
+    Retries with backoff: transient locks (antivirus scan, file indexer) are
+    common on Windows, where a single failed attempt surfaces as WinError 32
+    (ERROR_SHARING_VIOLATION). When every attempt fails, raises IndexLockedError
+    with actionable guidance instead of a raw traceback.
+    """
+    last_exc: OSError | None = None
+    for attempt in range(1, attempts + 1):
+        try:
+            for suffix in ("", "-wal", "-shm"):
+                p = Path(f"{db_path}{suffix}")
+                if p.exists():
+                    p.unlink()
+            return
+        except OSError as exc:
+            last_exc = exc
+            if attempt < attempts:
+                time.sleep(delay)
+    raise IndexLockedError(
+        f"Impossible de supprimer la base de données : {db_path}\n"
+        f"  Dernière erreur : {last_exc}\n"
+        "  Le fichier est verrouillé par un autre processus (Windows WinError 32).\n"
+        "  Causes probables : une autre commande iacorrect en cours (index/search),\n"
+        "  un agent, ou un antivirus qui analyse le fichier.\n"
+        "  Actions : terminez les processus iacorrect ouverts puis relancez,\n"
+        "  ou excluez ce chemin de l'analyse antivirus."
+    ) from last_exc
+
+
+def reset_index_db(db_path: Path) -> None:
+    """Reinitialize an existing index in place: drop every table (data removed).
+
+    Preferred over deleting the file when a full rebuild is needed: SQLite
+    honors busy_timeout (10 s) on the lock it takes, so a concurrent read-only
+    ``search`` can finish instead of tripping a Windows sharing violation on
+    file deletion (WinError 32). Falls back to file deletion (with retries)
+    when the file cannot be opened at all (e.g. corrupted database).
+    """
+    try:
+        conn = connect(db_path)
+    except sqlite3.Error:
+        conn = None
+    if conn is None:
+        unlink_sqlite_db(db_path)
+        return
+    try:
+        tables = [
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+            )
+        ]
+        for name in tables:
+            conn.execute(f'DROP TABLE IF EXISTS "{name}"')
+        conn.commit()
+    except sqlite3.Error:
+        # Half-dropped at worst; deleting the file is the safe recovery.
+        # Close first: on Windows an open handle would block the unlink.
+        with contextlib.suppress(sqlite3.Error):
+            conn.close()
+        unlink_sqlite_db(db_path)
+        return
+    finally:
+        if conn is not None:
+            with contextlib.suppress(sqlite3.Error):
+                conn.close()
 
 
 def connect(db_path: Path, read_only: bool = False) -> sqlite3.Connection:

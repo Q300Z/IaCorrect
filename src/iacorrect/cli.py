@@ -23,7 +23,7 @@ from iacorrect.benchmark import run_benchmark
 from iacorrect.compare import run_comparison
 from iacorrect.completion import SHELLS, render_completion
 from iacorrect.config import Settings, WorkspaceConfig
-from iacorrect.db import connect
+from iacorrect.db import IndexLockedError, connect
 from iacorrect.embeddings import Embedder
 from iacorrect.indexer import get_stats, index_repository
 from iacorrect.memory_guard import MemoryGuard, MemoryLimitExceeded
@@ -58,12 +58,90 @@ def _install_signal_handlers() -> None:
         signal.signal(signal.SIGTERM, _on_term)
 
 
+def _force_utf8_stdio() -> None:
+    """Force UTF-8 on stdout/stderr so every consumer decodes accents correctly.
+
+    On Windows, piped output (agents, redirections) falls back to the legacy
+    code page (cp1252 on French Windows), mangling accented characters; PEP 528
+    ``reconfigure`` forces UTF-8 regardless of the console.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        with contextlib.suppress(AttributeError, ValueError, OSError):
+            # already detached or non-text stream
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
+def _suggest_existing_indexes(s: Settings) -> str:
+    """List existing *.db indexes near the target so a missing index is not a dead end.
+
+    Looks next to the target DB, in ``<repo>/.iacorrect`` and in the current
+    directory. Each candidate shows its size and, when readable, the repository
+    it was indexed for.
+    """
+    dirs: list[Path] = []
+    seen: set[Path] = set()
+    for candidate in (s.db_path.parent, s.repo_dir / ".iacorrect", Path.cwd() / ".iacorrect"):
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            continue
+        if resolved in seen or not resolved.is_dir():
+            continue
+        seen.add(resolved)
+        dirs.append(resolved)
+
+    entries: list[str] = []
+    total = 0
+    for directory in dirs:
+        try:
+            candidates = sorted(
+                directory.glob("*.db"), key=lambda p: p.stat().st_mtime, reverse=True
+            )
+        except OSError:
+            continue
+        for db_file in candidates:
+            total += 1
+            if len(entries) >= 8:
+                continue
+            try:
+                size_mb = db_file.stat().st_size / (1024 * 1024)
+            except OSError:
+                size_mb = 0.0
+            repo_hint = ""
+            try:
+                conn = connect(db_file, read_only=True)
+                try:
+                    row = conn.execute("SELECT value FROM meta WHERE key = 'repo_root'").fetchone()
+                finally:
+                    conn.close()
+                if row is not None:
+                    repo_hint = f" → dépôt : {row[0]}"
+            except (sqlite3.Error, OSError):
+                pass  # not a readable index: still list it, it may need --full
+            entries.append(f"    • {db_file} ({size_mb:.1f} Mo){repo_hint}")
+
+    if not total:
+        return ""
+    hidden = total - len(entries)
+    more = f"    … et {hidden} autre(s) base(s).\n" if hidden > 0 else ""
+    return (
+        f"  Index existants trouvés ({total}) :\n"
+        + "\n".join(entries)
+        + "\n"
+        + more
+        + "  Ciblez-en un avec --db <chemin> (ou --project s'il est déclaré dans le toml)."
+    )
+
+
 def _require_index(s: Settings) -> None:
     """Fail fast with an explicit, actionable message when the target index is missing."""
     if not s.db_path.is_file():
+        suggestions = _suggest_existing_indexes(s)
+        discovery = f"{suggestions}\n" if suggestions else ""
         raise IndexMissingError(
             f"Index introuvable : {s.db_path}\n"
-            "  Lancez l'indexation avant cette commande :\n"
+            + discovery
+            + "  Sinon, lancez l'indexation avant cette commande :\n"
             "    iacorrect index          (incrémentale)\n"
             "    iacorrect index --full   (complète)\n"
             "  Options --repo / --db / --config selon votre cible."
@@ -101,9 +179,10 @@ def _warn_index_repo_mismatch(s: Settings) -> None:
     if stored != target:
         print(
             f"[IaCorrect] ⚠ Index incohérent : construit pour « {stored} », "
-            f"mais la cible courante est « {target} ».\n"
-            "  Les résultats risquent de venir d'un autre dépôt. Réindexez la bonne cible "
-            "(iacorrect index --repo <chemin>) ou vérifiez --repo / --db / IACORRECT_DB_PATH.",
+            f"cible courante « {target} ».\n"
+            "  Les résultats risquent de venir d'un autre dépôt.\n"
+            f"  → Pour utiliser l'index existant, ajoutez : --repo {stored}\n"
+            f"  → Ou réindexez la cible courante : iacorrect index --repo {target}",
             file=sys.stderr,
         )
 
@@ -385,6 +464,7 @@ def main() -> None:
         stream=sys.stderr,
     )
     _install_signal_handlers()
+    _force_utf8_stdio()
 
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument(
@@ -486,6 +566,21 @@ def main() -> None:
 
     sub.add_parser("stats", parents=[common], help="Show index statistics")
 
+    p_query = sub.add_parser(
+        "query",
+        parents=[common],
+        help="Run a read-only SQL query against the index (structural enumeration)",
+    )
+    p_query.add_argument(
+        "--sql",
+        required=True,
+        help='SQL query (SELECT/WITH/PRAGMA/EXPLAIN only, ex. : --sql "SELECT name FROM symbols")',
+    )
+    p_query.add_argument("--json", action="store_true", help="Output rows as JSON")
+    p_query.add_argument(
+        "--max-rows", type=int, default=100, help="Max rows to display (0 = unlimited, default 100)"
+    )
+
     p_search = sub.add_parser("search", parents=[common], help="Run hybrid search")
     p_search.add_argument("query", help='Search query (ex. : "refresh token null overwrite")')
     p_search.add_argument(
@@ -571,7 +666,7 @@ def main() -> None:
 
     try:
         _validate_target_paths(args)
-        if args.command in ("index", "stats", "search", "analyze"):
+        if args.command in ("index", "stats", "search", "analyze", "query"):
             need_ws = bool(args.project or args.all_projects or args.with_deps)
             ws = _load_workspace(args.config, need_ws=need_ws)
         else:
@@ -597,7 +692,7 @@ def main() -> None:
         hint = _interrupt_hint(args.command)
         print(f"\n[IaCorrect] Interrompu par l'utilisateur (Ctrl+C).\n{hint}", file=sys.stderr)
         sys.exit(130)
-    except CliError as exc:
+    except (CliError, IndexLockedError) as exc:
         print(f"\n[IaCorrect] {exc}", file=sys.stderr)
         sys.exit(1)
     except sqlite3.DatabaseError as exc:
@@ -628,6 +723,16 @@ def _warn_db_env_ignored(args: argparse.Namespace) -> None:
             "  Utilisez db_path par projet dans iacorrect.toml, ou --db pour un projet unique.",
             file=sys.stderr,
         )
+
+
+def _format_cell(value: object) -> str:
+    """Render a query result cell as display text (NULL-aware, truncated, single-line)."""
+    if value is None:
+        return "NULL"
+    text = " ".join(str(value).split())
+    if len(text) > 80:
+        text = text[:77] + "…"
+    return text
 
 
 def _dispatch(
@@ -734,6 +839,70 @@ def _dispatch(
                 print(json.dumps(get_stats(conn), indent=2, ensure_ascii=False))
             finally:
                 conn.close()
+
+    elif args.command == "query":
+        s = _resolve_settings(ws, args.project, args.repo, args.db)
+        _warn_index_repo_mismatch(s)
+        sql = args.sql.strip()
+        if not sql:
+            raise CliError("--sql : requête SQL vide.")
+        first_word = sql.lstrip("(\t ").split(None, 1)[0].upper().rstrip(";")
+        if first_word not in {"SELECT", "WITH", "PRAGMA", "EXPLAIN"}:
+            raise CliError(
+                "Requête non autorisée : la console query est en lecture seule "
+                "(SELECT, WITH, PRAGMA, EXPLAIN uniquement)."
+            )
+        conn = _open_readonly(s)
+        try:
+            try:
+                cur = conn.execute(sql)
+            except sqlite3.Error as exc:
+                raise CliError(
+                    f"Requête SQL en échec : {exc}\n  Vérifiez la syntaxe et les noms "
+                    "de tables/colonnes (PRAGMA table_info(<table>) pour explorer le schéma)."
+                ) from exc
+            columns = [d[0] for d in cur.description] if cur.description else []
+            rows = cur.fetchall() if columns else []
+            truncated = bool(args.max_rows) and len(rows) > args.max_rows
+            if truncated:
+                rows = rows[: args.max_rows]
+            if args.json:
+                print(
+                    json.dumps(
+                        {
+                            "columns": columns,
+                            "rows": [dict(zip(columns, row, strict=False)) for row in rows],
+                            "truncated": truncated,
+                        },
+                        indent=2,
+                        ensure_ascii=False,
+                        default=str,
+                    )
+                )
+                return
+            if not columns:
+                print("(aucune colonne retournée)")
+                return
+            rendered = [[_format_cell(value) for value in row] for row in rows]
+            widths = [
+                max(len(columns[i]), *(len(row[i]) for row in rendered))
+                if rendered
+                else len(columns[i])
+                for i in range(len(columns))
+            ]
+            header = "  ".join(col.ljust(widths[i]) for i, col in enumerate(columns))
+            print(header)
+            print("  ".join("-" * w for w in widths))
+            for row in rendered:
+                print("  ".join(cell.ljust(widths[i]) for i, cell in enumerate(row)))
+            if truncated:
+                print(
+                    f"… ({args.max_rows} lignes affichées sur un total supérieur ; "
+                    "--max-rows 0 pour tout voir, --json pour un export complet)",
+                    file=sys.stderr,
+                )
+        finally:
+            conn.close()
 
     elif args.command == "search":
         s = _apply_memory_overrides(_resolve_settings(ws, args.project, args.repo, args.db), args)
