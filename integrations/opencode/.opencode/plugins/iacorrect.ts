@@ -308,6 +308,37 @@ export default Plugin.define({
       });
 
       editor.add({
+        name: "iacorrect_query",
+        description:
+          "Run a read-only SQL query against the IaCorrect index for structural/enumeration questions (e.g. fields of a type, classes extending X, schema exploration via PRAGMA table_info). For locating patterns prefer iacorrect_search.",
+        input: {
+          type: "object",
+          properties: {
+            sql: {
+              type: "string",
+              minLength: 1,
+              description: "Read-only SQL statement (SELECT/WITH/PRAGMA/EXPLAIN only)",
+            },
+            project: { type: "string", description: "Project name from iacorrect.toml" },
+            json: { type: "boolean", description: "Return {columns, rows, truncated} as JSON" },
+            max_rows: { type: "integer", minimum: 0, description: "Max rows to display (0 = unlimited, default 100)" },
+          },
+          required: ["sql"],
+        },
+        async execute(input, context) {
+          const args = input as AnyArgs;
+          const rejected = rejectUnknownKeys(args, "query", ["sql", "project", "json", "max_rows"]);
+          if (rejected) return { content: rejected };
+          const root = resolveRoot(context);
+          const cmd = ["query", "--sql", args.sql as string];
+          if (args.json) cmd.push("--json");
+          if (args.max_rows !== undefined) cmd.push("--max-rows", String(args.max_rows));
+          cmd.push(...defaultScopeArgs(root, args.project as string | undefined));
+          return { content: await runIaCorrect(root, cmd) };
+        },
+      });
+
+      editor.add({
         name: "iacorrect_stats",
         description: "Inspect IaCorrect SQLite index statistics.",
         input: {

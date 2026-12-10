@@ -10,9 +10,9 @@ compatibility: opencode >= 1.0.0
 # IaCorrect Skill
 
 IaCorrect indexes a repository (Git, SVN, or plain directory) into a SQLite database
-(FTS5 + sqlite-vec + type/co-change graph) and exposes 5 tools:
+(FTS5 + sqlite-vec + type/co-change graph) and exposes 6 tools:
 `iacorrect_stats`, `iacorrect_bootstrap`, `iacorrect_search`, `iacorrect_analyze`,
-`iacorrect_index`.
+`iacorrect_index`, `iacorrect_query`.
 
 ## Workflow
 
@@ -28,6 +28,21 @@ IaCorrect indexes a repository (Git, SVN, or plain directory) into a SQLite data
 3. **Incremental Maintenance**:
    - After editing code or pulling commits, run `iacorrect_index` (or `/iacorrect-index`)
      to refresh the SQLite index incrementally.
+   - `iacorrect_search` also refreshes the index automatically before searching
+     (freshness gate); hits whose file changed since the last index pass are tagged
+     `stale` — re-read those files before citing them.
+
+## Locating vs enumerating
+
+- **Locate a pattern** (« où est ce pattern ? »): `iacorrect_search` / `iacorrect_analyze`
+  return ranked candidates. Default scores are RRF fusion scores (~0.02–0.05 for top
+  hits); the calibrated 0.45 threshold applies to cosine similarity (`min_sim`), not to
+  RRF — never compare the two.
+- **Enumerate exhaustively** (« liste tout »): use `iacorrect_query` for structural
+  questions answered by the index itself — fields of a type, classes extending/implementing
+  X, files importing a symbol, schema exploration (`PRAGMA table_info(...)`). It is
+  read-only SQL (SELECT/WITH/PRAGMA/EXPLAIN). For raw exhaustive listing, follow up with
+  grep on the files the index points to.
 
 ## Search discipline (anti-hallucination)
 

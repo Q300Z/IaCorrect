@@ -75,6 +75,7 @@ Consultez les guides détaillés en français :
 
 - **[docs/USAGE.md](docs/USAGE.md)** : workflow quotidien, recherche hybride, analyse de tickets, multi-projets, intégrations et vérification qualité.
 - **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)** : installation, Ollama local / Podman ROCm & CUDA, cron SVN/Git, multi-projets, conseils legacy CP1252 / JSP / XML / SQL.
+- **[docs/SCHEMA.md](docs/SCHEMA.md)** : référence détaillée du schéma SQLite (tables, FTS5, vec0, métadonnées, valeurs énumérées) et requêtes d'exploration via `iacorrect query`.
 
 ---
 
@@ -171,10 +172,11 @@ IaCorrect peut être branché directement dans vos agents de code :
 # Résumés métier équilibrés sur tous les modules via LLM
 .venv/bin/iacorrect index --summarize --max-summaries 60
 
-# Statistiques, recherche, analyse d'issue, benchmark, comparatif A/B
+# Statistiques, recherche, analyse d'issue, requêtes structurelles, benchmark, comparatif A/B
 .venv/bin/iacorrect stats
 .venv/bin/iacorrect search "refresh_token null overwrite" --mode hybrid_graph --top 10
 .venv/bin/iacorrect analyze "Votre ticket..."
+.venv/bin/iacorrect query --sql "SELECT relation, target_type FROM type_relations WHERE target_type = 'User'"
 .venv/bin/iacorrect benchmark --limit 40
 .venv/bin/iacorrect compare --max-turns 12
 
@@ -182,7 +184,7 @@ IaCorrect peut être branché directement dans vos agents de code :
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 
-# Suite de tests unitaires et E2E (64 tests)
+# Suite de tests unitaires et E2E (150 tests)
 .venv/bin/python -m unittest discover -s tests -v
 ```
 

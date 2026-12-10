@@ -6,6 +6,20 @@ des REX réels (benchmarks + usage bureau Windows/Eclipse) et maintenir repo,
 docs et intégrations OpenCode synchronisés.
 
 ## Décisions prises & contraintes
+- **RÈGLE PERMANENTE — docs + intégrations à jour dans le même commit** (demandé
+  2026-12-10). Tout changement de CLI (commande, option, comportement, message), de
+  schéma ou de config entraîne :
+  1. **Docs** : `README.md` (liste commandes, liens docs, **compte de tests**),
+     `docs/USAGE.md`, `docs/CONFIGURATION.md`, `docs/SCHEMA.md` (schéma), `NOTES.md`.
+  2. **Intégration OpenCode** : `integrations/opencode/.opencode/` →
+     `plugins/iacorrect.ts` (outil + listes `rejectUnknownKeys`), `skills/iacorrect/`
+     (SKILL.md + `references/parameters.md` + `references/troubleshooting.md`).
+     Puis **resynchroniser les copies globales** : `~/.config/opencode/plugins/`,
+     `~/.config/opencode/lib/`, `~/.config/opencode/skills/iacorrect/`.
+  3. **Intégration Antigravity** : `integrations/antigravity/iacorrect/` →
+     `plugin.json` (prompts), `rules/AGENTS.md`, `skills/*/SKILL.md`, `README.md`.
+     Puis **resynchroniser la copie globale** : `~/.gemini/config/plugins/iacorrect/`.
+  4. Vérifier par `diff -q`/`diff -rq` repo ↔ copies globales avant de committer.
 - Un seul sous-agent à la fois (GPU unique) ; jamais en parallèle.
 - Projets benchmark : lecture seule ; bases isolées dans `/tmp/opencode/iacorrect_bench/`.
 - Anti-hallucination : vérifier toute affirmation par sed/grep avant de l'énoncer.
@@ -603,5 +617,66 @@ Diagnostic : `search` ouvrait la DB en lecture seule sans contrôle de fraîcheu
   mismatch → suggestion `--repo` copiable.
 
 ### Reste à faire
-- **Push** des commits `5899468` (garde fraîcheur) + celui-ci (bloqué passphrase SSH, cf. plus haut).
+- ~~Push des commits `5899468` + pack~~ → **FAIT** (clé déverrouillée entre-temps,
+  `963b909..0fe7d68` poussé, `main...origin/main` synchrone).
 - Antivirus Windows : si WinError 32 réapparaît malgré le reset sur place, exclure `.iacorrect/*.db`.
+
+## Session 2026-12-10 (3) — Doc schéma base + résynchronisation docs/intégrations
+
+### Demande utilisateur
+1. « Toujours maintenir la documentation à jour, ainsi que les intégrations OpenCode
+   et Antigravity » → règle permanente insérée en tête de « Décisions prises &
+   contraintes » (checklist docs + 2 intégrations + copies globales + diff de vérif).
+2. Documentation détaillée du schéma de base de données → **`docs/SCHEMA.md`** créé.
+3. Note NOTES pour ne pas oublier la règle → faite (ci-dessus).
+
+### docs/SCHEMA.md (nouveau, ~250 lignes)
+Tout vérifié contre le code avant rédaction (pas d'hallucination) :
+- Versionnage : `SCHEMA_VERSION = 2`, `PRAGMA user_version`, `_MIGRATIONS` (v1 baseline,
+  v2 = `files.extractor_version`, lignes NULL → ré-extraction).
+- Tables relationnelles : `meta` (6 clés écrites par l'indexeur : last_indexed_commit,
+  repo_root, repo_identity, embedding_model, embedding_dim, last_dirty_paths),
+  `files`, `symbols`, `file_imports`, `type_relations`, `ui_strings`, `co_changes`.
+- FTS5 : `fts_symbols` (avec colonne `tokens` = identifiants découpés), `fts_files`,
+  `fts_ui`.
+- vec0 : `vec_item_map` (item_type symbol/file_summary, content_hash → réutilisation),
+  `vec_symbols`/`vec_summaries` (cosine, dim figée).
+- Énumérations vérifiées par grep : `file_role` (code/test/doc/config — le rôle `test`
+  vient de `extractors/base.py:159`), `symbol_type` (21 valeurs), `relation`
+  (extends/implements/uses_type), `item_type`.
+- Comment le moteur exploite le schéma (canaux RRF, filtrage rôles, garde de fraîcheur)
+  + exemples `query` d'exploration.
+- Cross-liens : README (liste docs) + USAGE (intro).
+
+### Intégration OpenCode — outil `iacorrect_query`
+- `plugins/iacorrect.ts` : 6e outil `iacorrect_query` (params `sql` requis, `project`,
+  `json`, `max_rows` ; `rejectUnknownKeys` sur la liste complète ; schéma ouvert).
+- Skill : SKILL.md → « 6 tools » + section « Locating vs enumerating » + note garde de
+  fraîcheur ; `parameters.md` → section iacorrect_query + précision RRF vs cosinus sur
+  `min_sim` + note rebuild sur place ; `troubleshooting.md` → nouvelles sections
+  (WinError 32, toml vide, accents garbés, découverte index, hint --repo) + « Low
+  relevance » enrichi (RRF ≠ cosinus, query pour énumérer).
+
+### Intégration Antigravity — skill `iacorrect-query`
+- Nouveau `skills/iacorrect-query/SKILL.md` (motifs SQL, PRAGMA table_info, --json,
+  contraintes lecture seule).
+- `rules/AGENTS.md` : règle « Query for Enumeration » + note fraîcheur/stale.
+- `skills/iacorrect-index` : note `--full` sur place + WinError 32 ;
+  `skills/iacorrect-search` : garde fraîcheur, stale, RRF vs cosinus, orientation vs
+  énumération.
+- `README.md` (liste skills) + `plugin.json` (prompt suggéré query) mis à jour.
+
+### Resynchronisation des copies globales (diff -q/-rq vérifiés)
+- OpenCode : `~/.config/opencode/plugins/iacorrect.ts`, `lib/iacorrect-runner.ts`,
+  `skills/iacorrect/` (recopié intégralement).
+- Antigravity : `~/.gemini/config/plugins/iacorrect/` (recopié intégralement, 5 skills).
+- Le runtime OpenCode a chargé le nouveau plugin (outil `iacorrect_query` visible).
+
+### README racine
+- Lien `docs/SCHEMA.md` dans la liste des guides ; commande `query` ajoutée à la liste
+  CLI ; compte de tests 64 → 150.
+
+### Reste à faire
+- ~~Commit de ce lot~~ → **FAIT** (`8468927`, 16 fichiers). **Push à faire** : agent SSH
+  vide de nouveau (« The agent has no identities ») → `ssh-add ~/.ssh/id_rsa` puis
+  `git push`, ou push manuel.

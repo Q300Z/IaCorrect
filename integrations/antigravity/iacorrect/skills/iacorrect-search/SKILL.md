@@ -19,3 +19,11 @@ Use this skill to locate relevant files, classes, and symbols in a workspace ind
    - `--project <name> --with-deps` (always include `--with-deps` when `iacorrect.toml` links related projects via `depends_on`, even across different disks) or `--all`.
    - `--include-tests` when test files are relevant.
 4. Read only the top-ranked files returned by `iacorrect search` instead of scanning the repository broadly.
+5. Notes:
+   - Search refreshes the index automatically before searching (freshness gate); hits
+     whose file changed since the last index pass are tagged `stale` — re-read them
+     before citing.
+   - The default score is an RRF fusion score (top hits typically 0.02–0.05); the
+     calibrated 0.45 threshold applies to cosine similarity (`--min-sim`), not to RRF.
+   - Search orients (« où est ce pattern ? »); for exhaustive enumeration use
+     `iacorrect query` (read-only SQL, skill `iacorrect-query`) or grep.

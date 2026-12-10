@@ -5,11 +5,12 @@ always names the cause and the fix. The most common cases:
 
 ## Index not found
 
-Message: `Index introuvable : <path>` followed by `Lancez l'indexation avant cette
-commande`.
+Message: `Index introuvable : <path>` followed by a list of existing `*.db` indexes
+(found in `.iacorrect/` of the target, repo and cwd, sorted by most recent, with size
+and indexed repo) and the fix options.
 
-Fix: call `iacorrect_bootstrap` (first setup) or `iacorrect_index` (refresh), or run
-`iacorrect index` from a terminal. No silent fallback exists.
+Fix: point `--db` at one of the listed indexes (or `iacorrect_bootstrap` /
+`iacorrect_index` to create one). No silent fallback exists.
 
 ## Binary not found
 
@@ -28,7 +29,9 @@ home directory). Symptoms: `Répertoire du fichier index introuvable`, or a warn
 
 Fix: set `IACORRECT_ROOT=<project root>` when starting OpenCode (honored by both the
 plugin and the CLI), or run the `iacorrect` CLI directly from the project root. The
-error is explicit — never treat results from a mismatched index as valid.
+error is explicit — never treat results from a mismatched index as valid. The warning
+also prints a copyable fix: `→ Pour utiliser l'index existant, ajoutez : --repo <dépôt
+stocké>` (or reindex the current target with `iacorrect index --repo <cible>`).
 
 ## Unknown project
 
@@ -40,7 +43,52 @@ Fix: check the `[projects.*]` names in `iacorrect.toml`, or drop `project`.
 
 Message: `Erreur SQLite : ... Index manquant, illisible ou verrouillé.`
 
-Fix: rebuild with `iacorrect_index` (`full: true` for a full reindex).
+Fix: rebuild with `iacorrect_index` (`full: true` for a full reindex). Full rebuilds
+now empty and rebuild the tables **in place** (no file deletion), so they survive
+Windows file locks: a concurrent process holding the DB makes SQLite honour
+`busy_timeout` (10 s) instead of failing.
+
+## File locked on Windows (WinError 32)
+
+Message: `PermissionError [WinError 32]` / `IndexLockedError` naming the DB path,
+with probable causes and actions (no traceback).
+
+Cause: another process (a concurrent `iacorrect`, an IDE/Eclipse indexer, an
+antivirus scan) holds the `.db` file open; Windows does not allow deleting a file
+another handle has open.
+
+Fix: close the competing process and retry, or exclude `.iacorrect/*.db` from the
+antivirus. Retries (3× with backoff) already absorbed transient locks.
+
+## Empty iacorrect.toml
+
+Warning: `⚠ Fichier de configuration vide : <path>` — a TOML that parses to `{}`
+(e.g. a 1-byte placeholder file) defines no projects; `--project` will fail and
+`--all` lists nothing.
+
+Fix: add `[projects.<name>]` entries (see `docs/CONFIGURATION.md`), or pass
+`--repo`/`--db` directly without a config file.
+
+## Garbled accents in console output (Windows)
+
+Fixed since the robustness pack: the CLI forces UTF-8 on stdout/stderr at startup
+(PEP 528), including when launched through a pipe by an agent, and the OpenCode
+runner exports `PYTHONIOENCODING=utf-8`. If you still see `Ã©`-style mojibake, it
+comes from the *terminal's* code page (e.g. `chcp 437`), not from IaCorrect.
+
+## Low relevance
+
+A warning appears when every hit is below the calibrated threshold (vector similarity
+0.45 without lexical evidence) — the query is probably out of scope for this index.
+
+Note the two metrics: the score displayed by default is an **RRF** fusion score
+(top hits typically 0.02–0.05); the 0.45 threshold applies to **cosine similarity**
+(`min_sim`). Do not compare the two. For exhaustive enumeration (« liste tout »),
+`iacorrect_query` (structural SQL on the index) or grep are the right tools — search
+is for orientation.
+
+Fix: rephrase the query, or pass `min_sim` (e.g. `0.45`) to filter such hits explicitly.
+Do not cite low-similarity hits as verified answers.
 
 ## LLM unreachable
 
@@ -58,14 +106,6 @@ Message: `iacorrect_<tool> : paramètre(s) inconnu(s) : <keys>. Paramètres acce
 This is intentional: tool schemas stay open so unknown keys are rejected loudly instead
 of being silently stripped by OpenCode. Fix the parameter name using
 `references/parameters.md`.
-
-## Low relevance
-
-A warning appears when every hit is below the calibrated threshold (vector similarity
-0.45 without lexical evidence) — the query is probably out of scope for this index.
-
-Fix: rephrase the query, or pass `min_sim` (e.g. `0.45`) to filter such hits explicitly.
-Do not cite low-similarity hits as verified answers.
 
 ## IACORRECT_DB_PATH ignored
 

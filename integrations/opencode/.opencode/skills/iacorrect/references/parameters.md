@@ -35,7 +35,7 @@ Behaviour:
 | `top` | integer 1–50 | Plugin default 10. |
 | `with_deps` | boolean | **Ignored unless `project` is set.** |
 | `include_tests` | boolean | Include test files. |
-| `min_sim` | number 0–1 | Drop hits without lexical (FTS) evidence whose vector similarity is below the threshold. Calibrated warning threshold: **0.45** (below it, hits are usually out-of-scope noise). |
+| `min_sim` | number 0–1 | Drop hits without lexical (FTS) evidence whose vector similarity is below the threshold. Calibrated warning threshold: **0.45** (below it, hits are usually out-of-scope noise). Note: this threshold applies to cosine similarity, **not** to the displayed RRF score (top hits are typically 0.02–0.05). |
 
 ## iacorrect_analyze
 
@@ -59,7 +59,24 @@ Runs 2-pass retrieval plus bounded LLM tool turns end-to-end.
 | `summarize` | boolean | Also generate LLM summaries (auto-confirmed with `-y`). |
 | `max_summaries` | integer 1–500 | Plugin default 20 when `summarize` is set. |
 
-Incremental by default: only changed files are re-indexed.
+Incremental by default: only changed files are re-indexed. `full: true` now empties and
+rebuilds the tables **in place** (no file deletion), so it survives Windows file locks
+(WinError 32) — a concurrent process holding the DB makes SQLite honour `busy_timeout`
+instead of failing an unlink.
+
+## iacorrect_query
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `sql` | string (required) | Read-only SQL statement. Only `SELECT`, `WITH`, `PRAGMA`, `EXPLAIN` are accepted (the connection runs in `mode=ro` — writes are impossible). |
+| `project` | string | Project name from `iacorrect.toml`. |
+| `json` | boolean | Return `{columns, rows, truncated}` as JSON instead of a text table. |
+| `max_rows` | integer ≥0 | Max rows displayed (0 = unlimited, default 100). |
+
+Use for **structural/enumeration** questions the index can answer directly: fields of a
+type, classes extending/implementing X, files importing a symbol, schema exploration
+(`PRAGMA table_info(<table>)`). For locating patterns prefer `iacorrect_search`.
+Full schema reference: `docs/SCHEMA.md` in the IaCorrect repository.
 
 ## Scoping & binary resolution (runner)
 

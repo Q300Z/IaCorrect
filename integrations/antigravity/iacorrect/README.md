@@ -9,7 +9,7 @@ Integrates [IaCorrect](https://github.com/Q300Z/IaCorrect) codebase intelligence
 - `scripts/session_status.sh` — Detects `iacorrect.toml` or `data/*.db` and injects a session hint.
 - `scripts/post_edit_reindex.sh` — Runs incremental `iacorrect index` after file edits when enabled.
 - `rules/AGENTS.md` — Instructs the agent to prefer `iacorrect search` / `iacorrect analyze` over broad recursive greps.
-- `skills/` — `iacorrect-bootstrap`, `iacorrect-search`, `iacorrect-analyze`, and `iacorrect-index` skills.
+- `skills/` — `iacorrect-bootstrap`, `iacorrect-search`, `iacorrect-analyze`, `iacorrect-index`, and `iacorrect-query` (read-only SQL console for structural/enumeration questions) skills.
 
 ## Validation & Installation
 

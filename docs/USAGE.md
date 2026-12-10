@@ -3,6 +3,7 @@
 Ce guide pratique présente l'utilisation quotidienne d'**IaCorrect** en ligne de commande et son intégration dans **OpenCode** et **Antigravity CLI**.
 
 > Pour l'installation initiale, la configuration d'Ollama / `llama-server` et le paramétrage de `iacorrect.toml`, consultez [CONFIGURATION.md](CONFIGURATION.md).
+> Pour le détail complet du schéma SQLite (tables, FTS5, vec0, valeurs énumérées), consultez [SCHEMA.md](SCHEMA.md).
 
 ---
 

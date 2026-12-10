@@ -4,7 +4,7 @@ Portable OpenCode plugin, slash commands, and skill for [`iacorrect`](https://gi
 
 ## Contents
 
-- `.opencode/plugins/iacorrect.ts` — OpenCode v2 plugin (`@opencode/plugin`) : enregistre les 5 outils `iacorrect_bootstrap`, `iacorrect_search`, `iacorrect_analyze`, `iacorrect_index` et `iacorrect_stats`, et injecte automatiquement les règles IaCorrect « Auto-Bootstrap & Search First » dans les agents OpenCode.
+- `.opencode/plugins/iacorrect.ts` — OpenCode v2 plugin (`@opencode/plugin`) : enregistre les 6 outils `iacorrect_bootstrap`, `iacorrect_search`, `iacorrect_analyze`, `iacorrect_index`, `iacorrect_stats` et `iacorrect_query`, et injecte automatiquement les règles IaCorrect « Auto-Bootstrap & Search First » dans les agents OpenCode.
 - `.opencode/lib/iacorrect-runner.ts` — Shared CLI binary and workspace scope resolver (Windows : `.venv/Scripts/iacorrect.exe`).
 - `.opencode/commands/iacorrect-search.md` — `/iacorrect-search` command.
 - `.opencode/commands/iacorrect-analyze.md` — `/iacorrect-analyze` command.
@@ -62,6 +62,7 @@ cd ~/.config/opencode && bun install
 - `/iacorrect-search authentication token refresh`
 - `/iacorrect-analyze NPE in OrderService.checkout when cart is empty`
 - `/iacorrect-index --project backend`
+- `/iacorrect-query tous les champs de la classe OrderService`
 
 ### Tool Calls
 
@@ -71,4 +72,5 @@ iacorrect_search(query="OrderService.checkout", mode="hybrid_graph", top=10)
 iacorrect_analyze(issue="Duplicate invoice generated on retry", project="billing", top=12)
 iacorrect_index(project="billing", with_deps=true)
 iacorrect_stats(project="billing")
+iacorrect_query(sql="SELECT relation, target_type FROM type_relations WHERE target_type = 'OrderService'", project="billing", json=true)
 ```

@@ -20,5 +20,8 @@ Use this skill to initialize, incrementally update, or inspect the IaCorrect cod
    ```
 4. Useful options:
    - `--all` to index all workspace projects defined in `iacorrect.toml`.
-   - `--full` to rebuild the index from scratch.
+   - `--full` to rebuild the index from scratch. Full rebuilds empty and rebuild the
+     tables **in place** (no file deletion), so they survive Windows file locks
+     (WinError 32); if a concurrent process still holds the DB, the error names the
+     cause and the fix (close it, or exclude `.iacorrect/*.db` from the antivirus).
    - `--summarize` to generate LLM summaries for unsummarized classes.

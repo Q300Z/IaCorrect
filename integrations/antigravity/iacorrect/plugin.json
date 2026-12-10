@@ -10,6 +10,7 @@
   "suggestedPrompts": [
     "Recherche dans l'index IaCorrect les fichiers et classes liés à l'authentification.",
     "Analyse ce bug avec iacorrect analyze avant de proposer un correctif.",
+    "Liste avec iacorrect query tous les champs et méthodes de cette classe (requête SQL lecture seule sur l'index).",
     "Vérifie l'état de l'index IaCorrect du workspace et mets-le à jour si nécessaire."
   ]
 }
