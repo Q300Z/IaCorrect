@@ -76,7 +76,9 @@ instead of failing an unlink.
 Use for **structural/enumeration** questions the index can answer directly: fields of a
 type, classes extending/implementing X, files importing a symbol, schema exploration
 (`PRAGMA table_info(<table>)`). For locating patterns prefer `iacorrect_search`.
-Full schema reference: `docs/SCHEMA.md` in the IaCorrect repository.
+Discover the live schema first (`PRAGMA table_info(<table>)` or `SELECT sql FROM
+sqlite_master WHERE sql IS NOT NULL`) — it always reflects the real index. A deeper
+reference is `docs/SCHEMA.md` in the IaCorrect repository, when that repo is checked out.
 
 ## Scoping & binary resolution (runner)
 

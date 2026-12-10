@@ -66,7 +66,8 @@ Warning: `⚠ Fichier de configuration vide : <path>` — a TOML that parses to 
 (e.g. a 1-byte placeholder file) defines no projects; `--project` will fail and
 `--all` lists nothing.
 
-Fix: add `[projects.<name>]` entries (see `docs/CONFIGURATION.md`), or pass
+Fix: add `[projects.<name>]` entries (see `docs/CONFIGURATION.md` in the IaCorrect
+repository, when checked out), or pass
 `--repo`/`--db` directly without a config file.
 
 ## Garbled accents in console output (Windows)

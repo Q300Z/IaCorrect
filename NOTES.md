@@ -726,3 +726,37 @@ erreurs→self-service ; la batterie prouve que chaque marche est effective sur 
 
 ### Reste à faire
 - Commit + push du lot (docs corrigées + cette note). Push toujours bloqué SSH.
+
+## Session 2026-12-10 (5) — Blocage query prouvé + réorientation docs→PRAGMA dans les intégrations
+
+### Question utilisateur (2 volets)
+1. Les INSERT (et toute commande altérante) sont-ils bloqués comme les DELETE ?
+2. `docs/` n'est-il pas embarqué dans les intégrations OpenCode/Antigravity ?
+
+### Blocage query — prouvé en direct (allowlist + 3 couches)
+`cli.py:849` : allowlist au 1er mot-clé (`SELECT`/`WITH`/`PRAGMA`/`EXPLAIN` uniquement),
+refus **avant** ouverture de connexion. Testé sur l'index réel :
+- `INSERT`/`UPDATE`/`DELETE`/`DROP`/`ALTER`/`CREATE`/`ATTACH` → tous refusés.
+- Multi-statement `SELECT 1; DELETE…` → refusé par sqlite3 (« one statement at a time »).
+- Couche 2 : connexion `read_only=True` (`_open_readonly`→`connect(read_only=True)`).
+- Nuance honnête : `PRAGMA` autorisé (pour `table_info`) ; `PRAGMA writable_schema=ON`
+  ne lève pas d'erreur mais est **inoffensif** (1 statement/appel + connexion neuve RO →
+  rien ne persiste). Seul keyword « sensible » de la liste ; pas une faille.
+
+### Trouvé par l'utilisateur : docs/ non embarqué → lien mort
+Les 2 intégrations pointaient « full reference : `docs/SCHEMA.md` in the IaCorrect
+repository » — **lien mort** dès que l'agent travaille sur un projet sans le dépôt coché.
+Arbitrage utilisateur : **réorienter vers PRAGMA** (mécanisme live = source de vérité,
+zéro dérive) ; `docs/*.md` relégué en référence approfondie « si dépôt coché ».
+
+### Fichiers modifiés (4 pointeurs morts) + copies globales resync (diff OK)
+- `integrations/opencode/.opencode/skills/iacorrect/references/parameters.md`
+- `integrations/opencode/.opencode/skills/iacorrect/references/troubleshooting.md`
+- `integrations/opencode/.opencode/commands/iacorrect-query.md`
+- `integrations/antigravity/iacorrect/skills/iacorrect-query/SKILL.md`
+- Copies globales resync : `~/.config/opencode/{skills,commands}` + `~/.gemini/.../iacorrect`
+  → `diff -rq` aligné (seules divergences attendues : `blender-mcp` sans rapport + `note.md`).
+- README racine : liens `docs/` **valides** (vivent dans le dépôt) → non touchés.
+
+### Reste à faire
+- Commit + push. Push toujours bloqué SSH (agent vide) → `ssh-add ~/.ssh/id_rsa`.

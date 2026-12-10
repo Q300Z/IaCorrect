@@ -29,6 +29,8 @@ orients; query enumerates.
 
 - Read-only: only `SELECT`, `WITH`, `PRAGMA`, `EXPLAIN` are accepted (connection opens
   in `mode=ro`); write statements are rejected with an explicit error.
-- The full schema reference lives in `docs/SCHEMA.md` of the IaCorrect repository.
+- Discover the live schema first with `PRAGMA table_info(<table>)` or
+  `SELECT sql FROM sqlite_master` — it always reflects the real index. `docs/SCHEMA.md`
+  (in the IaCorrect repository, when checked out) is a deeper reference.
 - If the query is about locating a pattern rather than enumerating, use
   `iacorrect search` instead.
