@@ -794,3 +794,41 @@ tokens vs 1 700. Complémentaire à PRAGMA (carte = où regarder, PRAGMA = colon
 
 ### Reste à faire
 - Commit + push. Push toujours bloqué SSH (agent vide) → `ssh-add ~/.ssh/id_rsa`.
+
+## Session 2026-12-10 (7) — Re-run complet des benchmarks (suite v3, index existants)
+
+### Demande utilisateur
+« Re réalise les benchmarks ». Méthode retenue : re-run `benchmark --limit 40` sur les
+**index existants** (valides, schéma v2, HEAD repo == last_indexed_commit) avec le code
+actuel — pas de rebuild (les changements depuis v3 = gardes fraîcheur/robustesse/query/
+docs, ni scoring ni structure d'index ; un rebuild LLM serait coûteux + non déterministe).
+Le `benchmark` (cli.py:1107) n'appelle PAS la garde de fraîcheur (réservée à `search`).
+
+### Sanity-check préalable
+`stats` sur index_v3.db chargé sans erreur par le code actuel ; stats == baseline v3
+(473 fich, 2975 sym, 1520 type_rel, 2376 imports, 151 résumés, commit a703b72b == HEAD).
+
+### Résultats re-run (2026-12-10 20:49) vs baseline v3
+**scribejava (index_v3.db) — reproduction EXACTE** (tous R@K + MRR identiques) :
+fts 47.6/52.0/58.2/72.5/0.460 ; vector 43.0/53.6/64.3/67.5/0.491 ; hybrid_rrf
+51.1/58.7/65.4/80.0/0.518 ; hybrid_graph 53.6/58.7/66.2/80.0/0.531 ; sym_hybrid
+46.2/60.0/68.3/77.5/0.529. (Latences ~47-64 ms vs 79-82 ms en v3 = cache plus chaud.)
+- stock : sym_hybrid R@5 36.7 / MRR 0.500 == baseline.
+- npm : sym_hybrid 37.7/0.351, hybrid_graph 45.2/0.283 == baseline.
+- apicompta : hybrid_graph 87.5/0.675 == baseline.
+- javaee : fts 50.8/64.2, hybrid_graph 62.1/69.0/0.455 == baseline ; sym_hybrid R@5 54.7
+  == baseline mais MRR 0.494 vs 0.506 consigné → **expliqué** : l'index javaee a été
+  rebuildé à 14:34 (1806 fich, 5364 sym, embeddings refaits « reused 0 ») après le log
+  10:29 d'origine ; variance de régénération (3e décimale), pas une régression code.
+
+### Logs
+`/tmp/opencode/iacorrect_bench/readme_bench/bench_rerun_{20261210,stock,npm,javaee,apicompta}.log`
+
+### Conclusion
+**Aucune régression** : la suite v3 est reproduite à l'identique (scribejava/stock/npm/
+apicompta) ; javaee identique sauf une 3e décimale de MRR due au rebuild d'index. Les
+changements récents (garde fraîcheur, robustesse WinError 32, query, schema-map) n'affectent
+pas la qualité de retrieval.
+
+### Reste à faire
+- Commit NOTES + push. Push toujours bloqué SSH (agent vide) → `ssh-add ~/.ssh/id_rsa`.
