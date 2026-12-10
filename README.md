@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Outil modulaire d’intelligence de codebase : indexation incrémentale multi-langages (**Git & SVN**), recherche hybride (**SQLite FTS5 + `sqlite-vec` + graphe de types**), analyse d’issues en 2 passes avec outils bornés, et mesure de **Recall@K** sans fuite sur `co_changes`.
+Outil modulaire d’intelligence de codebase : indexation incrémentale multi-langages (**Git & SVN**), recherche hybride (**SQLite FTS5 + `sqlite-vec` + graphe de types**), analyse d’issues en 2 passes avec outils bornés, et mesure de **Recall@K / Precision@K** sans fuite sur `co_changes`.
 
 Conçu pour fonctionner 100 % en local avec **Ollama** (ou `llama-server`) et des embeddings CPU (`fastembed`).
 
@@ -217,19 +217,21 @@ déclarés dans `iacorrect.toml`** (`--project`, lit la section `[projects.*]`).
 
 ## Benchmarks vérifiés (`scribejava`)
 
-### Recall@K (40 commits historiques, `co_changes` sans fuite)
+### Recall@K & Precision@K (40 commits historiques, `co_changes` sans fuite)
 
 Index (HEAD `a703b72b`, reconstruit après les correctifs d'extracteurs et la migration `EXTRACTOR_VERSION`) : 473 fichiers (228 code, 172 test, 51 doc, 22 config), 2 975 symboles, 1 520 `type_relations`, 2 376 imports, 1 721 `co_changes`, 151 résumés LLM (`gemma4-26b` : 100 fichiers de code + les 51 docs ; 2 975 vecteurs symboles + 151 vecteurs résumés) avec `jinaai/jina-embeddings-v2-base-code` :
 
-| Mode | Recall@5 | Recall@10 | Recall@20 | Any@10 | MRR | Avg ms |
-|---|---:|---:|---:|---:|---:|---:|
-| `fts` | 47.6% | 52.0% | 58.2% | 72.5% | 0.460 | **3.4** |
-| `vector` | 43.0% | 53.6% | 64.3% | 67.5% | 0.491 | 82.1 |
-| `hybrid_rrf` | 51.1% | 58.7% | 65.4% | **80.0%** | 0.518 | 82.8 |
-| `hybrid_graph` | **53.6%** | 58.7% | 66.2% | **80.0%** | **0.531** | 79.0 |
-| `sym_hybrid` | 46.2% | **60.0%** | **68.3%** | 77.5% | 0.529 | 80.7 |
+| Mode | Prec@5 | Prec@10 | Recall@5 | Recall@10 | Recall@20 | Any@10 | MRR | Avg ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `fts` | 18.5% | 10.5% | 47.6% | 52.0% | 58.2% | 72.5% | 0.460 | **3.8** |
+| `vector` | 15.5% | 10.0% | 43.0% | 53.6% | 64.3% | 67.5% | 0.491 | 65.1 |
+| `hybrid_rrf` | 19.5% | **12.0%** | 51.1% | 58.7% | 65.4% | **80.0%** | 0.518 | 46.9 |
+| `hybrid_graph` | **20.5%** | **12.0%** | **53.6%** | 58.7% | 66.2% | **80.0%** | **0.531** | 48.5 |
+| `sym_hybrid` | 16.5% | 11.8% | 46.2% | **60.0%** | **68.3%** | 77.5% | 0.529 | 50.6 |
 
 > Mesure reproductible : `iacorrect benchmark --limit 40` (cases historiques minées sans fuite depuis `co_changes`). Index reconstruit après les correctifs d'extracteurs et la migration `EXTRACTOR_VERSION`, avec le budget de résumés porté de 60 à 151 (100 code + 51 docs, `gemma4-26b`). `scribejava` étant 100 % Java, son extraction n'est pas affectée par les correctifs JS/TS/Vue/Python/SQL — vérifié : symboles, `type_relations` et imports **identiques au run précédent** (empreintes comparées) ; les variations de quelques points proviennent uniquement de la régénération non déterministe des résumés LLM. `hybrid_graph` conserve sa tête (`Recall@5` 53.6 %, MRR 0.531) ; `sym_hybrid` gagne en profondeur (`Recall@10` 60.0 %, `Recall@20` 68.3 %) ; les latences montent de ~10 à 25 ms avec 2,5× plus de vecteurs résumés, le `fts` restant quasi instantané.
+>
+> Table re-générée le 2026-12-11 avec l'ajout de `Precision@K` sur le **même index** : `Recall`/`MRR`/`Any@10` strictement identiques (reproductibilité confirmée), seules les latences varient selon la charge machine. La précision reste basse par construction (1 à 5 fichiers cibles par cas pour 228 fichiers de code indexés) : `hybrid_graph` mène `Prec@5` (20,5 %, soit ~1 fichier pertinent dans le top 5) — ce qui quantifie la marge de progrès du classement et du périmètre de recherche (chantier P1).
 
 ### Comparaison A/B : Indexé (`iacorrect`) vs Agent sans index (style OpenCode)
 
@@ -267,6 +269,7 @@ Les termes techniques utilisés dans ce README et la documentation :
 | **Repo Map** | Vue d'ensemble équilibrée des modules d'un dépôt, fournie en contexte au LLM pour orienter l'analyse. |
 | **Pass 1 / Pass 2** | Les deux phases de `analyze` : Pass 1 = planification de la requête (Query Plan), Pass 2 = exécution d'outils bornés (lecture de symboles, références) pour vérifier les faits. |
 | **Recall@K** | Part des éléments réellement pertinents retrouvés dans les K premiers résultats (K = 5, 10, 20…). Plus il est élevé, meilleure est la recherche. |
+| **Precision@K** | Part des résultats réellement pertinents dans les K premiers résultats (K = 5, 10…). Mesure la propreté du haut du classement ; complémentaire du rappel, expose le compromis précision/rappel. |
 | **MRR** (*Mean Reciprocal Rank*) | Moyenne de l'inverse du rang du premier résultat pertinent : proche de 1 si le bon résultat arrive tôt. |
 | **WAL** (*Write-Ahead Logging*) | Mode de fonctionnement de SQLite permettant lectures et écritures concurrentes sans blocage. |
 

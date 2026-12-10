@@ -1,4 +1,4 @@
-"""Leak-free Recall@K and MRR benchmark mined from real historical Git commits."""
+"""Leak-free Recall@K, Precision@K and MRR benchmark mined from real historical Git commits."""
 
 from __future__ import annotations
 
@@ -170,6 +170,8 @@ def run_benchmark(settings: Settings, limit: int = 40) -> dict:
         r5_sum = 0.0
         r10_sum = 0.0
         r20_sum = 0.0
+        p5_sum = 0.0
+        p10_sum = 0.0
         any10_sum = 0
         mrr_sum = 0.0
         lat_ms_sum = 0.0
@@ -209,6 +211,10 @@ def run_benchmark(settings: Settings, limit: int = 40) -> dict:
             r5_sum += len(truth & set(pred_files[:5])) / len(truth)
             r10_sum += len(truth & set(pred_files[:10])) / len(truth)
             r20_sum += len(truth & set(pred_files[:20])) / len(truth)
+            # Precision@K: standard definition (hits in top-K / K), complements recall
+            # to expose the precision/recall trade-off of each mode.
+            p5_sum += len(truth & set(pred_files[:5])) / 5
+            p10_sum += len(truth & set(pred_files[:10])) / 10
             if truth & set(pred_files[:10]):
                 any10_sum += 1
 
@@ -224,6 +230,8 @@ def run_benchmark(settings: Settings, limit: int = 40) -> dict:
             "recall_at_5": round(r5_sum / n, 4),
             "recall_at_10": round(r10_sum / n, 4),
             "recall_at_20": round(r20_sum / n, 4),
+            "precision_at_5": round(p5_sum / n, 4),
+            "precision_at_10": round(p10_sum / n, 4),
             "any_hit_at_10": round(any10_sum / n, 4),
             "mrr": round(mrr_sum / n, 4),
             "avg_ms": round(lat_ms_sum / n, 2),

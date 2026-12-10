@@ -897,3 +897,63 @@ vérifiées, 4 critiques graves, 6 moyennes, 9 mineures — tout prouvé en live
   payload vide → `{}` exit 0 (dégradation gracieuse).
 - **Push toujours bloqué** : agent SSH vide → `ssh-add ~/.ssh/id_rsa` puis
   `git push` (6 commits en attente : 5 précédents + celui-ci).
+
+---
+
+## Session 2026-12-11 (9) — Revue de l'analyse externe + Precision@K (P1)
+
+### Revue de l'analyse externe (ChatGPT, sur l'état poussé `0fe7d68`)
+- L'utilisateur a collé une revue externe du dépôt (statique, « sans exécution ») :
+  indexation (`_build_symbol_embed_text`), résumés LLM, modes de recherche, analyse
+  2 passes, benchmarks, roadmap en 4 priorités.
+- **Vérification anti-hallucination : 16/16 claims spécifiques exacts** contre le
+  code HEAD (grep + numéros de lignes) : troncatures 260/400/1400 (`indexer.py:298`),
+  jina 768 dims (`config.py:96`), budgets résumés 60 code + 60 docs séparés,
+  invalidation par `summary = NULL` à l'upsert (`indexer.py:817`) + skip `IS NULL`
+  (`:1037`), 4 modes CLI + `sym_hybrid` bench, Pass 1 Repo Map → JSON / Pass 2
+  4 outils, `max_tool_turns=3` (`analyzer.py:301`), règle anti-hallucination
+  (`:494`), bonus `likely_paths` ×1.25 **sans filtrage** (`retriever.py:596-600`),
+  chiffres ScribeJava (473 fich / 2 975 sym / 40 commits), tables Recall@K et A/B
+  du README **au chiffre près**, arithmétique −84 % tok / −39 % temps juste.
+- Angles morts : la couche robustesse (garde fraîcheur, query `mode=ro`, memory
+  guard, 150 tests, schema-map) est absente de ses 3 fichiers lus ; « benchmarks
+  trop modeste » est déjà moitié-traité localement (suite 5 dépôts, session 7,
+  **non poussée**) ; la perte A/B est concentrée sur T2 (1/3 fichiers).
+- Roadmap évaluée : **P1 périmètre adaptatif + Precision@K = le plus pertinent**
+  (diagnostic du bonus 1.25 exact ; Precision@K réellement absente — grep vide) ;
+  P2 relations `calls`/`tests` (lourdes : résolution Java, mais son avertissement
+  est juste → « intra-classe d'abord » pragmatique) ; P3 vérification de couverture
+  (partiellement en place) ; P4 industrialisation (recoupe l'existant).
+- Verdict : analyse honnête, zéro hallucination ; sa conclusion finale (« améliorer
+  la récupération et les relations plutôt qu'ajouter des modèles IA ») est alignée
+  avec nos données (la perte A/B vient du périmètre/classement, pas du LLM).
+- **Aucun correctif à apporter au dépôt de son fait** — que des améliorations.
+
+### Precision@K dans `benchmark.py` (1ᵉ priorité de sa roadmap)
+- `src/iacorrect/benchmark.py` : métriques `precision_at_5` / `precision_at_10`
+  (définition standard : hits dans le top-K / K), calculées avec les mêmes
+  `pred_files` que le rappel ; docstring mise à jour.
+- `src/iacorrect/cli.py` : colonnes `Prec@5` / `Prec@10` dans la sortie `benchmark`
+  (groupées avant les Recall par K).
+- **Re-run scribejava sur l'index v3 inchangé** (25 Mo, `/tmp/opencode/.../
+  readme_bench/index_v3.db`) : Recall/MRR/Any@10 **strictement identiques au
+  README** (reproductibilité confirmée), seules latences variables (charge
+  machine). Nouveaux chiffres P@5/P@10 : fts 18,5/10,5 — vector 15,5/10,0 —
+  hybrid_rrf 19,5/12,0 — **hybrid_graph 20,5/12,0 (mène Prec@5)** — sym_hybrid
+  16,5/11,8. Lecture : ~1 fichier pertinent dans le top 5 → la précision basse
+  quantifie la marge du classement/périmètre (justifie le P1).
+- Log du run : `/tmp/opencode/iacorrect_bench/readme_bench/bench_precisionk_20261211.log`.
+- Docs (même commit) : README (intro, titre de section, table re-générée avec
+  latences du jour, blockquote « re-générée le 2026-12-11 », ligne **Precision@K**
+  au glossaire) + `docs/USAGE.md` §7.
+- Tests : e2e 4/4 (n'assertionne que `cochange_leak_free`, `cases_count` et les
+  clés de modes → compatible). `data/benchmark_results.json` gitignoré ; avec
+  `project_root` = cwd, le JSON atterrit dans le répertoire de bench.
+- Intégrations : non concernées (pas d'outil `benchmark` exposé).
+
+### Prochaines étapes
+- **P1** : périmètre adaptatif — `search_scope` distinct de `likely_paths`
+  (local → expansion → fallback global), dans `retriever.py` + exposition CLI.
+- **P2** : relations `calls` intra-classe (borné, avant toute résolution Java).
+- Push toujours bloqué (agent SSH vide) : `ssh-add ~/.ssh/id_rsa` puis
+  `git push` — 7 commits en attente après celui-ci.

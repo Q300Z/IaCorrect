@@ -1109,15 +1109,16 @@ def _dispatch(
         res = run_benchmark(settings, limit=args.limit)
         print(f"Evaluated on {res['cases_count']} real historical commits:\n")
         header = (
-            f"{'Mode':<14} | {'Recall@5':>8} | {'Recall@10':>9} | "
-            f"{'Recall@20':>9} | {'Any@10':>7} | {'MRR':>6} | {'Avg ms':>7}"
+            f"{'Mode':<14} | {'Prec@5':>7} | {'Prec@10':>8} | {'Recall@5':>9} | {'Recall@10':>10} | "
+            f"{'Recall@20':>10} | {'Any@10':>7} | {'MRR':>6} | {'Avg ms':>7}"
         )
         print(header)
         print("-" * len(header))
         for mode, m in res["modes"].items():
             print(
-                f"{mode:<14} | {m['recall_at_5']:>8.1%} | {m['recall_at_10']:>9.1%} | "
-                f"{m['recall_at_20']:>9.1%} | {m['any_hit_at_10']:>7.1%} | "
+                f"{mode:<14} | {m['precision_at_5']:>7.1%} | {m['precision_at_10']:>8.1%} | "
+                f"{m['recall_at_5']:>9.1%} | {m['recall_at_10']:>10.1%} | "
+                f"{m['recall_at_20']:>10.1%} | {m['any_hit_at_10']:>7.1%} | "
                 f"{m['mrr']:>6.3f} | {m['avg_ms']:>7.1f}"
             )
 

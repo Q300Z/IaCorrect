@@ -314,9 +314,9 @@ Consultez [integrations/antigravity/iacorrect/README.md](../integrations/antigra
 .venv/bin/iacorrect stats --all
 ```
 
-### Évaluation Recall@K (`benchmark`)
+### Évaluation Recall@K & Precision@K (`benchmark`)
 
-Mesure `Recall@5`, `Recall@10`, `Recall@20`, `Any@10`, `MRR` et la latence moyenne sur l'historique réel du dépôt (sans fuite sur `co_changes`) :
+Mesure `Recall@5/@10/@20`, `Precision@5/@10`, `Any@10`, `MRR` et la latence moyenne sur l'historique réel du dépôt (sans fuite sur `co_changes`) :
 
 ```bash
 .venv/bin/iacorrect benchmark --limit 40
