@@ -195,6 +195,18 @@ existants seraient incompatibles).
 - **XML/SQL/props** : `xml_config`, `xml_query`, `sql_object`, `properties_file`
 - **Docs** : `doc_section`, `config_file`
 
+Notes :
+
+- **Les champs de classe ne sont pas des symboles** : aucun extracteur n'émet de
+  `symbol_type = 'field'`. Les champs Java/Python vivent dans `files.class_skeleton`
+  (lignes de squelette) et, pour leurs types, dans `type_relations` (`uses_type`).
+  Pour « lister les champs d'une classe », interrogez `class_skeleton` — pas `symbols`.
+- **Une base ne contient que le sous-ensemble produit par ses propres fichiers** :
+  les 21 valeurs ci-dessus sont l'union de tous les extracteurs ; une base Python/JS
+  n'en contiendra qu'une poignée (vérifié : 7 valeurs distinctes sur l'index d'IaCorrect
+  lui-même). Sondez avec `SELECT DISTINCT symbol_type FROM symbols` avant d'écrire
+  une requête.
+
 ### `type_relations.relation`
 
 | Valeur | Producteurs typiques |
@@ -247,8 +259,9 @@ La console SQL en lecture seule donne accès à tout le schéma (voir USAGE §3)
 # Colonnes d'une table
 .venv/bin/iacorrect query --sql "PRAGMA table_info(symbols)"
 
-# Champs déclarés d'une classe Java
-.venv/bin/iacorrect query --sql "SELECT name, start_line, end_line FROM symbols WHERE parent_name = 'Otv' AND symbol_type = 'class'"
+# Champs d'une classe Java : via le squelette du fichier (les champs ne sont
+# pas des symboles — voir « Valeurs énumérées » plus haut)
+.venv/bin/iacorrect query --sql "SELECT class_skeleton FROM files WHERE path = 'Otv.java'"
 
 # Qui étend/implémente un type ?
 .venv/bin/iacorrect query --sql "SELECT file_path, source_class, relation FROM type_relations WHERE target_type = 'User' AND relation IN ('extends', 'implements')"

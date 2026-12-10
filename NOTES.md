@@ -677,6 +677,52 @@ Tout vérifié contre le code avant rédaction (pas d'hallucination) :
   CLI ; compte de tests 64 → 150.
 
 ### Reste à faire
-- ~~Commit de ce lot~~ → **FAIT** (`8468927`, 16 fichiers). **Push à faire** : agent SSH
-  vide de nouveau (« The agent has no identities ») → `ssh-add ~/.ssh/id_rsa` puis
-  `git push`, ou push manuel.
+- ~~Commit de ce lot~~ → **FAIT** (`c50dc05`, amendé depuis `8468927`, 16 fichiers).
+  **Push à faire** : agent SSH vide (« The agent has no identities ») →
+  `ssh-add ~/.ssh/id_rsa` puis `git push`, ou push manuel.
+
+## Session 2026-12-10 (4) — Batterie de tests « utilisabilité search/query » + 2 bugs de doc
+
+### Demande utilisateur
+Comment l'usage de `search`/`query` est-il expliqué au LLM ? Comment l'utiliser correctement
+sans 100 essais ? Est-ce testable → oui, réaliser les tests.
+
+### Réponse (architecture de guidance, 5 surfaces)
+1. Description d'outil (plugin) : *quand* utiliser (search = localiser, query = énumérer/
+   structurel). 2. Skill SKILL.md : discipline + pièges (RRF vs cosinus, locate vs enumerate).
+3. `references/` : détails paramètre par paramètre + troubleshooting. 4. Messages d'erreur
+   qui enseignent le correctif (PRAGMA hint). 5. Self-service : `PRAGMA table_info` +
+   `SELECT DISTINCT symbol_type` → découverte du schéma en 2 requêtes.
+
+### Batterie « agent à froid » (repo réel = IaCorrect lui-même, index `.iacorrect/index.db`)
+Via les outils du plugin en Code Mode + repli CLI documenté :
+- **Code Mode root** : `resolveRoot` → `/home/tboutin` (contexte sans worktree) — cas
+  exactement documenté dans troubleshooting « Wrong project root » ; erreur CLI explicite
+  + cause + parade → **critère 1 (échec actionnable) validé live**.
+- **T1 search** : garde de fraîcheur active en réel (« 15 fichier(s) mis à jour ») ;
+  top hit `cli.py:190-218 _refresh_index_before_search` = réponse exacte en 1 essai.
+- **T2** `SELECT DISTINCT symbol_type` : 7 valeurs sur ce repo (sous-ensemble des 21
+  documentées) ; **aucun `field`**.
+- **T3** `PRAGMA table_info(symbols)` : colonnes identiques à SCHEMA.md.
+- **T4** typo `symbo_type` → « no such column » + conseil PRAGMA (correctif enseigné).
+- **T5** `DELETE` → refus explicite (lecture seule).
+- **T6** exemples doc « champs d'une classe » → **2 bugs confirmés** (voir ci-dessous).
+
+### Bugs de doc trouvés par les tests + corrigés
+- `docs/USAGE.md` : exemple `symbol_type = 'field'` → **0 ligne** (aucun extracteur
+  n'émet `field` ; les champs vivent dans `files.class_skeleton` + `type_relations`
+  `uses_type`). Remplacé par squelette + uses_type.
+- `docs/SCHEMA.md` : exemple « Champs déclarés d'une classe Java » incohérent
+  (`parent_name='Otv' AND symbol_type='class'`). Remplacé + **2 notes ajoutées** dans la
+  section symbol_type : « les champs ne sont pas des symboles » et « sondez DISTINCT
+  avant de requêter » (chaque base ne contient que le sous-ensemble produit par ses fichiers).
+- Validé : exemple squelette renvoie du contenu réel (`class CliError(RuntimeError)…`) ;
+  forme uses_type prouvée par le smoke Java précédent.
+
+### Conclusion testabilité
+3 niveaux : tests déterministes (150), audit de guidance (grep), **simulation agent live**
+(faite). Le « sans 100 essais » vient de l'empilement descriptions→skill→references→
+erreurs→self-service ; la batterie prouve que chaque marche est effective sur repo réel.
+
+### Reste à faire
+- Commit + push du lot (docs corrigées + cette note). Push toujours bloqué SSH.

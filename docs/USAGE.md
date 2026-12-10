@@ -173,8 +173,12 @@ Exemples :
 # Toutes les relations de type d'un fichier (extends/implements/uses_type)
 .venv/bin/iacorrect query --sql "SELECT source_class, relation, target_type FROM type_relations WHERE file_path = 'Otv.java'"
 
-# Champs déclarés d'une classe (squelettes + relations de type)
-.venv/bin/iacorrect query --sql "SELECT name, start_line, end_line FROM symbols WHERE symbol_type = 'field' AND parent_name = 'OtvPatrouilleOtv'"
+# Champs d'une classe : les champs Java/Python ne sont pas des symboles à part
+# entière — ils vivent dans le squelette du fichier (voir docs/SCHEMA.md)
+.venv/bin/iacorrect query --sql "SELECT class_skeleton FROM files WHERE path = 'Otv.java'"
+
+# Types utilisés par la classe (champs compris, via uses_type)
+.venv/bin/iacorrect query --sql "SELECT source_class, target_type FROM type_relations WHERE file_path = 'Otv.java' AND relation = 'uses_type'"
 
 # Exploration du schéma
 .venv/bin/iacorrect query --sql "PRAGMA table_info(symbols)"
