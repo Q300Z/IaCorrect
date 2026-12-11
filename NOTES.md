@@ -1065,9 +1065,12 @@ descend déjà dans les corps de méthodes).
   non concerné.
 
 ### Prochaines étapes
-- Commit du chantier `calls` (code + tests + docs + intégrations).
-- Push toujours bloqué (agent SSH vide) : `ssh-add ~/.ssh/id_rsa` puis
-  `git push` — 9 commits en attente après celui-ci.
+- ~~Commit du chantier `calls`~~ → fait (`f3a77c9`, docs + intégrations incluses).
+- ~~Push bloqué (agent SSH vide)~~ → **débloqué en fin de session** : l'agent
+  SSH a une clé (fetch/push OK) ; `git push origin main` a poussé `5ae3686`
+  (Precision@K), `e9d74c7` (P1 scope) et `f3a77c9` (P2 calls).
+  origin/main = `f3a77c9`, 0 commit en attente. NB : 6 commits avaient été
+  poussés entre les sessions (`c50dc05..4cf93e2`), d'où 3 et non 9 en attente.
 - Suites reportées (inchangées) : migration incrémentale extracteur,
   propriétés-flèches JS, anomalie createFac/deleteFac, routes express, hook
   Antigravity `enabled: false`, câblage `search_scope` dans `analyze`, exposition
