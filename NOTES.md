@@ -1194,6 +1194,6 @@ exposer le périmètre aux intégrations (OC/AG) et mettre à jour la doc.
 ### Prochaines étapes
 - [x] Re-run `compare --max-turns 12` complet (les 2 bras) → README mis à jour avec les
       chiffres du run canonique + note de variabilité.
-- [ ] Commit signé GPG du chantier scope + push.
+- [x] Commit signé GPG du chantier scope + push (`52a476b`, poussé sur origin/main).
 - [ ] Ensuite : JS (`_OBJECT_ARROW_RE` propriétés-flèches, routes express), anomalie
   createFac/deleteFac, résolution de types Java.
