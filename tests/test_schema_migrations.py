@@ -129,6 +129,63 @@ class TestSchemaVersioning(unittest.TestCase):
             self.assertIsNone(fqn)  # NULL => fallback simple-name au query time
             conn.close()
 
+    def test_v4_migration_rebuilds_type_relations_for_method_granularity(self) -> None:
+        """A v3 database (type_relations sans granularité méthode) est rebuildée.
+
+        SQLite ne peut pas altérer une PRIMARY KEY en place : la table est
+        reconstruite. Les lignes héritées gardent source_method = '' et
+        line_start = NULL ; la nouvelle PK inclut source_method, donc deux
+        méthodes appelant la même cible cohabitent au lieu de s'écraser.
+        """
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "v3.db"
+            conn = sqlite3.connect(db)
+            conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+            conn.execute("INSERT INTO meta VALUES ('embedding_dim', '768')")
+            conn.execute(
+                "CREATE TABLE type_relations ("
+                "file_path TEXT NOT NULL, source_class TEXT NOT NULL, "
+                "relation TEXT NOT NULL, target_type TEXT NOT NULL, "
+                "target_fqn TEXT, "
+                "PRIMARY KEY (file_path, source_class, relation, target_type))"
+            )
+            conn.execute(
+                "INSERT INTO type_relations VALUES ('A.java', 'A', 'calls', 'B', 'com.acme.B')"
+            )
+            conn.execute("PRAGMA user_version = 3")
+            conn.commit()
+            conn.close()
+
+            conn = connect(db)
+            init_schema(conn)
+            self.assertEqual(get_schema_version(conn), SCHEMA_VERSION)
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(type_relations)")}
+            self.assertIn("source_method", cols)
+            self.assertIn("line_start", cols)
+
+            # Ligne héritée conservée : méthode vide, ligne NULL, FQN intact.
+            row = conn.execute(
+                "SELECT source_method, line_start, target_fqn FROM type_relations"
+            ).fetchone()
+            self.assertEqual(row[0], "")
+            self.assertIsNone(row[1])
+            self.assertEqual(row[2], "com.acme.B")
+
+            # La PK inclut désormais source_method : deux méthodes appelant
+            # la même cible produisent deux lignes distinctes.
+            conn.execute(
+                "INSERT INTO type_relations VALUES "
+                "('A.java', 'A', 'calls', 'B', 'com.acme.B', 'm1', 10)"
+            )
+            conn.execute(
+                "INSERT INTO type_relations VALUES "
+                "('A.java', 'A', 'calls', 'B', 'com.acme.B', 'm2', 20)"
+            )
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM type_relations").fetchone()[0], 3
+            )
+            conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

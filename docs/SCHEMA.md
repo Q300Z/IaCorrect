@@ -20,7 +20,7 @@
 ## Versionnage du schéma
 
 - La version courante est stockée dans `PRAGMA user_version` (constant
-  `SCHEMA_VERSION = 3` dans `db.py`). Une base dont la version est **plus récente**
+  `SCHEMA_VERSION = 4` dans `db.py`). Une base dont la version est **plus récente**
   que celle supportée provoque une erreur explicite (« upgrade IaCorrect »).
 - Les migrations sont ordonnées (`_MIGRATIONS`) et s'applilent en séquence lors de
   `init_schema()` :
@@ -32,7 +32,15 @@
   - **v3** : ajout de la colonne `type_relations.target_fqn` (FQN résolu des
     cibles d'appels Java ; les lignes héritées gardent `NULL` et le canal graphe
     retombe sur le nom simple — les fichiers Java sont ré-extraités au prochain
-    run incrémental grâce au bump d'`OUTPUT_VERSIONS`).
+    run incrémental grâce au bump d'`OUTPUT_VERSIONS`) ;
+  - **v4** : granularité méthode des appels Java — ajout de `source_method`
+    (`NOT NULL DEFAULT ''`) et `line_start` (nullable, hors PK) à
+    `type_relations`, et extension de la PRIMARY KEY avec `source_method`.
+    SQLite ne sachant pas altérer une PK en place, la migration **reconstruit la
+    table** (copie des lignes avec `source_method = ''` / `line_start = NULL`,
+    DROP, RENAME, recréation de l'index) ; les fichiers Java sont ré-extraités
+    au prochain run incrémental (bump `OUTPUT_VERSIONS` java 3 → 4), sans aucun
+    appel LLM ni embedding (corps inchangés → `content_hash` préservés).
 - Pour faire évoluer le schéma : incrémenter `SCHEMA_VERSION` **et** ajouter une
   entrée `_MIGRATIONS[n]` idempotente.
 
@@ -106,6 +114,8 @@ symbole (canal « graphe » de la recherche).
 | `relation` | TEXT (PK composite) | `extends`, `implements`, `uses_type` ou `calls` |
 | `target_type` | TEXT (PK composite) | type cible (nom simple) |
 | `target_fqn` | TEXT (nullable) | FQN résolu de la cible quand l'extracteur peut le produire (Java `calls` : import explicite > import statique > visibilité même paquet) ; `NULL` sinon |
+| `source_method` | TEXT NOT NULL DEFAULT '' (PK composite, v4) | méthode englobante de l'appel (`calls`) ; vide pour les relations de classe (`extends`/`implements`/`uses_type`) |
+| `line_start` | INTEGER (v4, hors PK) | ligne du **premier** site d'appel d'une méthode vers une cible ; `NULL` pour les relations de classe |
 
 Index `idx_type_rel_target` : requêtes structurelles du type « qui utilise/étend X »
 (accessible via `iacorrect query`). Les champs Java alimentent aussi cette table
@@ -118,9 +128,19 @@ chaque relation `calls` est résolue en nom complet — import simple explicite
 Les imports wildcard (`a.b.*`) sont ambiguës et ignorés. Le canal graphe du
 retriever essaie le FQN résolu d'abord (désambiguïse les homonymes), puis le même
 paquet, puis le nom simple (≤2 candidats) — un FQN non résolu (types JDK, artefacts)
-retombe simplement sur le nom simple. Vérifié sur scribejava : 461/461 appels
-résolus, benchmark `--limit 40` strictement identique (les cibles étant déjà
-couvertes par les autres canaux).
+retombe simplement sur le nom simple. Vérifié sur scribejava : tous les appels
+résolus, benchmark `--limit 40` sans changement de Recall/Precision.
+
+**Granularité méthode des appels** (`source_method` + `line_start`, schéma v4) :
+chaque relation `calls` porte la méthode englobante et la ligne du premier site
+d'appel, ce qui permet le drill-down « que la méthode M appelle-t-elle ? » et
+« depuis quelle ligne ? ». La PK étendue à `source_method` remplace le
+regroupement précédent (une ligne par couple classe→cible) : deux méthodes
+différentes appelant la même cible produisent désormais deux lignes, alors que
+les deux sites d'appel d'une même méthode vers une même cible en produisent une
+seule (la première, `line_start` = premier site). Les appels hors méthode
+(initialiseurs de champs) gardent `source_method = ''`. Sur scribejava : 664
+appels (contre 461 au niveau classe), dont 652 rattachés à une méthode nommée.
 
 ### `ui_strings` — chaînes d'interface/routing
 

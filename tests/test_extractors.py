@@ -158,6 +158,78 @@ public class Validator {
         fqns = {r.target_type: r.target_fqn for r in ext.relations if r.relation == "calls"}
         self.assertEqual(fqns["Asserts"], "com.acme.util.Asserts")
 
+    def test_java_calls_method_granularity(self) -> None:
+        """Les appels `calls` portent la méthode englobante + la ligne du site.
+
+        Deux méthodes appelant la même cible produisent des relations
+        distinctes (drill-down « que la méthode M appelle-t-elle ? ») ; un
+        appel hors méthode (initialiseur de champ) a source_method vide ; un
+        appel dans un constructeur porte le nom du constructeur.
+        """
+        code = """package com.acme.svc;
+
+import com.acme.core.Tool;
+
+public class OrderService {
+    private static final Tool CACHED = Tool.cached();
+
+    public String submit() {
+        Tool.run();
+        Tool.run();
+        return "";
+    }
+
+    public void cancel() {
+        Tool.run();
+    }
+
+    public OrderService() {
+        Tool.warm();
+    }
+}
+"""
+
+        def line_of(snippet: str) -> int:
+            for i, ln in enumerate(code.splitlines(), start=1):
+                if snippet in ln:
+                    return i
+            raise AssertionError(f"snippet absent: {snippet}")
+
+        ext = JavaExtractor().extract(
+            "src/main/java/com/acme/svc/OrderService.java",
+            code,
+            sha256_text(code),
+        )
+        calls = [r for r in ext.relations if r.relation == "calls"]
+        tool_rels = [r for r in calls if r.target_type == "Tool"]
+
+        # Initialiseur de champ : aucun callable englobant → source_method vide.
+        cached = [r for r in tool_rels if r.line_start == line_of("Tool.cached()")]
+        self.assertEqual(len(cached), 1)
+        self.assertEqual(cached[0].source_method, "")
+
+        # Tool.run() depuis submit() (2 sites) et cancel() : granularité
+        # méthode — une ligne par (méthode, cible), line_start = premier site
+        # d'appel de la méthode (déduplication à l'extracteur).
+        run_lines = {
+            i for i, ln in enumerate(code.splitlines(), start=1) if "Tool.run();" in ln
+        }
+        run_rels = [r for r in tool_rels if r.line_start in run_lines]
+        self.assertEqual(len(run_rels), 2)
+        self.assertEqual({r.source_method for r in run_rels}, {"submit", "cancel"})
+        self.assertTrue(all(r.line_start in run_lines for r in run_rels))
+
+        # Constructeur : la méthode englobante est le nom du constructeur.
+        warm = [r for r in tool_rels if r.line_start == line_of("Tool.warm()")]
+        self.assertEqual(len(warm), 1)
+        self.assertEqual(warm[0].source_method, "OrderService")
+
+        # Les relations de classe (uses_type…) restent au niveau classe.
+        self.assertTrue(
+            all(r.source_method == "" and r.line_start is None for r in ext.relations
+                if r.relation != "calls")
+        )
+
     def test_jsp_extractor(self) -> None:
         jsp = """
 <%-- Commentaire JSP a ignorer --%>

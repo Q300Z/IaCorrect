@@ -197,7 +197,7 @@ def connect(db_path: Path, read_only: bool = False) -> sqlite3.Connection:
 #: Current schema version. Bump this AND add a migration entry in _MIGRATIONS
 #: when the schema changes (ALTER TABLE etc.); existing databases are migrated
 #: in order on the next init_schema() call.
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 def get_schema_version(conn: sqlite3.Connection) -> int:
@@ -240,11 +240,59 @@ def _migrate_v3_add_type_relation_fqn(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE type_relations ADD COLUMN target_fqn TEXT")
 
 
+def _migrate_v4_calls_method_granularity(conn: sqlite3.Connection) -> None:
+    """v4: method-level granularity for `calls` relations.
+
+    Adds ``source_method`` (enclosing method name, NOT NULL DEFAULT '') and
+    ``line_start`` (first call-site line, nullable, outside the PK), and
+    extends the primary key with ``source_method`` so that distinct methods
+    calling the same target no longer collapse into a single row. SQLite
+    cannot alter a primary key in place, so the table is rebuilt. Existing
+    rows keep ``source_method = ''`` and ``line_start = NULL`` (class-level
+    history); Java files are re-extracted on the next run thanks to the
+    bumped OUTPUT_VERSIONS. Idempotent: fresh databases already have the new
+    schema via CREATE TABLE.
+    """
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(type_relations)")}
+    if "source_method" in cols:
+        return
+    conn.execute(
+        """
+        CREATE TABLE type_relations_v4 (
+            file_path TEXT NOT NULL,
+            source_class TEXT NOT NULL,
+            relation TEXT NOT NULL,
+            target_type TEXT NOT NULL,
+            target_fqn TEXT,
+            source_method TEXT NOT NULL DEFAULT '',
+            line_start INTEGER,
+            PRIMARY KEY (file_path, source_class, relation, target_type, source_method)
+        )
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO type_relations_v4 (
+            file_path, source_class, relation, target_type, target_fqn,
+            source_method, line_start
+        )
+        SELECT file_path, source_class, relation, target_type, target_fqn, '', NULL
+        FROM type_relations
+        """
+    )
+    conn.execute("DROP TABLE type_relations")
+    conn.execute("ALTER TABLE type_relations_v4 RENAME TO type_relations")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_type_rel_target ON type_relations(target_type)"
+    )
+
+
 #: Ordered migrations keyed by target version (applied 1-based, in order).
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _migrate_v1_baseline,
     2: _migrate_v2_add_extractor_version,
     3: _migrate_v3_add_type_relation_fqn,
+    4: _migrate_v4_calls_method_granularity,
 }
 
 
@@ -298,7 +346,9 @@ def init_schema(conn: sqlite3.Connection, embedding_dim: int = 768) -> None:
             relation TEXT NOT NULL,
             target_type TEXT NOT NULL,
             target_fqn TEXT,
-            PRIMARY KEY (file_path, source_class, relation, target_type)
+            source_method TEXT NOT NULL DEFAULT '',
+            line_start INTEGER,
+            PRIMARY KEY (file_path, source_class, relation, target_type, source_method)
         );
         CREATE INDEX IF NOT EXISTS idx_type_rel_target ON type_relations(target_type);
 

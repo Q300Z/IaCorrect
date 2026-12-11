@@ -19,7 +19,7 @@ they are managed by the search engine.
 | --- | --- | --- |
 | `files` | one row per indexed file | `path`, `language`, `file_role`, `class_skeleton`, `summary` |
 | `symbols` | extracted symbols (AST/regex) | `name`, `parent_name`, `symbol_type`, `start_line`, `end_line` |
-| `type_relations` | type edges | `source_class`, `relation` (extends/implements/uses_type/calls), `target_type`, `target_fqn` (resolved FQN of Java `calls`, NULL otherwise) |
+| `type_relations` | type edges | `source_class`, `relation` (extends/implements/uses_type/calls), `target_type`, `target_fqn` (resolved FQN of Java `calls`, NULL otherwise), `source_method` (enclosing method of a `calls` edge, `''` otherwise), `line_start` (first call-site line, nullable) |
 | `file_imports` | imports per file | `file_path`, `imported_symbol` |
 | `co_changes` | co-change history (VCS) | `file_a`, `file_b`, `weight` |
 | `ui_strings` | UI / routing / i18n strings | `file_path`, `line`, `kind`, `key`, `text` |

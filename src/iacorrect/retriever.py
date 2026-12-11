@@ -458,7 +458,7 @@ class HybridRetriever:
             for cname in seed_classes:
                 for tr in self.conn.execute(
                     f"""
-                    SELECT t.file_path
+                    SELECT DISTINCT t.file_path
                     FROM type_relations t
                     JOIN files f ON f.path = t.file_path
                     WHERE t.target_type = ? AND f.file_role IN ({ph_roles})

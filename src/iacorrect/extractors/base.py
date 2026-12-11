@@ -90,6 +90,14 @@ class ExtractedRelation:
     #: it (Java ``calls``: explicit import > same-package visibility). Empty
     #: string otherwise; the graph channel then falls back to the simple name.
     target_fqn: str = ""
+    #: Enclosing member (method) for ``calls`` relations, so a caller can list
+    #: "what does method M call". Empty string for class-level relations
+    #: (extends/implements/uses_type) and for extractors that do not track it.
+    source_method: str = ""
+    #: Line of the (first) call site for ``calls`` relations; ``None`` for
+    #: class-level relations. Not part of the identity: several calls to the
+    #: same target from one method collapse into a single row.
+    line_start: int | None = None
 
 
 @dataclass

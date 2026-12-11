@@ -1387,3 +1387,75 @@ requêtabilité, pas de gain benchmark mesurable.
 - Reporté optionnel : morphologie FR dans `sanitize_fts_query` (préfixes
   verbes -er, résiduel createFac/deleteFac) — impact global → re-run compare
   complet requis.
+
+## Session 2026-12-11 (16) — Granularité méthode des appels Java (`source_method` + `line_start`, schéma v4)
+
+### Objectif
+Passer les appels Java (`type_relations` `calls`) du niveau « classe » au niveau
+« méthode appelante + premier site d'appel » pour permettre le drill-down
+« que la méthode M appelle-t-elle ? » / « depuis quelle ligne ? ».
+
+### Décisions & contraintes
+- SQLite ne sait pas altérer une PK en place → **migration v4 = reconstruction
+  de table** (`_migrate_v4_calls_method_granularity` dans `db.py` : CREATE v4 +
+  copie des lignes avec `source_method=''` / `line_start=NULL`, DROP, RENAME,
+  recréation de `idx_type_rel_target`).
+- `source_method TEXT NOT NULL DEFAULT ''` (pas de NULL piégeux) ; `line_start
+  INTEGER` nullable **hors PK**. Nouvelle PK : `(file_path, source_class,
+  relation, target_type, source_method)`.
+- `line_start` = **premier** site d'appel par (méthode, cible) : dédup à
+  l'extracteur par `setdefault` (clé `(source_class, relation, target_type,
+  source_method)` — l'ancienne dédup « garder la dernière » écrasait
+  submit/cancel/champ ; bug détecté par les tests).
+- Retriever : `DISTINCT` ajouté sur la requête inverse (retriever.py ~l.461)
+  pour que les lignes méthode ne monopolisent pas le `LIMIT 6` ; `consider`
+  max-based inchangé ; `_type_degree` inchangé (COUNT(*) par fichier — validé
+  par le benchmark).
+- Mesure préalable (scribejava) : 461 lignes (file, classe, cible) → **664**
+  (file, classe, méthode, cible) = ×1,44, coût faible → validé utilisateur.
+
+### Fichiers modifiés / clés
+- `src/iacorrect/extractors/base.py` : `ExtractedRelation.source_method` +
+  `line_start`.
+- `src/iacorrect/extractors/java_extractor.py` : `_enclosing_method_name`
+  (montée d'ancêtres, `<init>` sinon), émission avec
+  `line_start=node.start_point[0]+1`, dédup `setdefault`,
+  `OUTPUT_VERSIONS["java"] = 4`.
+- `src/iacorrect/db.py` : `SCHEMA_VERSION = 4`, `_migrate_v4_calls_method_granularity`.
+- `src/iacorrect/indexer.py` : INSERT 7 colonnes (~l.894).
+- `src/iacorrect/retriever.py` : `DISTINCT` requête inverse (~l.461).
+- Tests : `test_java_calls_method_granularity`,
+  `test_v4_migration_rebuilds_type_relations_for_method_granularity` →
+  **172/172**, ruff OK.
+
+### Validation bout-en-bout (bases isolées /tmp/opencode/iacorrect_bench/)
+- Migration v4 sur copie de vraie base v3 : version 3→4, 461 calls héritées
+  préservées (`source_method=''`, `line_start=NULL`), PK étendue, index OK.
+- Ré-indexation en place (readme_bench/index_calls.db + scribejava_compare) :
+  400 fichiers ré-extractés, **embedded=0 / 2 587 vecteurs recyclés** (corps
+  Java inchangés → content_hash préservés).
+- Base readme_bench : `calls=664` (= mesure prédite), 652 avec méthode nommée
+  (12 depuis initialiseurs de champs), 100 % avec ligne + FQN ; total
+  `type_relations` 2 184 = 1 981 − 461 + 664 ✓.
+- Benchmark `--limit 40` (2 runs) : tous les chiffres Recall/Precision
+  **strictement identiques** au README (hybrid_graph 20,5/12,0/53,6/58,7/66,2/
+  80,0) ; seules les latences varient (bruit machine). Le DISTINCT retriever :
+  aucune régression.
+- Compare `--max-turns 12` : **6/8 fichiers indexés** vs 7/8 non-indexés — dans
+  la plage de variabilité documentée (5/8–6/8) ; facts 7/9 vs 8/9 ; **12 vs 66
+  appels d'outils**, 71,8 k vs 424,8 k tokens (~5,9×). Aucune régression du
+  DISTINCT retriever.
+
+### Docs (même commit)
+README (description extracteur + chiffres index 2 184/664 + MRR), SCHEMA.md
+(v4 + colonnes + PK + dédup premier site), USAGE.md (exemples drill-down),
+schema-map.md OpenCode + SKILL.md Antigravity ; resync copies globales
+(`setup_integrations.sh`) + `check_integrations.sh --check` tout OK.
+
+### Prochaines étapes
+- [ ] Résultat compare v4 → NOTES + commit GPG signé + push.
+- Nouveau chantier validé par l'utilisateur : **(a) embedder les messages de
+  commit** comme « intention de changement » (3ᵉ espace vectoriel) — phase de
+  mesure d'abord (nb/informativité des messages sur scribejava) ; variante
+  LLM pour générer des messages manquants. Pistes reportées : (b) budget
+  summaries élargi, (c) reranking cross-encoder, (d) HyDE côté agent.

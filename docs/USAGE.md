@@ -181,8 +181,13 @@ projet (avec le même repli).
 
 ```bash
 # Toutes les relations de type d'un fichier (extends/implements/uses_type/calls ;
-# target_fqn = FQN résolu des appels Java, NULL pour les autres relations)
-.venv/bin/iacorrect query --sql "SELECT source_class, relation, target_type, target_fqn FROM type_relations WHERE file_path = 'Otv.java'"
+# target_fqn = FQN résolu des appels Java, NULL pour les autres relations ;
+# source_method/line_start = méthode englobante et premier site d'appel, v4)
+.venv/bin/iacorrect query --sql "SELECT source_class, relation, target_type, target_fqn, source_method, line_start FROM type_relations WHERE file_path = 'Otv.java'"
+
+# Drill-down « que la méthode M appelle-t-elle ? » (granularité méthode des
+# appels Java, schéma v4) — et « qui appelle X depuis quelle méthode/ ligne ? »
+.venv/bin/iacorrect query --sql "SELECT target_type, source_method, line_start, target_fqn FROM type_relations WHERE relation = 'calls' AND source_class = 'OrderService' AND source_method = 'submit' ORDER BY line_start"
 
 # Champs d'une classe : les champs Java/Python ne sont pas des symboles à part
 # entière — ils vivent dans le squelette du fichier (voir docs/SCHEMA.md)
