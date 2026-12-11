@@ -1308,3 +1308,82 @@ contient « facture » ×3 dans son corps → ranking penche sur deleteFac.
 - [ ] Commit signé GPG + push.
 - [ ] Chantier « morphologie FR dans les requêtes FTS » (préfixes verbes
   -er) ou résolution de types Java (dernier reporté).
+
+## Session 2026-12-11 (15) — Résolution de types Java (cibles `calls` → FQN)
+
+### Objectif
+Terminer le reporté de la session 10 : résoudre les cibles des relations `calls`
+Java en nom complet (FQN) à l'extraction — désambiguïgence des homonymes,
+canal graphe plus précis. Valeur attendue (lecture honnête session 10) :
+requêtabilité, pas de gain benchmark mesurable.
+
+### Implémentation
+- `ExtractedRelation.target_fqn` (`extractors/base.py`, défaut `""`).
+- `java_extractor.py` : `_resolve_calls_fqn(recv, imports, package_name)` —
+  ordre : (1) import simple explicite (y compris imbriqué `a.b.Outer.Recv`),
+  (2) import statique (`a.b.Asserts.check` → classe `a.b.Asserts`), (3)
+  visibilité même paquet (`p.Recv`). Wildcards (`a.b.*`) ambiguës → ignorées ;
+  types `java.lang` sans import → conjecture même paquet (correcte sémantiquement
+  au sens Java, inoffensive : repli nom simple au query time).
+  `OUTPUT_VERSIONS` java 2 → **3** (ré-extraction ciblée des fichiers Java).
+- Schéma **v3** : `type_relations.target_fqn` (nullable ; `_MIGRATIONS[3]`,
+  ALTER TABLE idempotent via `PRAGMA table_info`, `SCHEMA_VERSION = 3`).
+  Lignes héritées gardent NULL → repli nom simple.
+- Indexer : INSERT 5 colonnes (`rel.target_fqn or None`).
+- Retriever : lookup graphe = FQN résolu → même paquet (`seed_pkg.tname`) →
+  nom simple (≤2 candidats). `find_implementations` et arêtes inverses inchangés
+  (`target_type` simple).
+
+### Validation (scribejava ; bases isolées `java_fqn/` + `readme_bench/`)
+- Migration v3 sur copie de la vraie base v2 : OK (colonne ajoutée, version 3,
+  calls héritées = 0 ligne — cette base antédate le chantier calls).
+- Index complet frais : 2 975 symboles, 1 981 `type_relations`,
+  **461/461 `calls` avec FQN résolu (100 %)**. 159 FQN distincts → 64 résolus
+  vers des fichiers indexés (40 %) ; non résolus = types JDK (32) + conjectures
+  java.lang (String/Integer/Long) + artefacts champs statiques (INSTANCES,
+  BOUNDARY_REGEXP — limitation heuristique préexistante).
+- Canal graphe bout-en-bout : GitHubApi → `OAuth2AccessTokenExtractor.java`
+  voisin réel via calls→FQN ✓.
+- Ré-indexation en place de la base benchmark (`readme_bench/index_calls.db`) :
+  400 fichiers Java ré-extractés, **embedded=0 / tous les vecteurs recyclés**
+  (corps Java inchangés → summaries + vecteurs préservés par content_hash).
+- **Re-benchmark `--limit 40` : STRICTEMENT identique au tableau README**
+  (hybrid_graph 20,5/12,0/53,6/58,7/66,2/80,0/0,531 ; seules latences variables).
+  Cohérent avec la session 10 : cibles déjà couvertes par uses_type/import_graph/fts.
+  Log : `java_fqn/benchmark_fqn.log`.
+- `compare` A/B (qwen4-35b, base scribejava_compare ré-indexée) : indexé
+  **6/8 + 7/9** (15 appels, 111 k tokens, 162 s) vs non indexé **6/8 + 8/9**
+  (36 appels, 394 k tokens, 206 s) — dans la plage de variabilité documentée
+  (±1 fichier/faits), aucun signal de régression, écart A/B préservé.
+  Log : `java_fqn/compare_fqn.log`.
+
+### Tests
+- `test_java_calls_target_fqn_resolution` : import explicite, import imbriqué,
+  même paquet, import statique, désambiguïgence homonymes.
+- `test_v3_migration_adds_target_fqn_to_v1_db` : migration en place, FQN
+  héritées NULL.
+- Deux tests révélés obsolètes par le bump corrigés proprement : assertion par
+  langage via `expected_version_for("java")` (`test_e2e_pipeline.py`) au lieu
+  de `EXTRACTOR_VERSION` global ; `test_extractor_versions.py` itère sur les
+  langages encore au baseline (invariant préservé).
+- Suite : **170/170**, ruff OK.
+
+### Docs & intégrations (même commit)
+- README : ligne `java_extractor` (FQN), description index (1 520 → 1 981
+  `type_relations`, dont 461 appels résolus en FQN), citation A/B calls
+  (phrase « socle du futur chantier » close : résolution en place + re-benchmark
+  strictement identique). Tableau Recall/Precision **inchangé** (re-vérifié).
+- docs/SCHEMA.md : `SCHEMA_VERSION = 3`, migration v3, colonne `target_fqn`,
+  paragraphe résolution + valeurs productrices `calls`.
+- docs/USAGE.md : exemple de requête incluant `target_fqn`.
+- Intégrations : `schema-map.md` (OpenCode) + `iacorrect-query/SKILL.md`
+  (Antigravity) — colonne `target_fqn` + note valeurs. Resync copies globales
+  (`~/.config/opencode/skills/...`, `~/.gemini/config/plugins/...`) vérifiée par
+  diff ; `check_integrations.sh --check` : tout OK (dont dérive schema-map vs
+  index réel).
+
+### Prochaines étapes
+- [ ] Commit signé GPG + push.
+- Reporté optionnel : morphologie FR dans `sanitize_fts_query` (préfixes
+  verbes -er, résiduel createFac/deleteFac) — impact global → re-run compare
+  complet requis.

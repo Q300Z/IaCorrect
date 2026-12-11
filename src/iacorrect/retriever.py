@@ -431,13 +431,22 @@ class HybridRetriever:
                 )
             ]
             for tr in self.conn.execute(
-                "SELECT target_type, relation FROM type_relations WHERE file_path = ?", (seed_fp,)
+                "SELECT target_type, target_fqn, relation FROM type_relations WHERE file_path = ?",
+                (seed_fp,),
             ):
                 tname = tr["target_type"]
-                targets = self._fqn_to_files.get(f"{seed_pkg}.{tname}") or (
-                    self._simple_to_files.get(tname)
-                    if len(self._simple_to_files.get(tname, [])) <= 2
-                    else []
+                tfqn = tr["target_fqn"] or ""
+                # Résolution la plus précise d'abord : FQN résolu à
+                # l'extraction (Java `calls`), puis même paquet, puis nom
+                # simple (≤2 candidats) sinon.
+                targets = (
+                    (self._fqn_to_files.get(tfqn) if tfqn else None)
+                    or self._fqn_to_files.get(f"{seed_pkg}.{tname}")
+                    or (
+                        self._simple_to_files.get(tname)
+                        if len(self._simple_to_files.get(tname, [])) <= 2
+                        else []
+                    )
                 )
                 # `calls` (invocation) est un signal d'accouplement plus fort que
                 # `uses_type` (simple mention du type).

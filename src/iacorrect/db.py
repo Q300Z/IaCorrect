@@ -197,7 +197,7 @@ def connect(db_path: Path, read_only: bool = False) -> sqlite3.Connection:
 #: Current schema version. Bump this AND add a migration entry in _MIGRATIONS
 #: when the schema changes (ALTER TABLE etc.); existing databases are migrated
 #: in order on the next init_schema() call.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 def get_schema_version(conn: sqlite3.Connection) -> int:
@@ -227,10 +227,24 @@ def _migrate_v2_add_extractor_version(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE files ADD COLUMN extractor_version INTEGER")
 
 
+def _migrate_v3_add_type_relation_fqn(conn: sqlite3.Connection) -> None:
+    """v3: type_relations.target_fqn — resolved FQN of `calls` targets.
+
+    Existing rows keep NULL (the graph channel falls back to the simple-name
+    path); Java files are re-extracted on the next run thanks to the bumped
+    OUTPUT_VERSIONS. Idempotent: fresh databases already have the column via
+    CREATE TABLE.
+    """
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(type_relations)")}
+    if "target_fqn" not in cols:
+        conn.execute("ALTER TABLE type_relations ADD COLUMN target_fqn TEXT")
+
+
 #: Ordered migrations keyed by target version (applied 1-based, in order).
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _migrate_v1_baseline,
     2: _migrate_v2_add_extractor_version,
+    3: _migrate_v3_add_type_relation_fqn,
 }
 
 
@@ -283,6 +297,7 @@ def init_schema(conn: sqlite3.Connection, embedding_dim: int = 768) -> None:
             source_class TEXT NOT NULL,
             relation TEXT NOT NULL,
             target_type TEXT NOT NULL,
+            target_fqn TEXT,
             PRIMARY KEY (file_path, source_class, relation, target_type)
         );
         CREATE INDEX IF NOT EXISTS idx_type_rel_target ON type_relations(target_type);

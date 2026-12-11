@@ -105,6 +105,59 @@ public class OrderService {
         # field_access sont exclus.
         self.assertEqual(calls, {("OrderService", "Logger"), ("OrderService", "Tokens")})
 
+    def test_java_calls_target_fqn_resolution(self) -> None:
+        """La cible `calls` est résolue en FQN : import explicite > même paquet.
+
+        Désambiguïsation des homonymes : deux classes du même nom simple dans
+        des paquets différents sont distinguées par leur FQN résolu.
+        """
+        code = """
+package com.acme.svc;
+
+import com.acme.core.Tool;
+import com.acme.core.Outer.Inner;
+
+public class OrderService {
+    public String submit() {
+        Tool.run();
+        Inner.build();
+        Logger.log("submitting");
+        return "";
+    }
+}
+"""
+        ext = JavaExtractor().extract(
+            "src/main/java/com/acme/svc/OrderService.java",
+            code,
+            sha256_text(code),
+        )
+        fqns = {r.target_type: r.target_fqn for r in ext.relations if r.relation == "calls"}
+        self.assertEqual(fqns["Tool"], "com.acme.core.Tool")
+        self.assertEqual(fqns["Inner"], "com.acme.core.Outer.Inner")
+        # Pas d'import explicite → visibilité même paquet (les imports wildcard
+        # `a.b.*` sont ambiguës et ignorés).
+        self.assertEqual(fqns["Logger"], "com.acme.svc.Logger")
+
+        # Import statique `a.b.Asserts.check` → classe `a.b.Asserts`.
+        code2 = """
+package com.acme.svc;
+
+import static com.acme.util.Asserts.check;
+
+public class Validator {
+    public void validate() {
+        Asserts.check(true);
+    }
+}
+"""
+        ext = JavaExtractor().extract(
+            "src/main/java/com/acme/svc/Validator.java",
+            code2,
+            sha256_text(code2),
+        )
+        fqns = {r.target_type: r.target_fqn for r in ext.relations if r.relation == "calls"}
+        self.assertEqual(fqns["Asserts"], "com.acme.util.Asserts")
+
     def test_jsp_extractor(self) -> None:
         jsp = """
 <%-- Commentaire JSP a ignorer --%>

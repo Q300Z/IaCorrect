@@ -15,7 +15,7 @@ from iacorrect.benchmark import run_benchmark
 from iacorrect.config import Settings
 from iacorrect.db import connect
 from iacorrect.embeddings import pack_vector
-from iacorrect.extractors.base import EXTRACTOR_VERSION
+from iacorrect.extractors import expected_version_for
 from iacorrect.indexer import index_repository
 
 
@@ -582,8 +582,9 @@ public class TokenService {
             conn.commit()
             conn.close()
 
-            # Ré-indexation incrémentale : EXTRACTOR_VERSION 1 -> 2 force la
-            # ré-extraction, mais le contenu est inchangé → le summary et son
+            # Ré-indexation incrémentale : la version déclarée du langage
+            # (java) est au-dessus de la version stockée (1) → ré-extraction
+            # forcée, mais le contenu est inchangé → le summary et son
             # vecteur doivent être préservés (pas de régénération LLM utile).
             index_repository(settings, full=False, embedder=emb)
 
@@ -592,7 +593,7 @@ public class TokenService {
                 "SELECT summary, extractor_version FROM files WHERE path = 'OrderService.java'"
             ).fetchone()
             self.assertEqual(row["summary"], "Business summary for orders")
-            self.assertEqual(row["extractor_version"], EXTRACTOR_VERSION)
+            self.assertEqual(row["extractor_version"], expected_version_for("java"))
             vec = conn.execute(
                 """
                 SELECT v.embedding

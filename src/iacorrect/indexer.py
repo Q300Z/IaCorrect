@@ -891,10 +891,16 @@ def _index_candidate_batches(
                 for rel in ext.relations:
                     conn.execute(
                         """
-                        INSERT OR IGNORE INTO type_relations(file_path, source_class, relation, target_type)
-                        VALUES (?, ?, ?, ?)
+                        INSERT OR IGNORE INTO type_relations(file_path, source_class, relation, target_type, target_fqn)
+                        VALUES (?, ?, ?, ?, ?)
                         """,
-                        (ext.path, rel.source_class, rel.relation, rel.target_type),
+                        (
+                            ext.path,
+                            rel.source_class,
+                            rel.relation,
+                            rel.target_type,
+                            rel.target_fqn or None,
+                        ),
                     )
 
                 for ui in ext.ui_strings:

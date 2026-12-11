@@ -149,7 +149,7 @@ Manuellement, sinon :
 
 - **Extracteurs par langage** ([src/iacorrect/extractors/](src/iacorrect/extractors/__init__.py)) :
   - `base.py` : modèles, protocole `FileExtractor`, `read_text_robust` (UTF-8 / CP1252 / Latin-1)
-  - `java_extractor.py` : Tree-sitter Java, `type_relations` AST sans corruption de génériques (héritage, implémentation, types utilisés, **appels** `Foo.bar()`), squelettes sans accesseurs triviaux, découpage des méthodes longues
+  - `java_extractor.py` : Tree-sitter Java, `type_relations` AST sans corruption de génériques (héritage, implémentation, types utilisés, **appels** `Foo.bar()` **résolus en FQN** : import explicite > visibilité même paquet), squelettes sans accesseurs triviaux, découpage des méthodes longues
   - `jsp_extractor.py` : `.jsp` / `.jspx` / `.tag` (imports, `jsp:useBean`, i18n, routes, EL, scriptlets, JS)
   - `xml_extractor.py` : `.xml` (Spring, Struts, MyBatis/iBATIS `xml_query` avec lignes exactes, `web.xml`, `pom.xml`)
   - `sql_extractor.py` : `.sql` / `.pls` / `.pkb` / `.pks` (DDL & packages PL/SQL)
@@ -220,7 +220,7 @@ déclarés dans `iacorrect.toml`** (`--project`, lit la section `[projects.*]`).
 
 ### Recall@K & Precision@K (40 commits historiques, `co_changes` sans fuite)
 
-Index (HEAD `a703b72b`, reconstruit après les correctifs d'extracteurs et la migration `EXTRACTOR_VERSION`) : 473 fichiers (228 code, 172 test, 51 doc, 22 config), 2 975 symboles, 1 520 `type_relations`, 2 376 imports, 1 721 `co_changes`, 151 résumés LLM (`gemma4-26b` : 100 fichiers de code + les 51 docs ; 2 975 vecteurs symboles + 151 vecteurs résumés) avec `jinaai/jina-embeddings-v2-base-code` :
+Index (HEAD `a703b72b`, reconstruit après les correctifs d'extracteurs et la migration `EXTRACTOR_VERSION`) : 473 fichiers (228 code, 172 test, 51 doc, 22 config), 2 975 symboles, 1 981 `type_relations` (dont 461 appels Java `calls` résolus en FQN), 2 376 imports, 1 721 `co_changes`, 151 résumés LLM (`gemma4-26b` : 100 fichiers de code + les 51 docs ; 2 975 vecteurs symboles + 151 vecteurs résumés) avec `jinaai/jina-embeddings-v2-base-code` :
 
 | Mode | Prec@5 | Prec@10 | Recall@5 | Recall@10 | Recall@20 | Any@10 | MRR | Avg ms |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -234,7 +234,7 @@ Index (HEAD `a703b72b`, reconstruit après les correctifs d'extracteurs et la mi
 >
 > Table re-générée le 2026-12-11 avec l'ajout de `Precision@K` sur le **même index** : `Recall`/`MRR`/`Any@10` strictement identiques (reproductibilité confirmée), seules les latences varient selon la charge machine. La précision reste basse par construction (1 à 5 fichiers cibles par cas pour 228 fichiers de code indexés) : `hybrid_graph` mène `Prec@5` (20,5 %, soit ~1 fichier pertinent dans le top 5) — ce qui quantifie la marge de progrès du classement et du périmètre de recherche (chantier P1).
 >
-> Les relations d'**appels** Java (`calls`, `EXTRACTOR_VERSION` 2) ont été ajoutées ensuite et validées par A/B sur le même dépôt : la ré-indexation incrémentale les ajoute (+461 arêtes sur scribejava) **sans aucun appel LLM ni embedding** (summaries et vecteurs préservés, symboles recyclés par `content_hash`), et le benchmark `--limit 40` est **strictement identique** au tableau ci-dessus (aucune régression ; sur ce dépôt les cibles d'appels sont déjà couvertes par `uses_type`/`imports`, d'où un classement inchangé — la valeur est la requêtabilité « qui appelle X » et le socle du futur chantier de résolution de types).
+> Les relations d'**appels** Java (`calls`, `EXTRACTOR_VERSION` 2) ont été ajoutées ensuite et validées par A/B sur le même dépôt : la ré-indexation incrémentale les ajoute (+461 arêtes sur scribejava) **sans aucun appel LLM ni embedding** (summaries et vecteurs préservés, symboles recyclés par `content_hash`), et le benchmark `--limit 40` est **strictement identique** au tableau ci-dessus (aucune régression ; sur ce dépôt les cibles d'appels sont déjà couvertes par `uses_type`/`imports`, d'où un classement inchangé). La valeur est la requêtabilité « qui appelle X » et le socle du chantier de résolution de types — désormais en place : les cibles d'appels sont résolues en FQN à l'extraction (import explicite > visibilité même paquet ; schéma v3, ré-extraction Java sans aucun appel LLM), ce qui désambiguïse les homonymes ; re-benchmark ultérieur sur cet index : le tableau ci-dessus est **strictement identique** (les cibles étant déjà couvertes par les autres canaux), la valeur étant la précision du canal graphe et la requêtabilité FQN.
 
 ### Comparaison A/B : Indexé (`iacorrect`) vs Agent sans index (style OpenCode)
 

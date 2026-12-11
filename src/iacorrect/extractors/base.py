@@ -84,8 +84,12 @@ class ExtractedString:
 @dataclass
 class ExtractedRelation:
     source_class: str
-    relation: str  # 'extends', 'implements', 'uses_type'
+    relation: str  # 'extends', 'implements', 'uses_type', 'calls'
     target_type: str
+    #: Fully qualified name of ``target_type`` when the extractor can resolve
+    #: it (Java ``calls``: explicit import > same-package visibility). Empty
+    #: string otherwise; the graph channel then falls back to the simple name.
+    target_fqn: str = ""
 
 
 @dataclass

@@ -180,8 +180,9 @@ projet (avec le même repli).
 étendant `X`…), la console `query` expose l'index SQLite existant en lecture seule :
 
 ```bash
-# Toutes les relations de type d'un fichier (extends/implements/uses_type/calls)
-.venv/bin/iacorrect query --sql "SELECT source_class, relation, target_type FROM type_relations WHERE file_path = 'Otv.java'"
+# Toutes les relations de type d'un fichier (extends/implements/uses_type/calls ;
+# target_fqn = FQN résolu des appels Java, NULL pour les autres relations)
+.venv/bin/iacorrect query --sql "SELECT source_class, relation, target_type, target_fqn FROM type_relations WHERE file_path = 'Otv.java'"
 
 # Champs d'une classe : les champs Java/Python ne sont pas des symboles à part
 # entière — ils vivent dans le squelette du fichier (voir docs/SCHEMA.md)

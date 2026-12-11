@@ -96,6 +96,39 @@ class TestSchemaVersioning(unittest.TestCase):
             self.assertIsNone(version)  # NULL => stale => re-extracted
             conn.close()
 
+    def test_v3_migration_adds_target_fqn_to_v1_db(self) -> None:
+        """A v1 database (type_relations without target_fqn) is migrated in place.
+
+        Legacy rows keep target_fqn = NULL: the graph channel falls back to the
+        simple-name path; Java files get re-extracted (bumped OUTPUT_VERSIONS).
+        """
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "v1.db"
+            conn = sqlite3.connect(db)
+            conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+            conn.execute("INSERT INTO meta VALUES ('embedding_dim', '768')")
+            conn.execute(
+                "CREATE TABLE type_relations ("
+                "file_path TEXT NOT NULL, source_class TEXT NOT NULL, "
+                "relation TEXT NOT NULL, target_type TEXT NOT NULL, "
+                "PRIMARY KEY (file_path, source_class, relation, target_type))"
+            )
+            conn.execute(
+                "INSERT INTO type_relations VALUES ('A.java', 'A', 'calls', 'B')"
+            )
+            conn.execute("PRAGMA user_version = 1")
+            conn.commit()
+            conn.close()
+
+            conn = connect(db)
+            init_schema(conn)
+            self.assertEqual(get_schema_version(conn), SCHEMA_VERSION)
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(type_relations)")}
+            self.assertIn("target_fqn", cols)
+            fqn = conn.execute("SELECT target_fqn FROM type_relations").fetchone()[0]
+            self.assertIsNone(fqn)  # NULL => fallback simple-name au query time
+            conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -58,7 +58,15 @@ def _settings(root: Path) -> Settings:
 
 class TestExpectedVersionFor(unittest.TestCase):
     def test_declared_language_at_baseline(self) -> None:
-        self.assertEqual(expected_version_for("java"), EXTRACTOR_VERSION)
+        # java, javascript et typescript ont divergé au-dessus du baseline ;
+        # l'invariant « langage déclaré au baseline → baseline » est vérifié
+        # pour tous les langages encore au baseline.
+        at_baseline = [
+            lang for lang, ver in LANGUAGE_VERSIONS.items() if ver == EXTRACTOR_VERSION
+        ]
+        self.assertTrue(at_baseline, "aucun langage au baseline ; bump EXTRACTOR_VERSION")
+        for lang in at_baseline:
+            self.assertEqual(expected_version_for(lang), EXTRACTOR_VERSION)
 
     def test_unknown_language_falls_back_to_baseline(self) -> None:
         self.assertEqual(expected_version_for("cobol"), EXTRACTOR_VERSION)

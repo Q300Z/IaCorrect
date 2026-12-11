@@ -20,7 +20,7 @@
 ## Versionnage du schéma
 
 - La version courante est stockée dans `PRAGMA user_version` (constant
-  `SCHEMA_VERSION = 2` dans `db.py`). Une base dont la version est **plus récente**
+  `SCHEMA_VERSION = 3` dans `db.py`). Une base dont la version est **plus récente**
   que celle supportée provoque une erreur explicite (« upgrade IaCorrect »).
 - Les migrations sont ordonnées (`_MIGRATIONS`) et s'applilent en séquence lors de
   `init_schema()` :
@@ -28,7 +28,11 @@
   - **v2** : ajout de la colonne `files.extractor_version` (versionnage de la sortie
     des extracteurs ; les lignes à `NULL` sont traitées comme obsolètes et
     ré-extraites au prochain run incrémental — c'est ce mécanisme qui a permis la
-    bascule `EXTRACTOR_VERSION` sans rebuild manuel).
+    bascule `EXTRACTOR_VERSION` sans rebuild manuel) ;
+  - **v3** : ajout de la colonne `type_relations.target_fqn` (FQN résolu des
+    cibles d'appels Java ; les lignes héritées gardent `NULL` et le canal graphe
+    retombe sur le nom simple — les fichiers Java sont ré-extraités au prochain
+    run incrémental grâce au bump d'`OUTPUT_VERSIONS`).
 - Pour faire évoluer le schéma : incrémenter `SCHEMA_VERSION` **et** ajouter une
   entrée `_MIGRATIONS[n]` idempotente.
 
@@ -100,11 +104,23 @@ symbole (canal « graphe » de la recherche).
 | `file_path` | TEXT (PK composite) | fichier où la relation est déclarée |
 | `source_class` | TEXT (PK composite) | classe source |
 | `relation` | TEXT (PK composite) | `extends`, `implements`, `uses_type` ou `calls` |
-| `target_type` | TEXT (PK composite) | type cible |
+| `target_type` | TEXT (PK composite) | type cible (nom simple) |
+| `target_fqn` | TEXT (nullable) | FQN résolu de la cible quand l'extracteur peut le produire (Java `calls` : import explicite > import statique > visibilité même paquet) ; `NULL` sinon |
 
 Index `idx_type_rel_target` : requêtes structurelles du type « qui utilise/étend X »
 (accessible via `iacorrect query`). Les champs Java alimentent aussi cette table
 (`uses_type` sur le type de chaque champ).
+
+**Résolution FQN des appels Java** (`target_fqn`, schéma v3) : à l'extraction,
+chaque relation `calls` est résolue en nom complet — import simple explicite
+(`import a.b.Tool;`), import statique (`import static a.b.Asserts.check;` → classe
+`a.b.Asserts`), sinon hypothèse de visibilité même paquet (`package p;` → `p.Recv`).
+Les imports wildcard (`a.b.*`) sont ambiguës et ignorés. Le canal graphe du
+retriever essaie le FQN résolu d'abord (désambiguïse les homonymes), puis le même
+paquet, puis le nom simple (≤2 candidats) — un FQN non résolu (types JDK, artefacts)
+retombe simplement sur le nom simple. Vérifié sur scribejava : 461/461 appels
+résolus, benchmark `--limit 40` strictement identique (les cibles étant déjà
+couvertes par les autres canaux).
 
 ### `ui_strings` — chaînes d'interface/routing
 
@@ -214,7 +230,7 @@ Notes :
 | `extends` | Java (`superclass`, interfaces d'une interface), Python (classes de base) |
 | `implements` | Java (`implements` d'une classe) |
 | `uses_type` | champs Java, annotations/références XML, composants Vue |
-| `calls` | Java : appel statique/de type `Foo.bar()` dans un corps de méthode (heuristique bornée, récepteur identifiant simple en majuscule) |
+| `calls` | Java : appel statique/de type `Foo.bar()` dans un corps de méthode (heuristique bornée, récepteur identifiant simple en majuscule) ; la cible est résolue en `target_fqn` (import explicite > import statique > même paquet) |
 
 ### `vec_item_map.item_type`
 
