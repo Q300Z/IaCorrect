@@ -5,13 +5,19 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import ClassVar, Protocol
 
-#: Bump this whenever extractor OUTPUT changes (line spans, symbol types,
-#: naming, signatures) so already-indexed files are re-extracted on the next
-#: incremental run even though their content_hash is unchanged. The value is
-#: stored per file in files.extractor_version; rows holding an older (or NULL)
-#: version are treated as stale by the indexer.
+#: Global FALLBACK version for extractor output. Bump this whenever the OUTPUT
+#: of EVERY language changes, or as a safety net; per-language output versions
+#: are declared by each extractor via its ``OUTPUT_VERSIONS`` mapping and
+#: aggregated by extractors/__init__.py into ``LANGUAGE_VERSIONS``. The indexer
+#: resolves the expected version of a file with
+#: ``expected_version_for(language)`` (per-language version when known, this
+#: baseline otherwise) and stores it per file in files.extractor_version; rows
+#: holding an older (or NULL) version are treated as stale and re-extracted in
+#: place on the next incremental run. This makes a bump for one language
+#: incremental: only that language's files are re-extracted, the rest keep their
+#: current rows (summaries, vectors and co-change history untouched).
 EXTRACTOR_VERSION = 2
 
 # Exclusions owned by the tooling layer (VCS, editors, tool caches, binary assets).
@@ -104,11 +110,19 @@ class FileExtractor(Protocol):
     extractors/__init__.py aggregates them at import time with direct attribute
     access, so a missing declaration fails loudly at startup instead of
     silently dropping the language's artifacts from the exclusion sets.
+
+    ``OUTPUT_VERSIONS`` is MANDATORY too: it maps every ``language`` value the
+    extractor can produce to the current version of its OUTPUT (line spans,
+    symbol types, naming, signatures, relations). Bump the entry of a language
+    you changed so that language is re-extracted incrementally, leaving other
+    languages untouched. Direct attribute access at aggregation time keeps a
+    forgotten declaration loud at startup.
     """
 
     extensions: tuple[str, ...]
     EXCLUDED_DIRS: frozenset[str]
     EXCLUDED_EXTENSIONS: frozenset[str]
+    OUTPUT_VERSIONS: ClassVar[dict[str, int]]
 
     def extract(self, rel_path: str, text: str, content_hash: str) -> FileExtraction: ...
 

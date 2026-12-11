@@ -1076,3 +1076,51 @@ descend déjà dans les corps de méthodes).
   Antigravity `enabled: false`, câblage `search_scope` dans `analyze`, exposition
   intégrations du scope. Possible : résolution de types Java (cibles `calls` →
   FQN) pour dépasser la redondance mesurée sur scribejava.
+
+## Session 2026-12-11 (11) — Migration incrémentale de l'extracteur (versionnage par langage)
+
+### Demande utilisateur
+Reprendre la roadmap ; choix tranché par l'utilisateur parmi les reportés :
+« Commence par la migration incrémentale ». Exigence : test, puis commit et push.
+
+### Design retenu (validé avant implémentation)
+- Chaque extracteur déclare `OUTPUT_VERSIONS: ClassVar[dict[str, int]]`
+  (mapping `language` → version de sortie ; valeurs littérales `2` actuellement,
+  pas de référence à `EXTRACTOR_VERSION` dans les extracteurs).
+- `extractors/__init__.py` agrège une seule fois au import : `LANGUAGE_VERSIONS`
+  (accès direct à l'attribut = fail-fast comme les sets d'exclusions ; conflit
+  même langage / versions divergentes → `RuntimeError`).
+- `expected_version_for(language)` : version déclarée du langage si connu,
+  **plancher `EXTRACTOR_VERSION`** (un bump global ré-extract tout ; diverger un
+  langage au-dessus du plancher ne ré-extract que lui). `None`/inconnu → repli
+  `EXTRACTOR_VERSION` (préserve les tests qui sèment `language=NULL`).
+- Ruff : `ClassVar` obligatoire (RUF012 sur attribut de classe mutable).
+
+### Implémentation (indexer : 3 points câblés)
+- `_compute_change_set` : garde staleness SELECT `path, language, extractor_version`
+  + filtrage Python via `expected_version_for`.
+- Boucle de lot : skip conditionnel compare `extractor_version` à
+  `expected_version_for(existing["language"])` (`language` ajouté au SELECT).
+- UPSERT : écrit `expected_version_for(ext.language)` au lieu de `EXTRACTOR_VERSION`.
+- Import `EXTRACTOR_VERSION` retiré de `indexer.py` (plus que des commentaires).
+
+### Fichiers clés
+- `src/iacorrect/extractors/base.py` : commentaire `EXTRACTOR_VERSION` réécrit,
+  attribut `OUTPUT_VERSIONS` au protocole `FileExtractor` (`ClassVar`).
+- 10 extracteurs : déclaration `OUTPUT_VERSIONS` (java, js {javascript,
+  typescript}, jsp, python, sql, vue, xml, html ; `text_extractors.py` :
+  markdown, TextConfig {shell, config}, properties).
+- `tests/test_extractor_versions.py` : 9 tests (helper, registre, migration
+  par langage vs bump global via `mock.patch.dict` / `mock.patch`).
+
+### Tests (164/164, ruff OK)
+- 155 existants préservés (seed `language=NULL` → repli plancher → préservation).
+- 9 nouveaux : `expected_version_for` (déclaré/inconnu/NULL/plancher/divergence),
+  registre complet, bump 1 langage ne rerun que ce langage, bump global rerun tout.
+
+### Prochaines étapes
+- ~~Migration incrémentale~~ → faite, commit + push demandés par l'utilisateur.
+- Reportés restants : résolution de types Java, câblage `search_scope` dans
+  `analyze` (valider par re-run `compare`), propriétés-flèches JS
+  (`_OBJECT_ARROW_RE`), anomalie createFac/deleteFac, routes express, hook
+  Antigravity `enabled: false`, exposition `search_scope` aux intégrations.

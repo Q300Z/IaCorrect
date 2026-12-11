@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import ClassVar
 
 from iacorrect.extractors.base import (
     ExtractedRelation,
@@ -51,6 +52,9 @@ class JspExtractor:
     extensions = (".jsp", ".jspx", ".tag")
     EXCLUDED_DIRS: frozenset[str] = frozenset()
     EXCLUDED_EXTENSIONS: frozenset[str] = frozenset()
+    #: Current output version per produced language. Bump the entry of a
+    #: language whose OUTPUT changed so only that language is re-extracted.
+    OUTPUT_VERSIONS: ClassVar[dict[str, int]] = {"jsp": 2}
 
     def extract(self, rel_path: str, text: str, content_hash: str) -> FileExtraction:
         imports: list[str] = []

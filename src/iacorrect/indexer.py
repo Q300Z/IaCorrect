@@ -19,9 +19,9 @@ from iacorrect.config import Settings
 from iacorrect.db import connect, init_schema, reset_index_db, split_identifier_tokens
 from iacorrect.embeddings import Embedder, pack_vector
 from iacorrect.extractors import (
-    EXTRACTOR_VERSION,
     ExtractedSymbol,
     FileExtraction,
+    expected_version_for,
     extract_file,
     get_extractor,
 )
@@ -605,17 +605,22 @@ def _compute_change_set(
             else:
                 candidate_paths.add(old_dp)
 
-        # Extractor version bump: re-extract IN PLACE every file indexed with an
-        # older (or missing) version. The per-file check in the batch loop then
-        # refuses to skip them, while unchanged summaries and symbol vectors
-        # survive — no wasteful LLM re-summarization or re-embedding, and no
-        # table drop (co-change history and meta are preserved).
-        stale_rows = conn.execute(
-            "SELECT path FROM files WHERE extractor_version IS NULL OR extractor_version != ?",
-            (EXTRACTOR_VERSION,),
-        ).fetchall()
+        # Extractor version bump: re-extract IN PLACE every file whose stored
+        # output version differs from the version expected for its language
+        # (per-language OUTPUT_VERSIONS, floored at EXTRACTOR_VERSION). The
+        # per-file check in the batch loop then refuses to skip them, while
+        # unchanged summaries and symbol vectors survive — no wasteful LLM
+        # re-summarization or re-embedding, and no table drop (co-change history
+        # and meta are preserved). Bumping one language's version therefore only
+        # re-extracts that language's files.
+        stale_rows = [
+            row
+            for row in conn.execute("SELECT path, language, extractor_version FROM files")
+            if row["extractor_version"] is None
+            or row["extractor_version"] != expected_version_for(row["language"])
+        ]
         if stale_rows:
-            candidate_paths.update(r["path"] for r in stale_rows)
+            candidate_paths.update(row["path"] for row in stale_rows)
             logger.info(
                 "Extractor version changed: %d file(s) will be re-extracted in place.",
                 len(stale_rows),
@@ -728,13 +733,13 @@ def _index_candidate_batches(
             if ext is None:
                 continue
             existing = conn.execute(
-                "SELECT content_hash, extractor_version, summary FROM files WHERE path = ?",
+                "SELECT content_hash, extractor_version, language, summary FROM files WHERE path = ?",
                 (rel_path,),
             ).fetchone()
             if (
                 existing
                 and existing["content_hash"] == ext.content_hash
-                and existing["extractor_version"] == EXTRACTOR_VERSION
+                and existing["extractor_version"] == expected_version_for(existing["language"])
                 and not full
             ):
                 continue
@@ -837,7 +842,7 @@ def _index_candidate_batches(
                     (
                         ext.path,
                         ext.content_hash,
-                        EXTRACTOR_VERSION,
+                        expected_version_for(ext.language),
                         ext.language,
                         ext.file_role,
                         ext.package_name,

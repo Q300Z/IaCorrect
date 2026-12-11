@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import ClassVar
 
 from iacorrect.extractors.base import (
     ExtractedString,
@@ -26,6 +27,9 @@ class HtmlExtractor:
     extensions = (".html", ".htm", ".xhtml")
     EXCLUDED_DIRS: frozenset[str] = frozenset()
     EXCLUDED_EXTENSIONS: frozenset[str] = frozenset()
+    #: Current output version per produced language. Bump the entry of a
+    #: language whose OUTPUT changed so only that language is re-extracted.
+    OUTPUT_VERSIONS: ClassVar[dict[str, int]] = {"html": 2}
 
     def extract(self, rel_path: str, text: str, content_hash: str) -> FileExtraction:
         cleaned = _STRIP_NOISE_RE.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)

@@ -70,6 +70,41 @@ for _extractor in _EXTRACTORS:
     DEFAULT_EXCLUDED_EXTENSIONS = DEFAULT_EXCLUDED_EXTENSIONS | _extractor.EXCLUDED_EXTENSIONS
 del _extractor
 
+#: Effective per-language output versions — aggregated ONCE at import time from
+#: every extractor's ``OUTPUT_VERSIONS`` declaration. Direct attribute access
+#: (no getattr fallback): an extractor missing the declaration raises
+#: AttributeError here, at startup — like the exclusion sets above, a forgotten
+#: declaration can never silently pass. Two extractors declaring conflicting
+#: versions for the same language is a bug and raises too.
+LANGUAGE_VERSIONS: dict[str, int] = {}
+for _extractor in _EXTRACTORS:
+    for _lang, _ver in _extractor.OUTPUT_VERSIONS.items():
+        _known = LANGUAGE_VERSIONS.get(_lang)
+        if _known is not None and _known != _ver:
+            raise RuntimeError(
+                f"Conflicting OUTPUT_VERSIONS for language '{_lang}': {_known} vs {_ver}"
+            )
+        LANGUAGE_VERSIONS[_lang] = _ver
+del _extractor, _lang, _ver
+
+
+def expected_version_for(language: str | None) -> int:
+    """Output version a file of ``language`` is expected to carry.
+
+    Returns the language's declared ``OUTPUT_VERSIONS`` entry when known,
+    floored at the global ``EXTRACTOR_VERSION`` baseline: bumping
+    ``EXTRACTOR_VERSION`` re-extracts every language (global safety net), while
+    bumping a single language's entry above the baseline re-extracts only that
+    language (incremental migration). Unknown or NULL languages fall back to
+    ``EXTRACTOR_VERSION``.
+    """
+    if language is None:
+        return EXTRACTOR_VERSION
+    declared = LANGUAGE_VERSIONS.get(language)
+    if declared is None:
+        return EXTRACTOR_VERSION
+    return max(declared, EXTRACTOR_VERSION)
+
 
 def default_excluded_dirs() -> frozenset[str]:
     """Tooling-level + per-language default excluded directories (aggregated at import).
@@ -115,6 +150,7 @@ __all__ = [
     "DEFAULT_EXCLUDED_DIRS",
     "DEFAULT_EXCLUDED_EXTENSIONS",
     "EXTRACTOR_VERSION",
+    "LANGUAGE_VERSIONS",
     "REGISTRY",
     "ExtractedRelation",
     "ExtractedString",
@@ -122,6 +158,7 @@ __all__ = [
     "FileExtraction",
     "FileExtractor",
     "classify_file_role",
+    "expected_version_for",
     "extract_file",
     "get_extractor",
     "read_text_robust",

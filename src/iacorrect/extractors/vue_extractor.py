@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import ClassVar
 
 from iacorrect.extractors.base import (
     ExtractedRelation,
@@ -39,6 +40,9 @@ class VueExtractor:
     # Nuxt/Vite build outputs (node_modules and dist are shared with the JS layer).
     EXCLUDED_DIRS: frozenset[str] = frozenset({"node_modules", "dist", "build", ".output", ".nuxt"})
     EXCLUDED_EXTENSIONS: frozenset[str] = frozenset()
+    #: Current output version per produced language. Bump the entry of a
+    #: language whose OUTPUT changed so only that language is re-extracted.
+    OUTPUT_VERSIONS: ClassVar[dict[str, int]] = {"vue": 2}
 
     def extract(self, rel_path: str, text: str, content_hash: str) -> FileExtraction:
         lines = text.splitlines()
