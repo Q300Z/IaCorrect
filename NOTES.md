@@ -1539,6 +1539,6 @@ schema-map.md OpenCode (2 tables + vec_commits), SKILL.md Antigravity query
 
 ### Prochaines étapes
 - [x] Résultat compare v5 → section comparée ci-dessus + README A/B mis à jour.
-- [ ] Commit GPG signé + push.
+- [x] Commit GPG signé + push → `cb520b9` poussé sur origin/main.
 - Pistes reportées : budget summaries élargi, reranking cross-encoder, HyDE
   côté agent ; morphologie FR FTS.
