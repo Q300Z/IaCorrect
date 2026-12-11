@@ -509,8 +509,16 @@ class HybridRetriever:
         likely_paths: list[str] | None = None,
         cochange_override: dict[str, list[tuple[str, int]]] | None = None,
         prebuilt_fts: bool = False,
+        search_scope: list[str] | None = None,
+        scope_min_results: int = 3,
     ) -> list[RetrievalHit]:
-        """Search and rank files with separated symbol/summary KNNs and calibrated graph."""
+        """Search and rank files with separated symbol/summary KNNs and calibrated graph.
+
+        ``search_scope`` is a hard restriction (path prefixes) distinct from the
+        soft ``likely_paths`` bonus: when fewer than ``scope_min_results`` hits
+        match the scope, the search falls back to the global index so a too-narrow
+        scope never empties the results.
+        """
         active_roles = self._allowed_roles(include_tests, roles)
         sem_q = semantic_query or lexical_query
         scores: dict[str, float] = {}
@@ -599,6 +607,18 @@ class HybridRetriever:
                 if any(pref in fp for pref in prefixes):
                     scores[fp] *= 1.25
 
+        if search_scope:
+            sprefixes = [p.strip("/") for p in search_scope if p.strip("/")]
+            if sprefixes:
+                scoped = {
+                    fp: sc
+                    for fp, sc in scores.items()
+                    if any(fp == pref or fp.startswith(pref + "/") for pref in sprefixes)
+                }
+                if len(scoped) >= scope_min_results:
+                    scores = scoped
+                # sinon : fallback global — le périmètre suggéré était trop étroit.
+
         ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)[:top_k]
         hits: list[RetrievalHit] = []
         for fp, sc in ranked:
@@ -631,8 +651,15 @@ class HybridRetriever:
         max_overloads: int = 2,
         cochange_override: dict[str, list[tuple[str, int]]] | None = None,
         prebuilt_fts: bool = False,
+        search_scope: list[str] | None = None,
+        scope_min_results: int = 3,
     ) -> list[RetrievalHit]:
-        """Search and rank individual symbols with separated summary priors, graph, and trivial-symbol penalty."""
+        """Search and rank individual symbols with separated summary priors, graph, and trivial-symbol penalty.
+
+        ``search_scope`` hard-restricts results to the given path prefixes, with a
+        global fallback when fewer than ``scope_min_results`` symbols match (see
+        ``search_files``).
+        """
         active_roles = self._allowed_roles(include_tests, roles)
         sem_q = semantic_query or lexical_query
         rrf_k = 60.0
@@ -743,6 +770,22 @@ class HybridRetriever:
             )
             if is_trivial and sym_name.lower() not in raw_lex_low:
                 scores[sid] *= 0.55
+
+        if search_scope:
+            sprefixes = [p.strip("/") for p in search_scope if p.strip("/")]
+            if sprefixes:
+                scoped_ids = {
+                    sid
+                    for sid in scores
+                    if any(
+                        meta_map[sid]["file_path"] == pref
+                        or meta_map[sid]["file_path"].startswith(pref + "/")
+                        for pref in sprefixes
+                    )
+                }
+                if len(scoped_ids) >= scope_min_results:
+                    scores = {sid: sc for sid, sc in scores.items() if sid in scoped_ids}
+                # sinon : fallback global — le périmètre suggéré était trop étroit.
 
         ranked_all = sorted(scores.items(), key=lambda x: x[1], reverse=True)
         hits: list[RetrievalHit] = []

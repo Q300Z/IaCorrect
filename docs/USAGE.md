@@ -161,7 +161,17 @@ Exemples :
 
 # Filtrage des faux positifs sémantiques (requêtes hors périmètre)
 .venv/bin/iacorrect search "xyzquinelignore123" --min-sim 0.45
+
+# Périmètre adaptatif : restreindre à des dossiers, repli global si résultats insuffisants
+.venv/bin/iacorrect search "refreshToken null" --scope src/main/java,src/test
 ```
+
+`--scope PATHS` (préfixes de dossiers séparés par des virgules) est un **filtre dur**
+sur les résultats, distinct des `likely_paths` (bonus souple ×1,25) utilisés en interne
+par `analyze` : si moins de 3 résultats tombent dans le périmètre, la recherche **retombe
+automatiquement** sur l'index global — un périmètre trop étroit ne renvoie donc jamais
+vide. En recherche multi-projets (`--with-deps`), le périmètre s'applique projet par
+projet (avec le même repli).
 
 ### Console SQL lecture seule (`query`)
 

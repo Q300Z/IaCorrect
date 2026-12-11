@@ -597,6 +597,14 @@ def main() -> None:
         help="Number of results (default: 10, ex. : 10)",
     )
     p_search.add_argument("--include-tests", "--all-roles", action="store_true")
+    p_search.add_argument(
+        "--scope",
+        default=None,
+        metavar="PATHS",
+        help="Préfixes de dossiers (séparés par des virgules, ex. : src/main/java,src/test) "
+        "pour restreindre les résultats ; repli sur la recherche globale si moins "
+        "de 3 résultats correspondent au périmètre",
+    )
     p_search.add_argument("--json", action="store_true", help="Output search hits as JSON")
     p_search.add_argument(
         "--min-sim",
@@ -907,6 +915,9 @@ def _dispatch(
     elif args.command == "search":
         s = _apply_memory_overrides(_resolve_settings(ws, args.project, args.repo, args.db), args)
         is_workspace_search = ws is not None and args.project and args.with_deps
+        scope_list = [
+            p for p in (getattr(args, "scope", None) or "").split(",") if p.strip()
+        ] or None
         if not is_workspace_search:
             # Check before loading the embedding model (~600 MB) to fail fast.
             _require_index(s)
@@ -926,6 +937,7 @@ def _dispatch(
                         mode=args.mode,
                         top_k=args.top,
                         include_tests=args.include_tests,
+                        search_scope=scope_list,
                     )
             else:
                 conn = _open_readonly(s)
@@ -937,6 +949,7 @@ def _dispatch(
                         mode=args.mode,
                         top_k=args.top,
                         include_tests=args.include_tests,
+                        search_scope=scope_list,
                     )
                     # Flag results whose file changed on disk since it was indexed.
                     annotate_staleness(conn, hits, s.repo_dir)

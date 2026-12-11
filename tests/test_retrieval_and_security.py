@@ -239,6 +239,115 @@ class TestRetrievalAndSecurity(unittest.TestCase):
             self.assertEqual(dpop_names[0], "createProof")
             conn.close()
 
+    def test_search_scope_hard_filter_with_global_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            conn = connect(Path(td) / "scope.db")
+            init_schema(conn, 4)
+
+            files = [
+                ("src/main/AuthService.java", "code", "com.app"),
+                ("src/main/TokenStore.java", "code", "com.app"),
+                ("src/main/KeyStore.java", "code", "com.app"),
+                ("src/test/AuthServiceTest.java", "test", "com.app"),
+            ]
+            for fp, role, pkg in files:
+                conn.execute(
+                    "INSERT INTO files(path, content_hash, language, file_role, package_name) VALUES (?, 'h', 'java', ?, ?)",
+                    (fp, role, pkg),
+                )
+
+            syms = [
+                (
+                    1,
+                    "src/main/AuthService.java",
+                    "AuthService",
+                    "refreshToken",
+                    "void refreshToken()",
+                    [1.0, 0.0, 0.0, 0.0],
+                ),
+                (
+                    2,
+                    "src/main/TokenStore.java",
+                    "TokenStore",
+                    "storeToken",
+                    "void storeToken()",
+                    [1.0, 0.0, 0.0, 0.0],
+                ),
+                (
+                    3,
+                    "src/main/KeyStore.java",
+                    "KeyStore",
+                    "loadKey",
+                    "void loadKey()",
+                    [0.0, 1.0, 0.0, 0.0],
+                ),
+                (
+                    4,
+                    "src/test/AuthServiceTest.java",
+                    "AuthServiceTest",
+                    "testRefresh",
+                    "void testRefresh()",
+                    [1.0, 0.0, 0.0, 0.0],
+                ),
+            ]
+            for sid, fp, parent, name, sig, vec in syms:
+                conn.execute(
+                    "INSERT INTO symbols(id, file_path, parent_name, name, symbol_type, signature, doc, body_preview, start_line, end_line, content_hash) VALUES (?, ?, ?, ?, 'method', ?, '', ?, 1, 10, ?)",
+                    (sid, fp, parent, name, sig, sig, f"h{sid}"),
+                )
+                conn.execute(
+                    "INSERT INTO fts_symbols(symbol_id, file_path, parent_name, name, signature, doc, body_preview, tokens) VALUES (?, ?, ?, ?, ?, '', ?, ?)",
+                    (
+                        sid,
+                        fp,
+                        parent,
+                        name,
+                        sig,
+                        sig,
+                        split_identifier_tokens(f"{fp} {parent} {name} {sig}"),
+                    ),
+                )
+                conn.execute(
+                    "INSERT INTO vec_item_map(item_id, file_path, item_type, ref_id, content_hash) VALUES (?, ?, 'symbol', ?, ?)",
+                    (sid, fp, str(sid), f"h{sid}"),
+                )
+                conn.execute(
+                    "INSERT INTO vec_symbols(item_id, embedding, ref_id, file_path) VALUES (?, ?, ?, ?)",
+                    (sid, pack_vector(vec), str(sid), fp),
+                )
+            conn.commit()
+
+            ret = HybridRetriever(conn, _FakeEmbedder())  # type: ignore[arg-type]
+
+            # 1. Sans périmètre : la recherche globale renvoie des résultats.
+            base = ret.search_files("refresh token", mode="hybrid_rrf", top_k=10)
+            self.assertTrue(base)
+
+            # 2. Périmètre large (>= scope_min_results dans src/main) : filtrage dur.
+            scoped = ret.search_files(
+                "refresh token", mode="hybrid_rrf", top_k=10, search_scope=["src/main"]
+            )
+            self.assertTrue(scoped)
+            self.assertTrue(all(h.file_path.startswith("src/main/") for h in scoped))
+
+            # 3. Périmètre hors index (0 résultat) : repli global, identique à la base.
+            fb = ret.search_files(
+                "refresh token", mode="hybrid_rrf", top_k=10, search_scope=["docs/nowhere"]
+            )
+            self.assertEqual([h.file_path for h in fb], [h.file_path for h in base])
+
+            # 4. Périmètre trop étroit (< scope_min_results) : repli global aussi.
+            fb2 = ret.search_files(
+                "refresh token", mode="hybrid_rrf", top_k=10, search_scope=["src/test"]
+            )
+            self.assertEqual([h.file_path for h in fb2], [h.file_path for h in base])
+
+            # 5. search_symbols respecte le périmètre (3 symboles dans src/main).
+            sym_scoped = ret.search_symbols("refresh token", top_k=10, search_scope=["src/main"])
+            self.assertTrue(sym_scoped)
+            self.assertTrue(all(h.file_path.startswith("src/main/") for h in sym_scoped))
+            conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

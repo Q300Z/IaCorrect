@@ -957,3 +957,28 @@ vérifiées, 4 critiques graves, 6 moyennes, 9 mineures — tout prouvé en live
 - **P2** : relations `calls` intra-classe (borné, avant toute résolution Java).
 - Push toujours bloqué (agent SSH vide) : `ssh-add ~/.ssh/id_rsa` puis
   `git push` — 7 commits en attente après celui-ci.
+
+### Périmètre adaptatif `search_scope` + repli global (2ᵉ priorité P1)
+- `retriever.py` : `search_files` et `search_symbols` gagnent `search_scope`
+  (filtre **dur** sur préfixes de chemins : `fp == pref or fp.startswith(pref+"/")`)
+  + `scope_min_results=3` ; si moins de 3 résultats dans le périmètre → **repli
+  global** (le périmètre trop étroit ne vide jamais les résultats). Distinct de
+  `likely_paths` (bonus souple ×1,25), comme demandé par la revue externe.
+- `workspace.py` : `search_files` propage le périmètre projet par projet (chaque
+  sous-retriever applique son propre repli) et filtre les matchs cross-projets.
+- `cli.py` : `search --scope PATHS` (liste séparée par virgules), câblé sur les
+  deux branches (mono-projet et workspace).
+- Test `test_search_scope_hard_filter_with_global_fallback` (5 cas : global,
+  filtre dur, repli ×2, symboles) → **151/151** ; ruff check + format OK.
+- **Vérif live scribejava** (index v3, `--no-reindex`, mode fts) : scope
+  `scribejava-core/.../core/model` → 5/5 résultats dans le scope, hors-scope
+  (`DefaultApi20`, `OAuth20Service`, `AuthEventListener`) exclus, classement
+  interne préservé ; scope très étroit (1 fichier) → repli identique au global.
+  NB : scribejava est **multi-module** → un scope doit inclure le préfixe module
+  (`scribejava-core/src/...`) ; `src/main/java` seul → 0 résultat → repli
+  (comportement normal, explicité dans l'aide CLI).
+- Docs : USAGE.md (exemple + paragraphe de sémantique/repli), README (exemple).
+- **Suites volontairement hors de ce commit** : (a) câblage dans `analyze`
+  (`search_scope=likely_paths`) → changerait les chiffres A/B du README, à valider
+  par re-run `compare` (serveur LLM dispo) avant de toucher au README ; (b)
+  exposition du paramètre dans les outils OC/AG → après validation de la valeur.

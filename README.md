@@ -182,6 +182,7 @@ Manuellement, sinon :
 # Statistiques, recherche, analyse d'issue, requêtes structurelles, benchmark, comparatif A/B
 .venv/bin/iacorrect stats
 .venv/bin/iacorrect search "refresh_token null overwrite" --mode hybrid_graph --top 10
+.venv/bin/iacorrect search "refreshToken null" --scope src/main/java  # périmètre adaptatif (repli global si < 3 résultats)
 .venv/bin/iacorrect analyze "Votre ticket..."
 .venv/bin/iacorrect query --sql "SELECT relation, target_type FROM type_relations WHERE target_type = 'User'"
 .venv/bin/iacorrect benchmark --limit 40

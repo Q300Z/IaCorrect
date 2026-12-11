@@ -214,6 +214,8 @@ class WorkspaceRetriever:
         roles: tuple[str, ...] | None = None,
         likely_paths: list[str] | None = None,
         prebuilt_fts: bool = False,
+        search_scope: list[str] | None = None,
+        scope_min_results: int = 3,
     ) -> list[RetrievalHit]:
         """Search files across primary and dependency projects with cross-project graph resolution."""
         active_roles = (
@@ -223,6 +225,7 @@ class WorkspaceRetriever:
         )
         all_hits: list[RetrievalHit] = []
         primary_files: list[str] = []
+        sprefixes = [p.strip("/") for p in (search_scope or []) if p.strip("/")]
 
         for idx, h in enumerate(self._handles):
             hits = h.retriever.search_files(
@@ -234,6 +237,8 @@ class WorkspaceRetriever:
                 roles=roles,
                 likely_paths=likely_paths,
                 prebuilt_fts=prebuilt_fts,
+                search_scope=search_scope,
+                scope_min_results=scope_min_results,
             )
             for item in hits:
                 item.score *= h.weight
@@ -243,6 +248,12 @@ class WorkspaceRetriever:
                 all_hits.extend(hits)
             else:
                 cross = self._cross_project_matches(primary_files, h, active_roles)
+                if sprefixes:
+                    cross = {
+                        fp: b
+                        for fp, b in cross.items()
+                        if any(fp == pref or fp.startswith(pref + "/") for pref in sprefixes)
+                    }
                 by_fp = {item.file_path: item for item in hits}
                 for fp, bonus in cross.items():
                     if fp in by_fp:
