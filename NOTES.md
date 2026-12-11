@@ -1253,3 +1253,58 @@ nginx-proxy-manager (propriétés fléchées de littéraux d'objets non couverte
   nouvelle facture » est perdu → ranking FTS/vecteurs penche sur deleteFac),
   puis hook Antigravity (rien à faire, `enabled: false` confirmé), puis
   résolution de types Java.
+
+---
+
+## Session (14) — 2026-12-11 — Chantier anomalie createFac/deleteFac : capture JSDoc
+
+### Objectif
+3e reporté : le JSDoc au-dessus des déclarations JS n'était pas indexé
+(`doc=""` sur les 4 symboles de ctrlFac.js confirmé en base). Le JSDoc
+« Crée une nouvelle facture » de createFac était perdu alors que deleteFac
+contient « facture » ×3 dans son corps → ranking penche sur deleteFac.
+
+### Réalisé (`js_extractor.py`, OUTPUT_VERSIONS javascript/typescript 3 → 4)
+- `_find_leading_jsdoc(text, jsdocs, match_start)` : bloc JSDoc nettoyé
+  immédiatement au-dessus d'une déclaration (gap whitespace uniquement →
+  pas de rattachement à travers du code intermédiaire), première ligne
+  conservée, 500 car. max. Précalcul `jsdocs` (start, end, contenu) via
+  `_JSDOC_BLOCK_RE`.
+- Les 5 sites de création de symboles (class, functions regex, export default
+  ES/CJS, exports assignés) passent `doc=_find_leading_jsdoc(...)`.
+- **Bug découvert pendant la validation** : le `content_hash` du symbole ne
+  couvrait que le corps → le cache de vecteurs de l'indexer (clé =
+  content_hash) réutilisait l'embedding « Doc: absent » malgré le doc
+  capturé (scores hybrides inchangés à l'identique). Fix :
+  `content_hash=sha256_text(body + "\x00" + doc)` aux 5 sites. Validation :
+  « Computing 11 symbol embeddings (reused 0) » sur API-COMPTA.
+- `doc` est déjà consommé partout : `fts_symbols.doc` (poids bm25 10.0, le
+  plus haut), `_build_symbol_embed_text` (`Doc: …`), prompt de résumé
+  (indexer.py ~1168). Squelette = signatures seules pour TOUS les
+  extracteurs (java/python inclus) → choix de design conservé (pas de doc
+  dans `class_skeleton`).
+
+### Validation (API-COMPTA, copie de index_apicompta.db ré-indexée v4)
+- Docs capturés : getAllFac/createFac/modifyFac/deleteFac = 4 JSDoc FR ✓.
+- Canal vecteur « créer une facture » : createFac #1 (dist 0.5203,
+  sim ≈0.48 — métrique E2E de l'anomalie : 0.43 pour deleteFac avant).
+- Hybride : « lister les factures » getAllFac #1 (avant #3) ✓ ;
+  « supprimer une facture » deleteFac #1 ✓ ; « créer une facture »
+  createFac #2 (avant #3).
+- **Résiduel documenté** : deleteFac reste #1 sur « créer une facture » —
+  égalité RRF exacte (0.032266 les deux : FTS#1+vec#3 vs FTS#3+vec#1).
+  Cause : FTS sans stemming FR (« créer » ≠ « Crée ») + « facture » ×3 dans
+  le corps de deleteFac vs ×0 dans createFac. Piste chantier suivant :
+  expansion préfixe FR dans `sanitize_fts_query` (ex. « créer » → `cré*`) —
+  impact global → re-run compare requis avant merge.
+
+### Tests
+- `test_js_jsdoc_leading_comment_captured` : capture, non-rattachement à
+  travers du code, classes/exports nommés, et non-régression content_hash
+  (JSDoc ajouté au corps inchangé → hash différent).
+- Suite : **168/168**, ruff OK.
+
+### Prochaines étapes
+- [ ] Commit signé GPG + push.
+- [ ] Chantier « morphologie FR dans les requêtes FTS » (préfixes verbes
+  -er) ou résolution de types Java (dernier reporté).

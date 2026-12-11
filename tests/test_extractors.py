@@ -546,6 +546,74 @@ router.route('/').get((req, res) => {});
             )
         )
 
+    def test_js_jsdoc_leading_comment_captured(self) -> None:
+        """JSDoc collé au-dessus d'une déclaration → ``doc`` du symbole.
+
+        Corrige l'anomalie createFac/deleteFac : le corps de ``createFac`` ne
+        contient pas le mot « facture » (contrairement à ``deleteFac``), donc
+        sans JSDoc le ranking FTS/vecteur penche sur deleteFac pour
+        « créer une facture ».
+        """
+        src = """/**
+ * Crée une nouvelle facture
+ */
+exports.createFac = async (req, res, next) => {
+    return Fac.save()
+}
+
+/**
+ * Supprime une facture
+ */
+exports.deleteFac = async (req, res) => {
+    return Fac.deleteOne()
+}
+"""
+        ext = JsExtractor().extract("controllers/fac.js", src, sha256_text(src))
+        docs = {s.name: s.doc for s in ext.symbols}
+        self.assertIn("Crée une nouvelle facture", docs["createFac"])
+        self.assertIn("Supprime une facture", docs["deleteFac"])
+
+        # Pas de JSDoc au-dessus → doc vide ; JSDoc détaché par du code → non
+        # rattaché au symbole suivant.
+        src2 = """function plain() {}
+
+/**
+ * Doc A
+ */
+function a() {}
+function b() {}
+"""
+        ext = JsExtractor().extract("src/x.js", src2, sha256_text(src2))
+        docs = {s.name: s.doc for s in ext.symbols}
+        self.assertEqual(docs["plain"], "")
+        self.assertIn("Doc A", docs["a"])
+        self.assertEqual(docs["b"], "")
+
+        # Classes et exports nommés également couverts.
+        src3 = """/**
+ * Service de comptes
+ */
+export class AccountService {}
+
+/**
+ * Exporte la config
+ */
+export const config = { retry: 3 }
+"""
+        ext = JsExtractor().extract("src/svc.ts", src3, sha256_text(src3))
+        docs = {s.name: s.doc for s in ext.symbols}
+        self.assertIn("Service de comptes", docs["AccountService"])
+        self.assertIn("Exporte la config", docs["config"])
+
+        # Le doc participe au content_hash du symbole : ajouter un JSDoc sans
+        # changer le corps doit invalider le hash (sinon le cache de vecteurs
+        # de l'indexer réutilise l'ancien embedding « Doc: absent »).
+        bare = "exports.f = (x) => {\n    return x\n}\n"
+        with_doc = "/**\n * Doc\n */\n" + bare
+        h_bare = JsExtractor().extract("a.js", bare, sha256_text(bare)).symbols[0].content_hash
+        h_doc = JsExtractor().extract("a.js", with_doc, sha256_text(with_doc)).symbols[0].content_hash
+        self.assertNotEqual(h_bare, h_doc)
+
     def test_python_decorator_span(self) -> None:
         """Le span d'une définition Python inclut ses lignes de décorateurs."""
         py = """import functools

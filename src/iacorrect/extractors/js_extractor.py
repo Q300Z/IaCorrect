@@ -216,6 +216,31 @@ def _find_block_end_line(lines: list[str], start_idx: int) -> int:
     return limit
 
 
+def _find_leading_jsdoc(text: str, jsdocs: list[tuple[int, int, str]], match_start: int) -> str:
+    """Cleaned JSDoc block immediately above a declaration, if any.
+
+    The block must end right before the match (whitespace-only gap) so a doc
+    comment never attaches across intervening code (e.g. the tail of a
+    previous function). Returns "" when no JSDoc qualifies.
+    """
+    best_start = -1
+    best_content = ""
+    for start, end, content in jsdocs:
+        if end > match_start or text[end:match_start].strip():
+            continue
+        if start > best_start:
+            best_start = start
+            best_content = content
+    if best_start < 0:
+        return ""
+    cleaned: list[str] = []
+    for raw in best_content.splitlines():
+        stripped = re.sub(r"^\s*\*?\s?", "", raw).strip()
+        if stripped:
+            cleaned.append(stripped)
+    return "\n".join(cleaned)[:500]
+
+
 def extract_js_blocks(
     rel_path: str,
     text: str,
@@ -228,6 +253,7 @@ def extract_js_blocks(
     fname = Path(rel_path).name
     stem = Path(rel_path).stem
     imports = sorted(set(_IMPORT_RE.findall(text)))
+    jsdocs = [(m.start(), m.end(), m.group(1)) for m in _JSDOC_BLOCK_RE.finditer(text)]
     symbols: list[ExtractedSymbol] = []
     ui_strings: list[ExtractedString] = []
     used_starts = seen_starts if seen_starts is not None else set()
@@ -238,17 +264,18 @@ def extract_js_blocks(
         abs_start = line_offset + local_start
         abs_end = line_offset + local_end
         body = "\n".join(lines[local_start - 1 : local_end])
+        doc = _find_leading_jsdoc(text, jsdocs, m.start())
         symbols.append(
             ExtractedSymbol(
                 parent_name=fname,
                 name=m.group(1),
                 symbol_type="js_class",
                 signature=m.group(0).strip(),
-                doc="",
+                doc=doc,
                 body_preview=body[:1800],
                 start_line=abs_start,
                 end_line=abs_end,
-                content_hash=sha256_text(body),
+                content_hash=sha256_text(body + "\x00" + doc),
             )
         )
         used_starts.add(abs_start)
@@ -275,17 +302,18 @@ def extract_js_blocks(
             local_end = _find_block_end_line(cleaned_lines, local_start - 1)
             abs_end = line_offset + local_end
             body = "\n".join(lines[local_start - 1 : local_end])
+            doc = _find_leading_jsdoc(text, jsdocs, m.start())
             symbols.append(
                 ExtractedSymbol(
                     parent_name=fname,
                     name=name,
                     symbol_type="js_function",
                     signature=m.group(0).strip().rstrip("{").strip(),
-                    doc="",
+                    doc=doc,
                     body_preview=body[:1800],
                     start_line=abs_start,
                     end_line=abs_end,
-                    content_hash=sha256_text(body),
+                    content_hash=sha256_text(body + "\x00" + doc),
                 )
             )
 
@@ -299,17 +327,18 @@ def extract_js_blocks(
         abs_end = line_offset + local_end
         body = "\n".join(lines[local_start - 1 : local_end])
         sig = lines[local_start - 1].strip() if local_start - 1 < len(lines) else "export default"
+        doc = _find_leading_jsdoc(text, jsdocs, m.start())
         symbols.append(
             ExtractedSymbol(
                 parent_name=fname,
                 name=stem,
                 symbol_type="js_default_export",
                 signature=sig[:260],
-                doc="",
+                doc=doc,
                 body_preview=body[:1800],
                 start_line=abs_start,
                 end_line=abs_end,
-                content_hash=sha256_text(body),
+                content_hash=sha256_text(body + "\x00" + doc),
             )
         )
 
@@ -323,17 +352,18 @@ def extract_js_blocks(
         abs_end = line_offset + local_end
         body = "\n".join(lines[local_start - 1 : local_end])
         sig = lines[local_start - 1].strip() if local_start - 1 < len(lines) else "module.exports"
+        doc = _find_leading_jsdoc(text, jsdocs, m.start())
         symbols.append(
             ExtractedSymbol(
                 parent_name=fname,
                 name=stem,
                 symbol_type="js_default_export",
                 signature=sig[:260],
-                doc="",
+                doc=doc,
                 body_preview=body[:1800],
                 start_line=abs_start,
                 end_line=abs_end,
-                content_hash=sha256_text(body),
+                content_hash=sha256_text(body + "\x00" + doc),
             )
         )
 
@@ -347,17 +377,18 @@ def extract_js_blocks(
         abs_end = line_offset + local_end
         body = "\n".join(lines[local_start - 1 : local_end])
         sig = lines[local_start - 1].strip() if local_start - 1 < len(lines) else m.group(0).strip()
+        doc = _find_leading_jsdoc(text, jsdocs, m.start())
         symbols.append(
             ExtractedSymbol(
                 parent_name=fname,
                 name=m.group(1),
                 symbol_type="js_export",
                 signature=sig[:260],
-                doc="",
+                doc=doc,
                 body_preview=body[:1800],
                 start_line=abs_start,
                 end_line=abs_end,
-                content_hash=sha256_text(body),
+                content_hash=sha256_text(body + "\x00" + doc),
             )
         )
 
@@ -417,7 +448,7 @@ class JsExtractor:
     EXCLUDED_EXTENSIONS: frozenset[str] = frozenset({".min.js", ".min.css"})
     #: Current output version per produced language. Bump the entry of a
     #: language whose OUTPUT changed so only that language is re-extracted.
-    OUTPUT_VERSIONS: ClassVar[dict[str, int]] = {"javascript": 3, "typescript": 3}
+    OUTPUT_VERSIONS: ClassVar[dict[str, int]] = {"javascript": 4, "typescript": 4}
 
     def extract(self, rel_path: str, text: str, content_hash: str) -> FileExtraction:
         imports, symbols, ui_strings = extract_js_blocks(rel_path, text)
