@@ -130,16 +130,21 @@ class TestOpenIndexDbGuards(unittest.TestCase):
         conn.commit()
         conn.close()
 
-    def test_stale_extractor_version_forces_full_rebuild(self) -> None:
-        """Rows indexed with an older (or NULL) extractor version force a rebuild."""
+    def test_stale_extractor_version_keeps_incremental(self) -> None:
+        """Version bump no longer forces a global rebuild: stale files are
+        re-extracted in place by _compute_change_set instead (summaries and
+        unchanged vectors survive)."""
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             settings = _settings(root)
             self._seed_db(settings, last_indexed_commit="150", repo_identity="svn:https://x|trunk")
             self._seed_file(settings, extractor_version=None)
             vcs = _FakeVcs(head="150", identity="svn:https://x|trunk")
-            _, _, _, full = _open_index_db(settings, vcs, "150", False, settings.embedding_dim)
-            self.assertTrue(full)
+            _, last_rev, _, full = _open_index_db(
+                settings, vcs, "150", False, settings.embedding_dim
+            )
+            self.assertFalse(full)
+            self.assertEqual(last_rev, "150")
 
     def test_current_extractor_version_keeps_incremental(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -171,6 +176,39 @@ class TestComputeChangeSetFullScan(unittest.TestCase):
             self.assertIn("src/Main.java", candidates)
             self.assertEqual(deleted, set())
             self.assertEqual(dirty, set())
+            conn.close()
+
+
+class TestComputeChangeSetStaleVersion(unittest.TestCase):
+    def test_stale_extractor_version_files_join_incremental_candidates(self) -> None:
+        """Rows indexed with an older (or NULL) extractor version are re-extracted
+        in place on the next incremental run, without a global rebuild."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            settings = _settings(root)
+            conn = connect(settings.db_path)
+            init_schema(conn)
+            conn.execute(
+                "INSERT INTO files(path, content_hash, extractor_version) "
+                "VALUES ('src/old.js', 'h1', NULL)"
+            )
+            conn.execute(
+                "INSERT INTO files(path, content_hash, extractor_version) "
+                "VALUES ('src/current.js', 'h2', ?)",
+                (EXTRACTOR_VERSION,),
+            )
+            conn.commit()
+            candidates, deleted, _dirty = _compute_change_set(
+                conn,
+                settings,
+                _FakeVcs(head="150", identity="svn:https://x|trunk"),
+                "150",
+                "150",
+                set(),
+            )
+            self.assertIn("src/old.js", candidates)
+            self.assertNotIn("src/current.js", candidates)
+            self.assertEqual(deleted, set())
             conn.close()
 
 

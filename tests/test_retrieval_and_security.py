@@ -348,6 +348,45 @@ class TestRetrievalAndSecurity(unittest.TestCase):
             self.assertTrue(all(h.file_path.startswith("src/main/") for h in sym_scoped))
             conn.close()
 
+    def test_graph_neighbors_follows_calls_relation(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            conn = connect(Path(td) / "calls.db")
+            init_schema(conn, 4)
+
+            for sid, fp, cls in (
+                (1, "src/main/AService.java", "AService"),
+                (2, "src/main/Logger.java", "Logger"),
+            ):
+                conn.execute(
+                    "INSERT INTO files(path, content_hash, language, file_role, package_name) VALUES (?, 'h', 'java', 'code', 'com.app')",
+                    (fp,),
+                )
+                conn.execute(
+                    "INSERT INTO symbols(id, file_path, parent_name, name, symbol_type, signature, doc, body_preview, start_line, end_line, content_hash) VALUES (?, ?, '', ?, 'class', ?, '', '', 1, 5, ?)",
+                    (sid, fp, cls, f"class {cls}", f"h{cls}"),
+                )
+            conn.execute(
+                "INSERT INTO type_relations(file_path, source_class, relation, target_type) VALUES ('src/main/AService.java', 'AService', 'calls', 'Logger')"
+            )
+            conn.commit()
+
+            ret = HybridRetriever(conn, _FakeEmbedder())  # type: ignore[arg-type]
+            neighbors = {
+                fp: src
+                for fp, _bonus, src in ret._graph_neighbors(["src/main/AService.java"], ("code",))
+            }
+            self.assertEqual(neighbors.get("src/main/Logger.java"), "type_graph")
+
+            # Contrôle : sans la ligne `calls`, l'arête vers Logger disparaît.
+            conn.execute("DELETE FROM type_relations")
+            conn.commit()
+            neighbors2 = {
+                fp
+                for fp, _bonus, _src in ret._graph_neighbors(["src/main/AService.java"], ("code",))
+            }
+            self.assertNotIn("src/main/Logger.java", neighbors2)
+            conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

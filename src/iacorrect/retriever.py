@@ -431,7 +431,7 @@ class HybridRetriever:
                 )
             ]
             for tr in self.conn.execute(
-                "SELECT target_type FROM type_relations WHERE file_path = ?", (seed_fp,)
+                "SELECT target_type, relation FROM type_relations WHERE file_path = ?", (seed_fp,)
             ):
                 tname = tr["target_type"]
                 targets = self._fqn_to_files.get(f"{seed_pkg}.{tname}") or (
@@ -439,9 +439,12 @@ class HybridRetriever:
                     if len(self._simple_to_files.get(tname, [])) <= 2
                     else []
                 )
+                # `calls` (invocation) est un signal d'accouplement plus fort que
+                # `uses_type` (simple mention du type).
+                bonus = 0.0036 if tr["relation"] == "calls" else 0.0032
                 for tfp in targets or []:
                     if tfp != seed_fp:
-                        consider(tfp, 0.0032 * decay, "type_graph", degree=self._type_degree(tfp))
+                        consider(tfp, bonus * decay, "type_graph", degree=self._type_degree(tfp))
 
             for cname in seed_classes:
                 for tr in self.conn.execute(

@@ -77,6 +77,34 @@ public class DemoService extends BaseService implements TokenRepository<String, 
         self.assertIn("route", kinds)
         self.assertIn("error", kinds)
 
+    def test_java_calls_relations_bounded_receiver_heuristic(self) -> None:
+        code = """
+package com.acme.svc;
+
+public class OrderService {
+    private TokenStore tokens;
+
+    public String submit() {
+        Logger.log("submitting");
+        this.audit();
+        tokens.store();
+        return Tokens.create();
+    }
+
+    private void audit() {}
+}
+"""
+        ext = JavaExtractor().extract(
+            "src/main/java/com/acme/svc/OrderService.java",
+            code,
+            sha256_text(code),
+        )
+        calls = {(r.source_class, r.target_type) for r in ext.relations if r.relation == "calls"}
+        # Seul le récepteur identifiant simple en majuscule (convention de type
+        # Java) émet une relation `calls` ; `this.`, minuscule, chaîne ou
+        # field_access sont exclus.
+        self.assertEqual(calls, {("OrderService", "Logger"), ("OrderService", "Tokens")})
+
     def test_jsp_extractor(self) -> None:
         jsp = """
 <%-- Commentaire JSP a ignorer --%>

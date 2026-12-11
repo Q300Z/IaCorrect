@@ -149,7 +149,7 @@ Manuellement, sinon :
 
 - **Extracteurs par langage** ([src/iacorrect/extractors/](src/iacorrect/extractors/__init__.py)) :
   - `base.py` : modèles, protocole `FileExtractor`, `read_text_robust` (UTF-8 / CP1252 / Latin-1)
-  - `java_extractor.py` : Tree-sitter Java, `type_relations` AST sans corruption de génériques, squelettes sans accesseurs triviaux, découpage des méthodes longues
+  - `java_extractor.py` : Tree-sitter Java, `type_relations` AST sans corruption de génériques (héritage, implémentation, types utilisés, **appels** `Foo.bar()`), squelettes sans accesseurs triviaux, découpage des méthodes longues
   - `jsp_extractor.py` : `.jsp` / `.jspx` / `.tag` (imports, `jsp:useBean`, i18n, routes, EL, scriptlets, JS)
   - `xml_extractor.py` : `.xml` (Spring, Struts, MyBatis/iBATIS `xml_query` avec lignes exactes, `web.xml`, `pom.xml`)
   - `sql_extractor.py` : `.sql` / `.pls` / `.pkb` / `.pks` (DDL & packages PL/SQL)
@@ -233,6 +233,8 @@ Index (HEAD `a703b72b`, reconstruit après les correctifs d'extracteurs et la mi
 > Mesure reproductible : `iacorrect benchmark --limit 40` (cases historiques minées sans fuite depuis `co_changes`). Index reconstruit après les correctifs d'extracteurs et la migration `EXTRACTOR_VERSION`, avec le budget de résumés porté de 60 à 151 (100 code + 51 docs, `gemma4-26b`). `scribejava` étant 100 % Java, son extraction n'est pas affectée par les correctifs JS/TS/Vue/Python/SQL — vérifié : symboles, `type_relations` et imports **identiques au run précédent** (empreintes comparées) ; les variations de quelques points proviennent uniquement de la régénération non déterministe des résumés LLM. `hybrid_graph` conserve sa tête (`Recall@5` 53.6 %, MRR 0.531) ; `sym_hybrid` gagne en profondeur (`Recall@10` 60.0 %, `Recall@20` 68.3 %) ; les latences montent de ~10 à 25 ms avec 2,5× plus de vecteurs résumés, le `fts` restant quasi instantané.
 >
 > Table re-générée le 2026-12-11 avec l'ajout de `Precision@K` sur le **même index** : `Recall`/`MRR`/`Any@10` strictement identiques (reproductibilité confirmée), seules les latences varient selon la charge machine. La précision reste basse par construction (1 à 5 fichiers cibles par cas pour 228 fichiers de code indexés) : `hybrid_graph` mène `Prec@5` (20,5 %, soit ~1 fichier pertinent dans le top 5) — ce qui quantifie la marge de progrès du classement et du périmètre de recherche (chantier P1).
+>
+> Les relations d'**appels** Java (`calls`, `EXTRACTOR_VERSION` 2) ont été ajoutées ensuite et validées par A/B sur le même dépôt : la ré-indexation incrémentale les ajoute (+461 arêtes sur scribejava) **sans aucun appel LLM ni embedding** (summaries et vecteurs préservés, symboles recyclés par `content_hash`), et le benchmark `--limit 40` est **strictement identique** au tableau ci-dessus (aucune régression ; sur ce dépôt les cibles d'appels sont déjà couvertes par `uses_type`/`imports`, d'où un classement inchangé — la valeur est la requêtabilité « qui appelle X » et le socle du futur chantier de résolution de types).
 
 ### Comparaison A/B : Indexé (`iacorrect`) vs Agent sans index (style OpenCode)
 

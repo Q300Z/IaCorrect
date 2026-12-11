@@ -170,12 +170,13 @@ class WorkspaceRetriever:
                         candidates[tfp] = max(candidates.get(tfp, 0.0), 0.004 * dep_handle.weight)
 
             for tr in primary_conn.execute(
-                "SELECT DISTINCT target_type FROM type_relations WHERE file_path = ? AND relation = 'uses_type'",
+                "SELECT DISTINCT target_type, relation FROM type_relations WHERE file_path = ? AND relation IN ('uses_type', 'calls')",
                 (sfp,),
             ):
                 tname = tr["target_type"]
+                bonus = 0.0036 if tr["relation"] == "calls" else 0.0032
                 for tfp in dep_ret._simple_to_files.get(tname, [])[:3]:
-                    candidates[tfp] = max(candidates.get(tfp, 0.0), 0.0032 * dep_handle.weight)
+                    candidates[tfp] = max(candidates.get(tfp, 0.0), bonus * dep_handle.weight)
                 for imp_tr in dep_handle.conn.execute(
                     f"""
                     SELECT t.file_path

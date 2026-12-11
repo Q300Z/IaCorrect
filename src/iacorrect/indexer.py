@@ -473,25 +473,14 @@ def _open_index_db(
     history or rollback -> rebuild. Returns (conn, last_rev, prev_dirty, full).
     """
     meta: dict[str, str] = {}
-    stale_extractor_row = None
     # Guard against missing/corrupt meta or embedding model/dim mismatch
     if not full and settings.db_path.exists():
         try:
             tmp_conn = connect(settings.db_path)
             meta = {r["key"]: r["value"] for r in tmp_conn.execute("SELECT key, value FROM meta")}
-            # Extractor version guard: a bump changes how EVERY file is
-            # extracted (spans, symbol types), so any file indexed with an
-            # older or missing version must be re-extracted. Incremental runs
-            # only revisit VCS-dirty files, hence the global force-rebuild.
-            stale_extractor_row = tmp_conn.execute(
-                "SELECT 1 FROM files WHERE extractor_version IS NULL "
-                "OR extractor_version != ? LIMIT 1",
-                (EXTRACTOR_VERSION,),
-            ).fetchone()
             tmp_conn.close()
         except sqlite3.Error:
             meta = {}
-            stale_extractor_row = None
             full = True
         prev_model = meta.get("embedding_model")
         prev_dim = meta.get("embedding_dim")
@@ -516,13 +505,6 @@ def _open_index_db(
                 "Repository identity changed (%s -> %s); forcing full rebuild.",
                 prev_identity,
                 identity,
-            )
-            full = True
-
-        if stale_extractor_row is not None:
-            logger.info(
-                "Extractor version changed (database < %s); forcing full rebuild to re-extract.",
-                EXTRACTOR_VERSION,
             )
             full = True
 
@@ -623,6 +605,22 @@ def _compute_change_set(
             else:
                 candidate_paths.add(old_dp)
 
+        # Extractor version bump: re-extract IN PLACE every file indexed with an
+        # older (or missing) version. The per-file check in the batch loop then
+        # refuses to skip them, while unchanged summaries and symbol vectors
+        # survive — no wasteful LLM re-summarization or re-embedding, and no
+        # table drop (co-change history and meta are preserved).
+        stale_rows = conn.execute(
+            "SELECT path FROM files WHERE extractor_version IS NULL OR extractor_version != ?",
+            (EXTRACTOR_VERSION,),
+        ).fetchall()
+        if stale_rows:
+            candidate_paths.update(r["path"] for r in stale_rows)
+            logger.info(
+                "Extractor version changed: %d file(s) will be re-extracted in place.",
+                len(stale_rows),
+            )
+
         deleted_paths -= candidate_paths
         if not candidate_paths and not deleted_paths and last_rev == head_rev:
             logger.info("Index already up to date at %s.", head_rev[:10])
@@ -719,6 +717,10 @@ def _index_candidate_batches(
         batch_paths = sorted_candidates[start_idx : start_idx + batch_files]
         extractions: list[FileExtraction] = []
         cached_vecs_by_file: dict[str, dict[str, bytes]] = {}
+        # summaries + vecteurs des fichiers ré-extrayés avec un contenu inchangé
+        # (bump d'EXTRACTOR_VERSION) : préservés pour éviter une régénération LLM
+        # inutile sur un contenu strictement identique.
+        preserved_meta: dict[str, tuple[str, bytes | None]] = {}
 
         t0 = time.perf_counter()
         for rel_path in batch_paths:
@@ -726,7 +728,7 @@ def _index_candidate_batches(
             if ext is None:
                 continue
             existing = conn.execute(
-                "SELECT content_hash, extractor_version FROM files WHERE path = ?",
+                "SELECT content_hash, extractor_version, summary FROM files WHERE path = ?",
                 (rel_path,),
             ).fetchone()
             if (
@@ -736,6 +738,21 @@ def _index_candidate_batches(
                 and not full
             ):
                 continue
+
+            if existing and existing["content_hash"] == ext.content_hash and existing["summary"]:
+                sv = conn.execute(
+                    """
+                    SELECT v.embedding
+                    FROM vec_item_map m
+                    JOIN vec_summaries v ON v.item_id = m.item_id
+                    WHERE m.file_path = ? AND m.item_type = 'file_summary'
+                    """,
+                    (rel_path,),
+                ).fetchone()
+                preserved_meta[rel_path] = (
+                    existing["summary"],
+                    sv["embedding"] if sv else None,
+                )
 
             cached: dict[str, bytes] = {}
             for vr in conn.execute(
@@ -806,7 +823,7 @@ def _index_candidate_batches(
                         path, content_hash, extractor_version, language, file_role,
                         package_name, class_skeleton, summary, updated_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(path) DO UPDATE SET
                         content_hash = excluded.content_hash,
                         extractor_version = excluded.extractor_version,
@@ -814,7 +831,7 @@ def _index_candidate_batches(
                         file_role = excluded.file_role,
                         package_name = excluded.package_name,
                         class_skeleton = excluded.class_skeleton,
-                        summary = NULL,
+                        summary = excluded.summary,
                         updated_at = excluded.updated_at
                     """,
                     (
@@ -825,16 +842,40 @@ def _index_candidate_batches(
                         ext.file_role,
                         ext.package_name,
                         ext.class_skeleton,
+                        preserved_meta.get(ext.path, (None, None))[0],
                         now_iso,
                     ),
                 )
+                preserved = preserved_meta.get(ext.path)
                 conn.execute(
                     """
                     INSERT INTO fts_files(file_path, package_name, summary, skeleton)
-                    VALUES (?, ?, '', ?)
+                    VALUES (?, ?, ?, ?)
                     """,
-                    (ext.path, ext.package_name, ext.class_skeleton),
+                    (
+                        ext.path,
+                        ext.package_name,
+                        preserved[0] if preserved else "",
+                        ext.class_skeleton,
+                    ),
                 )
+                if preserved is not None and preserved[1] is not None:
+                    # Re-colle le vecteur de summary préservé (détruit par
+                    # _delete_file_data) : même contenu → même résumé valide.
+                    mcur = conn.execute(
+                        """
+                        INSERT INTO vec_item_map(file_path, item_type, ref_id, content_hash)
+                        VALUES (?, 'file_summary', ?, ?)
+                        """,
+                        (ext.path, ext.path, f"summary:{len(preserved[0])}"),
+                    )
+                    conn.execute(
+                        """
+                        INSERT INTO vec_summaries(item_id, embedding, ref_id, file_path)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (mcur.lastrowid, preserved[1], ext.path, ext.path),
+                    )
 
                 for imp in ext.imports:
                     conn.execute(

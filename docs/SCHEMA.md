@@ -99,7 +99,7 @@ symbole (canal « graphe » de la recherche).
 | --- | --- | --- |
 | `file_path` | TEXT (PK composite) | fichier où la relation est déclarée |
 | `source_class` | TEXT (PK composite) | classe source |
-| `relation` | TEXT (PK composite) | `extends`, `implements` ou `uses_type` |
+| `relation` | TEXT (PK composite) | `extends`, `implements`, `uses_type` ou `calls` |
 | `target_type` | TEXT (PK composite) | type cible |
 
 Index `idx_type_rel_target` : requêtes structurelles du type « qui utilise/étend X »
@@ -214,6 +214,7 @@ Notes :
 | `extends` | Java (`superclass`, interfaces d'une interface), Python (classes de base) |
 | `implements` | Java (`implements` d'une classe) |
 | `uses_type` | champs Java, annotations/références XML, composants Vue |
+| `calls` | Java : appel statique/de type `Foo.bar()` dans un corps de méthode (heuristique bornée, récepteur identifiant simple en majuscule) |
 
 ### `vec_item_map.item_type`
 
@@ -231,7 +232,7 @@ Notes :
 1. **Canal lexical** : `fts_symbols` + `fts_files` + `fts_ui` (scores FTS5).
 2. **Canal vectoriel** : KNN sur `vec_symbols`/`vec_summaries` via `vec_item_map`
    (`item_type = 'symbol'` / `'file_summary'`), distance cosinus → `vector_similarity`.
-3. **Canal graphe** : `type_relations` (extends/implements/uses_type) et
+3. **Canal graphe** : `type_relations` (extends/implements/uses_type/calls) et
    `file_imports` étendent le jeu de fichiers candidats autour des hits.
 4. **Co-changes** : `co_changes` ponctue les fichiers historiquement liés.
 5. **Filtrage par rôle** : `files.file_role` — par défaut `code` seul ;

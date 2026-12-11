@@ -420,6 +420,22 @@ class JavaExtractor:
                     walk(child, class_stack)
                 return
 
+            if node.type == "method_invocation":
+                # `calls` relation (bornée, sans résolution de types) : l'appel est
+                # attribué à la classe englobante uniquement quand le récepteur est un
+                # identifiant simple commençant par une majuscule (convention Java :
+                # appel statique ou de type). `this.foo()`, `foo()`, `a.b().c()` et
+                # `System.out.println()` (field_access) sont volontairement ignorés.
+                if class_stack:
+                    obj = node.child_by_field_name("object")
+                    if obj is not None and obj.type == "identifier":
+                        recv = _node_text(obj, source_bytes)
+                        if recv and recv[0].isupper():
+                            relations.append(ExtractedRelation(class_stack[-1], "calls", recv))
+                for child in node.children:
+                    walk(child, class_stack)
+                return
+
             if node.type in ("string_literal", "text_block"):
                 val = _node_text(node, source_bytes).strip()
                 if val.startswith('"""') and val.endswith('"""') and len(val) >= 6:

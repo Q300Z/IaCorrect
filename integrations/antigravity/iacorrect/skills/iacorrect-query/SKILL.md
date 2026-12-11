@@ -19,7 +19,7 @@ they are managed by the search engine.
 | --- | --- | --- |
 | `files` | one row per indexed file | `path`, `language`, `file_role`, `class_skeleton`, `summary` |
 | `symbols` | extracted symbols (AST/regex) | `name`, `parent_name`, `symbol_type`, `start_line`, `end_line` |
-| `type_relations` | type edges | `source_class`, `relation` (extends/implements/uses_type), `target_type` |
+| `type_relations` | type edges | `source_class`, `relation` (extends/implements/uses_type/calls), `target_type` |
 | `file_imports` | imports per file | `file_path`, `imported_symbol` |
 | `co_changes` | co-change history (VCS) | `file_a`, `file_b`, `weight` |
 | `ui_strings` | UI / routing / i18n strings | `file_path`, `line`, `kind`, `key`, `text` |
@@ -42,7 +42,7 @@ table use the live source of truth: `PRAGMA table_info(<table>)`.
 3. Useful patterns:
    - Explore the schema first: `query --sql "PRAGMA table_info(symbols)"` or
      `query --sql "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL"`.
-   - Types: `type_relations` (`extends`, `implements`, `uses_type`), `symbols`
+   - Types: `type_relations` (`extends`, `implements`, `uses_type`, `calls`), `symbols`
      (`symbol_type`, `parent_name`), `file_imports`, `files`, `co_changes`, `ui_strings`.
    - Machine-readable export: add `--json` (`{columns, rows, truncated}`);
      `--max-rows 0` disables the 100-row display cap.

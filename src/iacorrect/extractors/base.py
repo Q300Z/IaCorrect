@@ -12,7 +12,7 @@ from typing import Protocol
 #: incremental run even though their content_hash is unchanged. The value is
 #: stored per file in files.extractor_version; rows holding an older (or NULL)
 #: version are treated as stale by the indexer.
-EXTRACTOR_VERSION = 1
+EXTRACTOR_VERSION = 2
 
 # Exclusions owned by the tooling layer (VCS, editors, tool caches, binary assets).
 # Language-specific build artifacts are DECLARED in each extractor via the

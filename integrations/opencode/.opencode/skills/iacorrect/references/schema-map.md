@@ -9,7 +9,7 @@ they are managed by the search engine, not meant for direct SQL.
 | --- | --- | --- | --- |
 | `files` | one row per indexed file | `path`, `language`, `file_role`, `class_skeleton`, `summary` | what files exist; skeleton / summary of a file |
 | `symbols` | extracted symbols (AST or regex per language) | `name`, `parent_name`, `symbol_type`, `start_line`, `end_line`, `file_path` | functions / methods / classes; a symbol by name or parent; line ranges |
-| `type_relations` | type edges | `source_class`, `relation`, `target_type`, `file_path` | who extends / implements X; what types does Y use |
+| `type_relations` | type edges | `source_class`, `relation`, `target_type`, `file_path` | who extends / implements / calls X; what types does Y use |
 | `file_imports` | imports per file | `file_path`, `imported_symbol` | what does file X import; who imports Y |
 | `co_changes` | co-change history from VCS | `file_a`, `file_b`, `weight` | which files change together |
 | `ui_strings` | UI / routing / i18n strings | `file_path`, `line`, `kind`, `key`, `text` | routing or translation strings |
@@ -17,7 +17,7 @@ they are managed by the search engine, not meant for direct SQL.
 
 Enumerated values (the subset present depends on the language / extractors):
 
-- `type_relations.relation` ∈ `extends` / `implements` / `uses_type`.
+- `type_relations.relation` ∈ `extends` / `implements` / `uses_type` / `calls`.
 - `files.file_role` ∈ `code` / `test` / `doc` / `config`.
 
 Full-text and vector tables are internal: `fts_symbols`, `fts_files`, `fts_ui`

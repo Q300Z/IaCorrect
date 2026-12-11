@@ -982,3 +982,94 @@ vérifiées, 4 critiques graves, 6 moyennes, 9 mineures — tout prouvé en live
   (`search_scope=likely_paths`) → changerait les chiffres A/B du README, à valider
   par re-run `compare` (serveur LLM dispo) avant de toucher au README ; (b)
   exposition du paramètre dans les outils OC/AG → après validation de la valeur.
+
+## Session 2026-12-11 (10) — Relations `calls` intra-classe Java (P2)
+
+### Demande utilisateur
+Suite de la roadmap validée : P1 (périmètre adaptatif) fait → **P2 : relations
+`calls` intra-classe** (borné, sans résolution de types). Design verrouillé par
+l'investigation (sondage tree-sitter : champ `"object"` fonctionnel ; `walk`
+descend déjà dans les corps de méthodes).
+
+### Implémentation
+- `extractors/base.py` : `EXTRACTOR_VERSION` 1 → **2**.
+- `extractors/java_extractor.py` : branche `method_invocation` — relation
+  `calls` (source_class = classe englobante, target_type = récepteur) uniquement
+  quand `child_by_field_name("object")` est un `identifier` **commençant par une
+  majuscule** (convention Java : appel statique/de type). Exclut volontairement
+  `this.foo()`, `foo()` nu, récepteurs minuscules, `a.b().c()`, `System.out.`
+  (field_access). Dédup existante inchangée.
+- `indexer.py` — **ré-extraction in situ** au bump de version (pas de rebuild
+  global, qui aurait détruit summaries + co_changes + meta) :
+  - `_open_index_db` : garde « stale extractor → full rebuild » **supprimée**.
+  - `_compute_change_set` (branche VCS) : les fichiers indexés avec une version
+    antérieure (ou NULL) rejoignent `candidate_paths` (« re-extracted in place »).
+  - Boucle batch : capture `preserved_meta` (summary + vecteur `vec_summaries`
+    via `vec_item_map` item_type `file_summary`) quand `content_hash` inchangé
+    et summary existant ; l'UPSERT `files` réinjecte le summary préservé
+    (`summary = excluded.summary`, plus `summary = NULL`) ; `fts_files` avec le
+    summary préservé ; re-collocation du vecteur summary après
+    `_delete_file_data` (convention `content_hash = "summary:{len}"` identique à
+    la passe de summarization, l.1373).
+- `retriever.py` `_graph_neighbors` : requête avec `relation`, bonus **0,0036**
+  pour `calls` vs 0,0032 `uses_type` (accouplement plus fort qu'une simple
+  mention de type) ; étape reverse inchangée (les `calls` y entrent auto).
+- `workspace.py` : canal forward cross-projets élargi à
+  `relation IN ('uses_type','calls')` avec le même bonus 0,0036.
+
+### Tests (155/155, ruff OK)
+- `test_java_calls_relations_bounded_receiver_heuristic` (test_extractors) :
+  `Logger.log` + `Tokens.create` émis ; `this.audit()`, `tokens.store()` exclus.
+- `test_graph_neighbors_follows_calls_relation` (test_retrieval_and_security) :
+  arête `calls` suivie par `_graph_neighbors` + contrôle négatif (suppression).
+- `test_version_bump_reindex_preserves_unchanged_summary` (test_e2e_pipeline) :
+  bump 1→2 avec contenu inchangé → summary + vecteur préservés, `calls` émis.
+  NB : passer par `iacorrect.db.connect` (sqlite-vec `vec0`), pas `sqlite3.connect`.
+- `test_indexer_phases.py` : ancien `test_stale_extractor_version_forces_full_rebuild`
+  remplacé par `test_stale_extractor_version_keeps_incremental` (plus de full
+  rebuild) + nouveau `TestComputeChangeSetStaleVersion` (stales rejoignent les
+  candidats, les fichiers à jour non).
+
+### Bench A/B scribejava (index_v3 → index_calls)
+- `cp index_v3.db index_calls.db` + ré-indexation : **473 fichiers ré-extrayés
+  in situ en 3,5 s, `embedded=0 reused=2975`** (zéro appel embedder, zéro appel
+  LLM — pas de `--summarize`), 151 summaries + 151 vecteurs résumés préservés,
+  co_changes 1 721 préservés. `type_relations` 1 520 → **1 981** (+461 `calls`,
+  216 fichiers émetteurs, 131 cibles distinctes ; **428/461 arêtes inédites** —
+  non couvertes par extends/implements/uses_type sur le même fichier).
+- `benchmark --limit 40` : **toutes les métriques strictement identiques au
+  baseline v3** (hybrid_graph 20,5/12,0/53,6/58,7/66,2/80,0/0,531 ; contrôles
+  internes fts/vector/hybrid_rrf/sym_hybrid inchangés — ils n'utilisent pas le
+  canal graphe). Log : `readme_bench/bench_calls_20261211.log`.
+- Vérifs live complémentaires : canal actif sur l'index réel (`_graph_neighbors`
+  suit une arête `calls` réelle, BoxApi20 → BearerSignatureURIQueryParameter) ;
+  recherches `hybrid_graph` top-10 **identiques** v3 vs calls sur 4 requêtes
+  (« refresh token », « token store storage », « jwt signature verifier »,
+  « oauth2 service builder »).
+- **Lecture honnête** : aucune régression, mais aucun gain mesurable sur ce
+  benchmark — les cibles d'appels de scribejava sont déjà atteintes via
+  `uses_type`/`import_graph`/fts avec un bonus quasi équivalent. La valeur du
+  chantier : requêtabilité « qui appelle X », canal graphe plus riche, et socle
+  direct du futur chantier de résolution de types (P3 ?).
+
+### Docs (même commit)
+- `docs/SCHEMA.md` : valeur `calls` (table `relation`, tableau des valeurs
+  productrices, canal graphe). `docs/USAGE.md` : commentaire requête type.
+- `README.md` : ligne `java_extractor.py` (appels), blockquote Precision@K →
+  paragraphe A/B `calls` (préservation sans LLM, benchmark identique, lecture).
+- Intégrations : `schema-map.md` (OpenCode, ×2) + `SKILL.md` (Antigravity, ×2)
+  énumèrent `calls`. Resync ciblée de
+  `~/.config/opencode/skills/iacorrect/references/schema-map.md` (diff identique) ;
+  `check_integrations.sh` : tout OK (dont dérive schema-map vs index réel).
+- **`note.md` personnel non touché** ; `blender-mcp` (skill global hors périmètre)
+  non concerné.
+
+### Prochaines étapes
+- Commit du chantier `calls` (code + tests + docs + intégrations).
+- Push toujours bloqué (agent SSH vide) : `ssh-add ~/.ssh/id_rsa` puis
+  `git push` — 9 commits en attente après celui-ci.
+- Suites reportées (inchangées) : migration incrémentale extracteur,
+  propriétés-flèches JS, anomalie createFac/deleteFac, routes express, hook
+  Antigravity `enabled: false`, câblage `search_scope` dans `analyze`, exposition
+  intégrations du scope. Possible : résolution de types Java (cibles `calls` →
+  FQN) pour dépasser la redondance mesurée sur scribejava.

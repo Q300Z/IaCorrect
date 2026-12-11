@@ -14,6 +14,8 @@ from iacorrect.analyzer import analyze_issue
 from iacorrect.benchmark import run_benchmark
 from iacorrect.config import Settings
 from iacorrect.db import connect
+from iacorrect.embeddings import pack_vector
+from iacorrect.extractors.base import EXTRACTOR_VERSION
 from iacorrect.indexer import index_repository
 
 
@@ -533,6 +535,82 @@ public class TokenService {
             index_repository(gi_settings, full=False, embedder=emb)
             gi_text = (git_repo / ".gitignore").read_text(encoding="utf-8")
             self.assertEqual(gi_text.splitlines().count(".iacorrect/"), 1)
+
+    def test_version_bump_reindex_preserves_unchanged_summary(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            repo = root / "repo"
+            repo.mkdir()
+            (repo / "OrderService.java").write_text(
+                "package com.acme;\n"
+                "public class OrderService {\n"
+                "    public String submit() {\n"
+                '        Logger.log("submit");\n'
+                "        return Tokens.create();\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            _git(repo, "init")
+            _git(repo, "config", "user.email", "test@example.com")
+            _git(repo, "config", "user.name", "Tester")
+            _git(repo, "add", ".")
+            _git(repo, "commit", "-m", "init")
+
+            settings = Settings(
+                project_root=root,
+                repo_dir=repo,
+                db_path=root / ".iacorrect" / "index.db",
+                cache_dir=root / "ext_cache",
+            )
+            emb = _DeterministicEmbedder("fake", settings.cache_dir)
+            index_repository(settings, full=True, embedder=emb)
+
+            # Simule un index résumé avec un EXTRACTOR_VERSION antérieur.
+            conn = connect(settings.db_path)
+            conn.execute(
+                "UPDATE files SET summary = 'Business summary for orders', extractor_version = 1 WHERE path = 'OrderService.java'"
+            )
+            mcur = conn.execute(
+                "INSERT INTO vec_item_map(file_path, item_type, ref_id, content_hash) VALUES (?, 'file_summary', ?, ?)",
+                ("OrderService.java", "OrderService.java", "summary:27"),
+            )
+            conn.execute(
+                "INSERT INTO vec_summaries(item_id, embedding, ref_id, file_path) VALUES (?, ?, ?, ?)",
+                (mcur.lastrowid, pack_vector([0.5] * 16), "OrderService.java", "OrderService.java"),
+            )
+            conn.commit()
+            conn.close()
+
+            # Ré-indexation incrémentale : EXTRACTOR_VERSION 1 -> 2 force la
+            # ré-extraction, mais le contenu est inchangé → le summary et son
+            # vecteur doivent être préservés (pas de régénération LLM utile).
+            index_repository(settings, full=False, embedder=emb)
+
+            conn = connect(settings.db_path)
+            row = conn.execute(
+                "SELECT summary, extractor_version FROM files WHERE path = 'OrderService.java'"
+            ).fetchone()
+            self.assertEqual(row["summary"], "Business summary for orders")
+            self.assertEqual(row["extractor_version"], EXTRACTOR_VERSION)
+            vec = conn.execute(
+                """
+                SELECT v.embedding
+                FROM vec_item_map m
+                JOIN vec_summaries v ON v.item_id = m.item_id
+                WHERE m.file_path = 'OrderService.java' AND m.item_type = 'file_summary'
+                """
+            ).fetchone()
+            self.assertIsNotNone(vec)
+            self.assertEqual(vec["embedding"], pack_vector([0.5] * 16))
+            rels = {
+                r["relation"]
+                for r in conn.execute(
+                    "SELECT relation FROM type_relations WHERE file_path = 'OrderService.java'"
+                )
+            }
+            self.assertIn("calls", rels)
+            conn.close()
 
 
 if __name__ == "__main__":
