@@ -66,10 +66,18 @@ messages de commit générés par LLM quand le VCS est muet (schéma v6, commit
 - Serveur : `http://localhost:8080/v1` (llama-server), modèle `qwen4-35b`.
 - Résumé LLM par défaut `gemma4-26b`, override via `SUMMARY_LLM_BASE_URL` /
   `SUMMARY_LLM_MODEL` (ou `--summary-url/--summary-model`).
-- Mesure d'indexation complète (scribejava, sans phase LLM) : **7 min 33 s** au
-  total — extraction AST 0,8 s, **embedding ≈ 95 % (430 s, ~7 sym/s CPU)**,
-  écriture 1 s, finalisation ≈ 21 s. « Sans embedding » n'est pas un mode :
-  la vectorisation est constitutive de la recherche.
+- Mesures d'indexation complètes (scribejava, 473 fichiers, DB neuve, 2026-12-11) :
+  - Sans embedding ni résumé (faux embedder, vecteurs nuls) : **1,5 s**
+    (extraction AST 0,8 s + écriture/commits ~0,7 s).
+  - Embeddings réels seuls (2 975 symboles, sans résumé) :
+    **7 min 33 s** — embedding symboles 430 s (≈ 95 %, ~7 sym/s CPU),
+    finalisation ≈ 21 s (dont 1 286 vecteurs commits + co_changes).
+  - Tout inclus (+ 151 résumés LLM `qwen4-35b`, 4 workers, budget 100/groupe) :
+    **11 min 59 s** (719 s) — symboles 364 s, résumés code ~4 min (~25 f/min),
+    docs ~1,7 min (~30 f/min), finalisation (vecteurs commits + co_changes) ≈ 15 s.
+    128 fichiers code restent non résumés (budget) ; scribejava a 0 commit sans
+    message → génération LLM de messages = no-op. « Sans embedding » n'est pas
+    un mode existant : la vectorisation est constitutive de la recherche.
 
 ### Benchmark officiel (scribejava, HEAD `a703b72b`, `--limit 40`)
 - hybrid_graph : R@5 22.5 / R@10 13.0 / R@20 58.5 / Any@10 64.1 / P@10 74.1 /
