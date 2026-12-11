@@ -286,6 +286,8 @@ class WorkspaceRetriever:
         max_per_file: int = 3,
         max_overloads: int = 2,
         prebuilt_fts: bool = False,
+        search_scope: list[str] | None = None,
+        scope_min_results: int = 3,
     ) -> list[RetrievalHit]:
         """Search symbols across primary and dependency projects with cross-project graph resolution."""
         active_roles = (
@@ -295,6 +297,7 @@ class WorkspaceRetriever:
         )
         all_hits: list[RetrievalHit] = []
         primary_files: list[str] = []
+        sprefixes = [p.strip("/") for p in (search_scope or []) if p.strip("/")]
 
         for idx, h in enumerate(self._handles):
             hits = h.retriever.search_symbols(
@@ -307,6 +310,8 @@ class WorkspaceRetriever:
                 max_per_file=max_per_file,
                 max_overloads=max_overloads,
                 prebuilt_fts=prebuilt_fts,
+                search_scope=search_scope,
+                scope_min_results=scope_min_results,
             )
             for item in hits:
                 item.score *= h.weight
@@ -320,6 +325,12 @@ class WorkspaceRetriever:
                 all_hits.extend(hits)
             else:
                 cross = self._cross_project_matches(primary_files, h, active_roles)
+                if sprefixes:
+                    cross = {
+                        fp: b
+                        for fp, b in cross.items()
+                        if any(fp == pref or fp.startswith(pref + "/") for pref in sprefixes)
+                    }
                 seen_fps = {item.file_path for item in hits}
                 for item in hits:
                     if item.file_path in cross:

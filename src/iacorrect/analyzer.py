@@ -364,12 +364,18 @@ def analyze_issue(
         if not lexical_query:
             lexical_query = issue_text
 
+        # Pass-1 prediction wired as a HARD scope on the two main retrieval
+        # channels (distinct from the soft likely_paths bonus): a too-narrow
+        # prediction never empties the results thanks to the global fallback
+        # (scope_min_results). The test channel stays unscoped on purpose —
+        # likely_paths points at source folders, tests usually live elsewhere.
         sym_hits: list[RetrievalHit] = backend.search_symbols(
             lexical_query=lexical_query,
             semantic_query=semantic_query,
             top_k=top_k,
             roles=("code", "config"),
             likely_paths=likely_paths,
+            search_scope=likely_paths,
             prebuilt_fts=prebuilt,
         )
         file_hits: list[RetrievalHit] = backend.search_files(
@@ -379,6 +385,7 @@ def analyze_issue(
             top_k=8,
             roles=("code", "config"),
             likely_paths=likely_paths,
+            search_scope=likely_paths,
             prebuilt_fts=prebuilt,
         )
         test_hits: list[RetrievalHit] = backend.search_files(

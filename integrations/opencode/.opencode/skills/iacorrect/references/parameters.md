@@ -42,6 +42,7 @@ the index itself); every other tool accepts `repo`/`db` as a runtime escape hatc
 | `with_deps` | boolean | **Ignored unless `project` is set.** |
 | `include_tests` | boolean | Include test files. |
 | `min_sim` | number 0–1 | Drop hits without lexical (FTS) evidence whose vector similarity is below the threshold. Calibrated warning threshold: **0.45** (below it, hits are usually out-of-scope noise). Note: this threshold applies to cosine similarity, **not** to the displayed RRF score (top hits are typically 0.02–0.05). |
+| `scope` | string[] | Folder prefixes to hard-restrict results to (e.g. `["src/main/java", "src/test"]`); falls back to the global index automatically when fewer than 3 results match the scope. |
 | `repo` | string | Repository path override (`--repo`); relative paths resolve against the project root. |
 | `db` | string | SQLite index path override (`--db`); relative paths resolve against the project root. |
 

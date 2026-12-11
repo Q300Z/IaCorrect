@@ -5,12 +5,15 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from iacorrect.analyzer import (
     _exec_pass2_tool,
     _is_range_covered,
+    analyze_issue,
     build_repo_map,
 )
+from iacorrect.config import Settings
 from iacorrect.db import connect, init_schema, split_identifier_tokens
 from iacorrect.embeddings import pack_vector
 from iacorrect.fs_tools import read_source_slice
@@ -386,6 +389,120 @@ class TestRetrievalAndSecurity(unittest.TestCase):
             }
             self.assertNotIn("src/main/Logger.java", neighbors2)
             conn.close()
+
+
+class TestAnalyzePass1ScopeWiring(unittest.TestCase):
+    """Pass-1 ``likely_paths`` is wired as a hard ``search_scope`` on the main channels."""
+
+    def test_pass1_scope_reaches_main_channels_but_not_tests(self) -> None:
+        recorded: list[tuple[str, list[str] | None, tuple[str, ...] | None]] = []
+        orig_symbols = HybridRetriever.search_symbols
+        orig_files = HybridRetriever.search_files
+
+        def spy_symbols(self, **kwargs):
+            recorded.append(("symbols", kwargs.get("search_scope"), kwargs.get("roles")))
+            return orig_symbols(self, **kwargs)
+
+        def spy_files(self, **kwargs):
+            recorded.append(("files", kwargs.get("search_scope"), kwargs.get("roles")))
+            return orig_files(self, **kwargs)
+
+        class _FakeLLM:
+            """Deterministic double: fixed Pass-1 prediction, immediate final answer."""
+
+            def chat_json(self, system, user, max_tokens=1024, disable_thinking=True, usage=None):
+                return {
+                    "kind": "bug",
+                    "problem": "refresh_token écrasé par null",
+                    "intent": "corriger le rafraîchissement OAuth2",
+                    "exact_terms": ["refreshToken"],
+                    "keywords": ["refresh", "token", "oauth"],
+                    "semantic_query": "OAuth2 refresh token overwritten with null",
+                    "likely_paths": ["src/main"],
+                }
+
+            def chat_raw(
+                self, messages, tools=None, max_tokens=1024, temperature=0.1, disable_thinking=True
+            ):
+                return {"content": "diagnostic factice", "tool_calls": None}, {}
+
+            def chat(
+                self,
+                system,
+                user,
+                max_tokens=1024,
+                temperature=0.1,
+                disable_thinking=False,
+                usage=None,
+            ):
+                return "diagnostic factice"
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            conn = connect(root / "scope.db")
+            init_schema(conn, 4)
+            files = [
+                ("src/main/AuthService.java", "code"),
+                ("src/main/TokenStore.java", "code"),
+                ("src/test/AuthServiceTest.java", "test"),
+            ]
+            for idx, (fp, role) in enumerate(files, start=1):
+                stem = Path(fp).stem
+                conn.execute(
+                    "INSERT INTO files(path, content_hash, language, file_role, package_name) "
+                    "VALUES (?, 'h', 'java', ?, 'com.app')",
+                    (fp, role),
+                )
+                conn.execute(
+                    "INSERT INTO symbols(id, file_path, parent_name, name, symbol_type, signature, "
+                    "doc, body_preview, start_line, end_line, content_hash) "
+                    "VALUES (?, ?, ?, ?, 'method', ?, '', ?, 1, 10, ?)",
+                    (idx, fp, stem, f"op{idx}", f"void op{idx}()", f"void op{idx}()", f"h{idx}"),
+                )
+                conn.execute(
+                    "INSERT INTO fts_symbols(symbol_id, file_path, parent_name, name, signature, "
+                    "doc, body_preview, tokens) VALUES (?, ?, ?, ?, ?, '', ?, ?)",
+                    (
+                        idx,
+                        fp,
+                        stem,
+                        f"op{idx}",
+                        f"void op{idx}()",
+                        f"void op{idx}()",
+                        split_identifier_tokens(f"{fp} op{idx} refresh token"),
+                    ),
+                )
+                (root / fp).parent.mkdir(parents=True, exist_ok=True)
+                (root / fp).write_text(
+                    f"class {stem} {{ void op{idx}() {{}} }}\n", encoding="utf-8"
+                )
+            conn.commit()
+            conn.close()
+
+            settings = Settings(project_root=root, db_path=root / "scope.db")
+            with (
+                mock.patch.object(HybridRetriever, "search_symbols", spy_symbols),
+                mock.patch.object(HybridRetriever, "search_files", spy_files),
+            ):
+                res = analyze_issue(
+                    "Le refresh_token est écrasé par null",
+                    settings,
+                    top_k=5,
+                    embedder=_FakeEmbedder(),  # type: ignore[arg-type]
+                    llm=_FakeLLM(),  # type: ignore[arg-type]
+                )
+
+        self.assertEqual(res["diagnosis"], "diagnostic factice")
+        # Exactly three searches: symbols + main files (scoped), tests (unscoped).
+        self.assertEqual(len(recorded), 3)
+        sym = next(r for r in recorded if r[0] == "symbols")
+        main_files = [r for r in recorded if r[0] == "files" and r[2] != ("test",)]
+        test_files = [r for r in recorded if r[0] == "files" and r[2] == ("test",)]
+        self.assertEqual(sym[1], ["src/main"])
+        self.assertEqual(len(main_files), 1)
+        self.assertEqual(main_files[0][1], ["src/main"])
+        self.assertEqual(len(test_files), 1)
+        self.assertIsNone(test_files[0][1])
 
 
 if __name__ == "__main__":

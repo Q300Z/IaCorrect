@@ -240,6 +240,12 @@ export default Plugin.define({
             },
             repo: { type: "string", description: "Repository path override (--repo; relative paths resolve against the project root)" },
             db: { type: "string", description: "SQLite index path override (--db; relative paths resolve against the project root)" },
+            scope: {
+              type: "array",
+              items: { type: "string", minLength: 1 },
+              description:
+                "Folder prefixes to hard-restrict results to (e.g. [\"src/main/java\", \"src/test\"]); falls back to the global index automatically when fewer than 3 results match the scope",
+            },
           },
           required: ["query"],
         },
@@ -255,6 +261,7 @@ export default Plugin.define({
             "min_sim",
             "repo",
             "db",
+            "scope",
           ]);
           if (rejected) return { content: rejected };
           const root = resolveRoot(context);
@@ -271,6 +278,8 @@ export default Plugin.define({
           if (args.project && args.with_deps !== false) cmd.push("--with-deps");
           if (args.include_tests) cmd.push("--include-tests");
           if (args.min_sim !== undefined) cmd.push("--min-sim", String(args.min_sim));
+          const scopePaths = (args.scope as string[] | undefined)?.map((p) => p.trim()).filter(Boolean);
+          if (scopePaths && scopePaths.length > 0) cmd.push("--scope", scopePaths.join(","));
           pushOverrides(cmd, root, args);
           return { content: await runIaCorrect(root, cmd) };
         },

@@ -1124,3 +1124,76 @@ Reprendre la roadmap ; choix tranché par l'utilisateur parmi les reportés :
   `analyze` (valider par re-run `compare`), propriétés-flèches JS
   (`_OBJECT_ARROW_RE`), anomalie createFac/deleteFac, routes express, hook
   Antigravity `enabled: false`, exposition `search_scope` aux intégrations.
+
+## Session 2026-12-11 (12) — Câblage `search_scope` dans `analyze` + exposition intégrations
+
+**Demande** : « Vasy continue » → enchaînement sur la liste des reportés (chantier 1 : scope).
+
+### Objectif en cours
+Câbler la prédiction Pass-1 (`likely_paths`) comme **filtre dur** `search_scope` sur les
+canaux de recherche principaux de `analyze_issue`, valider par A/B sur scribejava, puis
+exposer le périmètre aux intégrations (OC/AG) et mettre à jour la doc.
+
+### Décisions prises & contraintes
+- `search_scope=likely_paths` câblé sur **2 appels** (`search_symbols` + `search_files`
+  hybrid_graph) ; le canal **tests reste sans scope** (volontaire : `likely_paths` vise
+  les dossiers source, les tests vivent ailleurs). Commentaire explicite dans `analyzer.py`.
+- Le fallback global `scope_min_results` (retriever) garantit qu'un périmètre trop étroit
+  ne vide jamais les résultats → le câblage est sans risque de régression « vide ».
+- `WorkspaceRetriever.search_symbols` n'acceptait pas `search_scope` (contrairement à
+  `search_files`) → paramètre ajouté + propagation par projet + filtre sur les bonus
+  cross-projet (`sprefixes`), en miroir de `search_files`.
+- Validation : harness indexed-only sur les 3 tickets `compare` (même ancien index des
+  deux côtés, `/tmp/opencode/iacorrect_bench/scribejava_compare/index.db`, migration
+  `extractor_version` appliquée automatiquement par `init_schema`).
+- **Découverte benchmark** : le 3ᵉ fait de T1 (« immuabilité/sous-type ») vérifie
+  `withRefreshToken` / `OpenIDOAuth2AccessToken` — **absents du dépôt scribejava**
+  (grep vérifié). Le fait ne peut passer que par « immuable/immutable » en français ou
+  une hallucination LLM → benchmark fragile, **non modifié** (changer le barème en
+  plein chantier serait méthodologiquement incorrect).
+- Hook Antigravity `enabled: false` : **confirmé** (choix documenté — fraîcheur garantie
+  par le garde au `search`, hook optionnel ; `rules/AGENTS.md` déjà nuancé). Rien à changer.
+- README : mise à jour **seulement** après re-run `compare` complet (règle utilisateur).
+
+### Fichiers modifiés / clés
+- `src/iacorrect/analyzer.py` : `search_scope=likely_paths` sur les 2 appels principaux
+  (+ commentaire du choix « tests sans scope »).
+- `src/iacorrect/workspace.py` : `search_symbols(..., search_scope, scope_min_results)`
+  + propagation par projet + filtre des bonus cross-projet.
+- `tests/test_retrieval_and_security.py` : `TestAnalyzePass1ScopeWiring` (spy sur
+  `HybridRetriever.search_symbols/search_files`, faux LLM Pass-1 fixe → vérifie scope
+  présent sur les 2 canaux principaux, absent sur le canal tests).
+- `tests/test_multi_project.py` : garde de plumbing `search_scope` dans le test workspace.
+- `integrations/opencode/.opencode/plugins/iacorrect.ts` : paramètre `scope` (string[])
+  sur `iacorrect_search` → `--scope` (join virgules).
+- `integrations/opencode/.opencode/skills/iacorrect/references/parameters.md` : ligne `scope`.
+- `integrations/antigravity/iacorrect/skills/iacorrect-search/SKILL.md` : option `--scope`.
+- Copies globales resynchronisées (`scripts/setup_integrations.sh --opencode-only`),
+  `--check` OK.
+
+### Validation A/B (indexed-only, scribejava, même index)
+- Baseline (avant câblage) : T1 2/2 + 3/3, T2 1/3 + 2/3, T3 3/3 + 3/3 → **6/8, 8/9**.
+- Câblé : T1 2/2 + 2/3, T2 1/3 + 2/3, T3 3/3 + 3/3 → **6/8, 7/9**.
+- Écart T1 (fait « immuabilité ») : **non imputable au câblage** — expérience contrôlée
+  retriever (même prédiction Pass-1) : `OAuth2AccessToken.java` présent dans les candidats
+  **dans les deux cas** (rang 5, `getRefreshToken`) ; skeleton identique (ne contient pas
+  `withRefreshToken`, qui n'existe pas dans le dépôt) ; l'écart vient du sampling Pass-2
+  (2 runs câblés : 9 et 2 tool calls, fait manqué ; baseline : 8 tool calls, fait trouvé
+  via une méthode hallucinée mais présente dans la liste de mots-clés).
+- Cibles : **6/8 = 6/8** (inchangé). Faits : 8/9 → 7/9 (bruit + fait fragile).
+- **Run `compare --max-turns 12` complet** (les 2 bras, code câblé, 2026-12-11) :
+  indexé **5/8 + 6/9** (8 LLM, 5 tools, 57 786 tok, 135,8 s), unindexé **8/8 + 8/9**
+  (36 LLM, 66 tools, 427 680 tok, 277,8 s). Quatre runs indexés consécutifs (même code,
+  même index) : 6/8, 6/8, 6/8, 5/8 → variabilité inter-runs ±1 fichier/faits, écart A/B
+  inchangé (~7× tokens, ~2× temps côté unindexé). T1 ce run-là : `OAuth20Service.java`
+  non nommé dans le diagnostic (2/2 dans les 3 runs précédents) ; fait `withRefreshToken`
+  passé cette fois (hallucination contrôlée vers un mot-clé du barème).
+- README mis à jour avec ce run canonique + note de variabilité (règle : re-run avant
+  toute modification des chiffres A/B).
+
+### Prochaines étapes
+- [x] Re-run `compare --max-turns 12` complet (les 2 bras) → README mis à jour avec les
+      chiffres du run canonique + note de variabilité.
+- [ ] Commit signé GPG du chantier scope + push.
+- [ ] Ensuite : JS (`_OBJECT_ARROW_RE` propriétés-flèches, routes express), anomalie
+  createFac/deleteFac, résolution de types Java.

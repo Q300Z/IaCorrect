@@ -18,6 +18,7 @@ Use this skill to locate relevant files, classes, and symbols in a workspace ind
    - `--mode {fts,vector,hybrid_rrf,hybrid_graph}` to select a specific retrieval mode.
    - `--project <name> --with-deps` (always include `--with-deps` when `iacorrect.toml` links related projects via `depends_on`, even across different disks) or `--all`.
    - `--include-tests` when test files are relevant.
+   - `--scope <prefixes>` (comma-separated folder prefixes, e.g. `src/main/java,src/test`) to hard-restrict results to a perimeter; falls back to the global index when fewer than 3 results match.
 4. Read only the top-ranked files returned by `iacorrect search` instead of scanning the repository broadly.
 5. Notes:
    - Search refreshes the index automatically before searching (freshness gate); hits

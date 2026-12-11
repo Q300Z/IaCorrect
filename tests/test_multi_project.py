@@ -186,6 +186,27 @@ description = "Web checkout app"
                 self.assertIn("app-web", projects_hit)
                 self.assertIn("common-lib", projects_hit)
 
+                # Plumbing guard: search_scope is accepted and forwarded per
+                # project (the analyzer wires Pass-1 likely_paths through it).
+                # The primary target is still found; common-lib falls back to
+                # global since its files sit outside the scope prefix.
+                scoped = wr.search_symbols(
+                    "CheckoutService BaseValidator",
+                    "validate order",
+                    top_k=6,
+                    search_scope=["src/main/java/com/app"],
+                )
+                self.assertTrue(
+                    any(
+                        "CheckoutService" in (h.symbol_name or "")
+                        or "CheckoutService" in h.file_path
+                        for h in scoped
+                    )
+                )
+                for h in scoped:
+                    if h.project == "app-web":
+                        self.assertTrue(h.file_path.startswith("src/main/java/com/app/"))
+
             res = analyze_issue(
                 "La validation échoue dans CheckoutService.",
                 ws.settings_for_project("app-web"),

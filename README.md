@@ -238,18 +238,20 @@ Index (HEAD `a703b72b`, reconstruit après les correctifs d'extracteurs et la mi
 
 ### Comparaison A/B : Indexé (`iacorrect`) vs Agent sans index (style OpenCode)
 
-Mesuré sur 3 tickets français (`T1` OAuth2 `refresh_token`, `T2` validation OIDC sans noms de classes, `T3` DPoP en pur vocabulaire métier FR incluant `OAuth20RequestSigner`) avec `iacorrect compare --max-turns 12` :
+Mesuré sur 3 tickets français (`T1` OAuth2 `refresh_token`, `T2` validation OIDC sans noms de classes, `T3` DPoP en pur vocabulaire métier FR incluant `OAuth20RequestSigner`) avec `iacorrect compare --max-turns 12` (canal indexé : la prédiction Pass-1 est câblée en `search_scope` dur sur les canaux principaux, avec repli global si moins de 3 résultats dans le périmètre) :
 
 | Ticket | Mode | Files | Facts | LLM | Tools | Prompt tok | Cached tok | Peak ctx | Total tok | Temps |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `T1` | `indexed` | 2/2 | 1/3 | 2 | 0 | 11 372 | 0 | 7 009 | 13 951 | 63.8s |
-| `T1` | `unindexed` | **2/2** | **3/3** | 12 | 21 | 115 816 | 84 703 | 16 121 | 118 632 | 99.7s |
-| `T2` | `indexed` | 1/3 | 2/3 | 4 | 4 | 27 881 | 7 476 | 8 317 | 30 254 | 72.2s |
-| `T2` | `unindexed` | **3/3** | **3/3** | 12 | 23 | 140 572 | 96 887 | 23 122 | 143 428 | 123.1s |
-| `T3` | `indexed` | **3/3** | **3/3** | 2 | 0 | 12 089 | 0 | 7 729 | 13 976 | 52.5s |
-| `T3` | `unindexed` | **3/3** | **3/3** | 12 | 18 | 99 883 | 74 419 | 13 746 | 102 257 | 85.5s |
-| **TOTAL** | **`indexed`** | **6/8** | **6/9** | **8** | **4** | **51 342** | **7 476** | **8 317** | **58 181** | **188.5s** |
-| **TOTAL** | **`unindexed`** | **8/8** | **9/9** | **36** | **62** | **356 271** | **256 009** | **23 122** | **364 317** | **308.3s** |
+| `T1` | `indexed` | 1/2 | 2/3 | 2 | 0 | 9 051 | 2 950 | 6 097 | 11 166 | 50.6s |
+| `T1` | `unindexed` | **2/2** | 2/3 | 12 | 21 | 137 564 | 99 809 | 19 891 | 140 378 | 125.8s |
+| `T2` | `indexed` | 1/3 | 2/3 | 4 | 5 | 32 189 | 16 091 | 13 579 | 35 430 | 51.6s |
+| `T2` | `unindexed` | **3/3** | **3/3** | 12 | 24 | 171 119 | 118 179 | 27 680 | 174 038 | 87.0s |
+| `T3` | `indexed` | 3/3 | 2/3 | 2 | 0 | 9 136 | 0 | 6 185 | 11 190 | 33.6s |
+| `T3` | `unindexed` | 3/3 | **3/3** | 12 | 21 | 110 358 | 83 282 | 14 159 | 113 264 | 65.0s |
+| **TOTAL** | **`indexed`** | **5/8** | **6/9** | **8** | **5** | **50 376** | **19 041** | **13 579** | **57 786** | **135.8s** |
+| **TOTAL** | **`unindexed`** | **8/8** | **8/9** | **36** | **66** | **419 041** | **301 270** | **27 680** | **427 680** | **277.8s** |
+
+> Mesure ponctuelle du 2026-12-11 (code et index identiques d'un run à l'autre). La stochasticité du LLM introduit une variabilité inter-runs de l'ordre de ±1 fichier/faits : quatre runs consécutifs sur ce dépôt donnent des totaux indexés de 6/8, 6/8, 6/8 puis 5/8 — l'écart A/B reste inchangé : l'agent sans index retrouve davantage de cibles (8/8) mais à ~7× plus de tokens (427 k contre 58 k) et ~2× plus de temps. Le câblage `search_scope` a été validé par expérience contrôlée au niveau du retriever : les fichiers clés des tickets restent dans les candidats avec ou sans périmètre (le repli global empêche tout vidage des résultats).
 
 ---
 
