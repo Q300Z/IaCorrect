@@ -51,6 +51,16 @@ _PROP_FUNC_RE = re.compile(
     r"^[ \t]*([A-Za-z_$][A-Za-z0-9_$]*)\s*:\s*(?:async\s+)?function\s*\(([^)]*)\)",
     re.M,
 )
+# Object-literal properties holding an arrow function with a block body
+# (``installPlugins: async (k) => {``), the dominant shape of plugin-style
+# Node.js modules (nginx-proxy-manager: 131 occurrences / 19 files). The
+# block-body requirement excludes single-expression arrows and TypeScript
+# type members (``onClick: (e: Event) => void;``) that would pollute the
+# symbol table with non-function entries.
+_OBJECT_ARROW_RE = re.compile(
+    r"^[ \t]*([A-Za-z_$][A-Za-z0-9_$]*)\s*:\s*(?:async\s+)?\([^)\n]*\)\s*(?::\s*[^=\n]+?)?\s*=>\s*\{",
+    re.M,
+)
 # Signature on a single line only: the parameter list must not cross a newline,
 # otherwise a multi-line call such as watchDebounced(\n ...) is mistaken for a
 # method definition (false-positive symbols pollute FTS/vector search).
@@ -78,6 +88,17 @@ _ROUTE_RE = re.compile(
     r"""(?:\$\.(?:ajax|post|get)|(?:\$?fetch|useFetch|useLazyFetch|useAsyncData)|axios\.(?:get|post|put|delete))\s*\(\s*["'`]([^"'`]+)["'`]""",
     re.I,
 )
+# Server-side Express routes. The files declaring them often define no symbols
+# at all (``router.route('/').get(...)``), so paths are harvested as searchable
+# route strings: direct calls (``router.get('/path', ...)``), mount points
+# (``app.use('/tokens', ...)``), chained ``.route('/path')``, and JSDoc head
+# lines (``* GET /api/nginx/proxy-hosts``) with their description.
+_EXPRESS_ROUTE_RE = re.compile(
+    r"\b(router|app)\.(get|post|put|delete|patch|all|use)\s*\(\s*[\"'`]([^\"'`]+)[\"'`]"
+)
+_ROUTE_CHAIN_RE = re.compile(r"\.route\s*\(\s*[\"'`]([^\"'`]+)[\"'`]")
+_JSDOC_BLOCK_RE = re.compile(r"/\*\*(.*?)\*/", re.S)
+_JSDOC_ROUTE_HEAD_RE = re.compile(r"\b(GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD)\s+(/\S*)")
 _EXPORT_DEFAULT_RE = re.compile(r"^[ \t]*export\s+default\b", re.M)
 _EXPORT_CONST_CALL_RE = re.compile(
     r"^[ \t]*export\s+(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=",
@@ -239,6 +260,7 @@ def extract_js_blocks(
         _EXPORTS_ASSIGN_RE,
         _PROTO_FUNC_RE,
         _PROP_FUNC_RE,
+        _OBJECT_ARROW_RE,
         _METHOD_RE,
     ):
         for m in regex.finditer(text):
@@ -345,6 +367,35 @@ def extract_js_blocks(
             ExtractedString(line=line, kind="route", key="ajax", text=m.group(1)[:300])
         )
 
+    for m in _EXPRESS_ROUTE_RE.finditer(text):
+        line = line_offset + text[: m.start()].count("\n") + 1
+        ui_strings.append(
+            ExtractedString(line=line, kind="route", key=m.group(2), text=m.group(3)[:300])
+        )
+
+    for m in _ROUTE_CHAIN_RE.finditer(text):
+        line = line_offset + text[: m.start()].count("\n") + 1
+        ui_strings.append(
+            ExtractedString(line=line, kind="route", key="route", text=m.group(1)[:300])
+        )
+
+    for m in _JSDOC_BLOCK_RE.finditer(text):
+        head = _JSDOC_ROUTE_HEAD_RE.search(m.group(1))
+        if head is None:
+            continue
+        method, path = head.group(1), head.group(2)
+        desc_parts: list[str] = []
+        for raw in m.group(1)[head.end() :].splitlines():
+            cleaned = re.sub(r"^\s*\*?\s*", "", raw).strip()
+            if cleaned and not cleaned.startswith("@"):
+                desc_parts.append(cleaned)
+        desc = " ".join(desc_parts)[:200]
+        route_text = f"{method} {path}" + (f" — {desc}" if desc else "")
+        line = line_offset + text[: m.start()].count("\n") + 1
+        ui_strings.append(
+            ExtractedString(line=line, kind="route", key=method.lower(), text=route_text[:300])
+        )
+
     return imports, symbols, ui_strings
 
 
@@ -366,7 +417,7 @@ class JsExtractor:
     EXCLUDED_EXTENSIONS: frozenset[str] = frozenset({".min.js", ".min.css"})
     #: Current output version per produced language. Bump the entry of a
     #: language whose OUTPUT changed so only that language is re-extracted.
-    OUTPUT_VERSIONS: ClassVar[dict[str, int]] = {"javascript": 2, "typescript": 2}
+    OUTPUT_VERSIONS: ClassVar[dict[str, int]] = {"javascript": 3, "typescript": 3}
 
     def extract(self, rel_path: str, text: str, content_hash: str) -> FileExtraction:
         imports, symbols, ui_strings = extract_js_blocks(rel_path, text)

@@ -457,6 +457,95 @@ module.exports = (req, res, next) => {
         types = {s.symbol_type for s in ext.symbols}
         self.assertEqual(types, {"js_default_export"})
 
+    def test_js_object_arrow_properties(self) -> None:
+        """Propriétés fléchées de littéraux d'objets (``name: (args) => {``).
+
+        Forme à bloc capturée (motif dominant des modules Node style plugin) ;
+        flèches à expression unique et membres de type TS exclues.
+        """
+        src = """module.exports = {
+\tinstallPlugins: async (pluginKeys) => {
+\t\tfor (const key of pluginKeys) {
+\t\t\tthis._install(key);
+\t\t}
+\t},
+\tinitTimer: () => {
+\t\tsetInterval(() => {}, 1000);
+\t},
+\tcompute: (x) => x * 2,
+}
+"""
+        ext = JsExtractor().extract("lib/certbot.js", src, sha256_text(src))
+        names = {s.name for s in ext.symbols}
+        self.assertIn("installPlugins", names)
+        self.assertIn("initTimer", names)
+        self.assertNotIn("compute", names)  # flèche à expression unique : exclue
+        spans = {s.name: (s.start_line, s.end_line) for s in ext.symbols}
+        self.assertEqual(spans["installPlugins"], (2, 6))
+        self.assertEqual(spans["initTimer"], (7, 9))
+
+        # TS : annotation de retour capturée ; signature de membre de type non.
+        ts = """interface Handler {
+\tonClick: (e: Event) => void;
+}
+
+const svc = {
+\tsave: (x: number): string => {
+\t\treturn String(x);
+\t},
+};
+"""
+        ext = JsExtractor().extract("src/svc.ts", ts, sha256_text(ts))
+        names = {s.name for s in ext.symbols}
+        self.assertIn("save", names)
+        self.assertNotIn("onClick", names)
+
+    def test_js_express_routes_harvested_as_ui_strings(self) -> None:
+        """Routes Express serveur → chaînes ``route`` cherchables (sans symboles).
+
+        Formes : appel direct (``router.get('/path', ...)``), point de montage
+        (``app.use('/tokens', ...)``), chaînage ``.route('/path')`` et ligne
+        JSDoc ``* GET /api/...`` avec sa description.
+        """
+        routes_src = """const express = require('express');
+const ctrl = require('../controllers/ctrl');
+
+const router = express.Router();
+router.get('/', ctrl.getAllFac);
+router.post('/:id', ctrl.createFac);
+router.use('/tokens', require('./tokens'));
+router
+\t.route('/')
+\t.get((req, res) => {
+\t\tres.sendStatus(204);
+\t});
+"""
+        ext = JsExtractor().extract("routes/fac.js", routes_src, sha256_text(routes_src))
+        route_pairs = {(u.key, u.text) for u in ext.ui_strings if u.kind == "route"}
+        self.assertIn(("get", "/"), route_pairs)
+        self.assertIn(("post", "/:id"), route_pairs)
+        self.assertIn(("use", "/tokens"), route_pairs)
+        self.assertIn(("route", "/"), route_pairs)
+
+        jsdoc_src = """/**
+ * GET /api/nginx/proxy-hosts
+ *
+ * Retrieve all proxy-hosts
+ */
+router.route('/').get((req, res) => {});
+"""
+        ext = JsExtractor().extract(
+            "routes/proxy_hosts.js", jsdoc_src, sha256_text(jsdoc_src)
+        )
+        route_texts = [u.text for u in ext.ui_strings if u.kind == "route"]
+        self.assertTrue(
+            any(
+                t.startswith("GET /api/nginx/proxy-hosts")
+                and "Retrieve all proxy-hosts" in t
+                for t in route_texts
+            )
+        )
+
     def test_python_decorator_span(self) -> None:
         """Le span d'une définition Python inclut ses lignes de décorateurs."""
         py = """import functools

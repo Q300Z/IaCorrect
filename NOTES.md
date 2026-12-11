@@ -1197,3 +1197,59 @@ exposer le périmètre aux intégrations (OC/AG) et mettre à jour la doc.
 - [x] Commit signé GPG du chantier scope + push (`52a476b`, poussé sur origin/main).
 - [ ] Ensuite : JS (`_OBJECT_ARROW_RE` propriétés-flèches, routes express), anomalie
   createFac/deleteFac, résolution de types Java.
+
+---
+
+## Session (13) — 2026-12-11 — Chantier JS : propriétés-flèches + routes Express
+
+### Objectif
+2e reporté de la roadmap : combler la lacune d'extraction JS/TS découverte sur
+nginx-proxy-manager (propriétés fléchées de littéraux d'objets non couvertes,
+131 occ./19 fichiers ; routes Express serveur non capturées).
+
+### Réalisé (`js_extractor.py`, OUTPUT_VERSIONS javascript/typescript 2 → 3)
+- `_OBJECT_ARROW_RE` : propriété fléchée **à bloc** `name: (args) => {`
+  (async + annotation de retour TS acceptées). Exclu volontairement : flèches
+  à expression unique et membres de type TS (`onClick: (e: Event) => void;`)
+  → pas de pollution de la table de symboles. Ajouté à la boucle regex
+  (`used_starts` déduplique déjà les lignes).
+- Routes Express serveur → `ui_strings` kind=`route` (canal lexical, pas
+  d'embedding) : `_EXPRESS_ROUTE_RE` (appels directs `router.get('/x')`,
+  montages `app.use('/x', ...)`), `_ROUTE_CHAIN_RE` (`.route('/x')` chaîné),
+  `_JSDOC_BLOCK_RE` + `_JSDOC_ROUTE_HEAD_RE` (ligne JSDoc `* GET /api/...` +
+  description, tags `@` filtrés).
+- Tests : `test_js_object_arrow_properties` + `test_js_express_routes_harvested_as_ui_strings`.
+
+### Validation (nginx-proxy-manager, dépôt actuel 487fa6d3)
+- A/B extraction même code-base (ancien HEAD vs nouveau) : **575 → 709 symboles
+  (+134)**, **46 → 155 routes ui (+109)**. Aucun faux positif (les 7 « delete »
+  signalés sont des handlers REST légitimes ; 0 mot-clé réservé).
+- Tops du delta : internal/certificate.js +29, internal/nginx.js +15, internal/user.js +11.
+- `lib/certbot.js` : 0 → 2 symboles (`installPlugins`, `installPlugin`) ;
+  `internal/certificate.js` : 3 → 32.
+- Index bout-en-bout sur copie de `index_npm.db` : bump de version détecté
+  (« 215 file(s) will be re-extracted in place »), **671 → 805 symboles**
+  (= 671 + 134 exactement), 805 vecteurs, JSDoc routes présentes dans `fts_ui`.
+- Retriever hybride (query FR) : « installer des plugins certbot » → #1
+  `setup.js::setupCertbotPlugins`, #5 `certbot.js::installPlugin` ; « supprimer
+  un proxy host » → #2 `proxy-host.js::delete`. Le trou E2E « tâches certbot ❌ »
+  est donc combler côté index.
+- Suite : **167/167**, ruff OK. README : seule la ligne descriptrice du
+  `js_extractor` mise à jour (pas de chiffres A/B → pas de re-run compare requis).
+
+### Décisions & contraintes
+- Bloc `{` requis pour les flèches (vs expression unique) : évite les faux
+  positifs TS ; les flèches à expression unique sont rares et triviales.
+- Routes via `ui_strings` (lexical) plutôt que symboles : pas de coût
+  embedding, les fichiers de routes (souvent sans symboles) deviennent
+  cherchables ; l'analyseur borne l'affichage à 25 ui_strings/fichier.
+- Le JSDoc de symboles (`doc=""` sur `exports.createFac`) n'est PAS encore
+  capturé — c'est le chantier suivant (anomalie createFac/deleteFac).
+
+### Prochaines étapes
+- [ ] Commit signé GPG du chantier JS + push.
+- [ ] Ensuite : anomalie createFac/deleteFac (capture JSDoc → `doc` du symbole,
+  confirmé : `doc=''` sur les 4 symboles de ctrlFac.js, le JSDoc « Crée une
+  nouvelle facture » est perdu → ranking FTS/vecteurs penche sur deleteFac),
+  puis hook Antigravity (rien à faire, `enabled: false` confirmé), puis
+  résolution de types Java.

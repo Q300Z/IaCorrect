@@ -154,7 +154,7 @@ Manuellement, sinon :
   - `xml_extractor.py` : `.xml` (Spring, Struts, MyBatis/iBATIS `xml_query` avec lignes exactes, `web.xml`, `pom.xml`)
   - `sql_extractor.py` : `.sql` / `.pls` / `.pkb` / `.pks` (DDL & packages PL/SQL)
   - `html_extractor.py` : `.html` / `.htm` / `.xhtml` (nettoyage `<style>` / `<script>` / commentaires)
-  - `js_extractor.py` : `.js` / `.mjs` / `.cjs` / `.ts` / `.jsx` / `.tsx` (classes, fonctions, imports, routes AJAX, exports CommonJS `exports.X` / `module.exports`)
+  - `js_extractor.py` : `.js` / `.mjs` / `.cjs` / `.ts` / `.jsx` / `.tsx` (classes, fonctions, imports, routes AJAX, exports CommonJS `exports.X` / `module.exports`, propriétés fléchées de littéraux d'objets `name: (args) => {}`, routes Express serveur `router.get`/`.route()`/JSDoc)
   - `vue_extractor.py` : `.vue` (blocs `<script>` et `<template>`, props/slots)
   - `python_extractor.py` : `.py` (AST : classes, fonctions, méthodes, imports, relations de base)
   - `text_extractors.py` : `.md` (code-fence safe), `.properties` (gestion `:` et `\`) et `TextConfigExtractor` (`.toml` / `.yaml` / `.yml` / `.sh` / `.gradle` / `.kts` / `.txt` / `Makefile` / `GNUmakefile`, rôle `doc`/`config`)
