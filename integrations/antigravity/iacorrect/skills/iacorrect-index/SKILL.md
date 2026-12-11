@@ -25,3 +25,6 @@ Use this skill to initialize, incrementally update, or inspect the IaCorrect cod
      (WinError 32); if a concurrent process still holds the DB, the error names the
      cause and the fix (close it, or exclude `.iacorrect/*.db` from the antivirus).
    - `--summarize` to generate LLM summaries for unsummarized classes.
+   - `--generate-commit-messages` to LLM-draft subjects for commits whose VCS
+     message is empty (from indexed file context only, never the diff; stored
+     with `commits.source = 'llm'`; cap with `--max-commit-messages`).

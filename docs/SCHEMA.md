@@ -20,7 +20,7 @@
 ## Versionnage du schéma
 
 - La version courante est stockée dans `PRAGMA user_version` (constant
-  `SCHEMA_VERSION = 5` dans `db.py`). Une base dont la version est **plus récente**
+  `SCHEMA_VERSION = 6` dans `db.py`). Une base dont la version est **plus récente**
   que celle supportée provoque une erreur explicite (« upgrade IaCorrect »).
 - Les migrations sont ordonnées (`_MIGRATIONS`) et s'applilent en séquence lors de
   `init_schema()` :
@@ -49,6 +49,13 @@
     (`item_type = 'commit'`, `file_path = ''`). Sync append-only à l'indexation
     (les commits sont immuables) ; les messages mécaniques (release automation)
     et vides sont exclus.
+  - **v6** : provenance du message de commit — ajout de la colonne
+    `commits.source` (`'vcs'` par défaut : message écrit par un humain ;
+    `'llm'` : message rédigé par le LLM pour un commit sans message VCS,
+    option `index --generate-commit-messages`, ancré uniquement sur le contexte
+    indexé des fichiers touchés — résumés ou squelettes — jamais sur le diff).
+    Les lignes existantes conservent `'vcs'` ; les messages générés restent
+    exclus du benchmark leave-one-out (miné depuis git, `exclude_commit`).
 - Pour faire évoluer le schéma : incrémenter `SCHEMA_VERSION` **et** ajouter une
   entrée `_MIGRATIONS[n]` idempotente.
 
@@ -171,18 +178,23 @@ appels (contre 461 au niveau classe), dont 652 rattachés à une méthode nommé
 Index `idx_co_changes_b` : « avec quels fichiers ce fichier est-il historiquement
 associé ? » — signal de pertinence additionnel de la recherche hybride.
 
-### `commits` — historique des commits (v5, « intent de changement »)
+### `commits` — historique des commits (v5 « intent de changement », v6 provenance)
 
 | Colonne | Type | Rôle |
 | --- | --- | --- |
 | `hash` | TEXT (PK) | hash Git (ou numéro de révision SVN) — immuable |
 | `message` | TEXT NOT NULL | sujet du commit : la formulation textuelle de l'intention du changement |
 | `committed_at` | TEXT NOT NULL DEFAULT '' | date ISO-8601 |
+| `source` | TEXT NOT NULL DEFAULT 'vcs' | provenance (v6) : `'vcs'` = message écrit par un humain ; `'llm'` = message rédigé par le LLM pour un commit sans message VCS (`index --generate-commit-messages`, ancré sur le contexte indexé des fichiers touchés) |
 
 Alimentée à l'indexation (sync append-only : un hash déjà stocké ne change
 jamais de message). Les commits de fusion et les messages mécaniques
 (release automation : `maven-release-plugin`, `Bump`, `Version`, `prepare
-release`…) et vides sont exclus — ils n'apportent aucune intention sémantique.
+release`…) sont exclus — ils n'apportent aucune intention sémantique. Les
+messages vides sont exclus, sauf en option `--generate-commit-messages` :
+ils sont alors complétés par le LLM (`source = 'llm'`) à partir du résumé ou
+du squelette des fichiers touchés ; sans matière indexée, aucun message n'est
+fabriqué.
 
 ### `commit_files` — fichiers touchés par commit (v5)
 

@@ -98,7 +98,7 @@ Un lexique des termes techniques figure en fin de README.
 
 Le workflow quotidien s'articule autour de **3 étapes** :
 
-1. **Indexer** (complet la première fois, puis incrémental — avec `--summarize` optionnel pour les résumés métier) :
+1. **Indexer** (complet la première fois, puis incrémental — avec `--summarize` optionnel pour les résumés métier et `--generate-commit-messages` pour compléter les commits sans message) :
    ```bash
    .venv/bin/iacorrect index --full
    .venv/bin/iacorrect index
@@ -192,7 +192,7 @@ Manuellement, sinon :
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 
-# Suite de tests unitaires et E2E (176 tests)
+# Suite de tests unitaires et E2E (184 tests)
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
@@ -237,7 +237,7 @@ Index (HEAD `a703b72b`, reconstruit après les correctifs d'extracteurs et la mi
 >
 > Les relations d'**appels** Java (`calls`, `EXTRACTOR_VERSION` 2) ont été ajoutées ensuite et validées par A/B sur le même dépôt : la ré-indexation incrémentale les ajoute (+461 arêtes sur scribejava) **sans aucun appel LLM ni embedding** (summaries et vecteurs préservés, symboles recyclés par `content_hash`), et le benchmark `--limit 40` est **strictement identique** au tableau ci-dessus (aucune régression ; sur ce dépôt les cibles d'appels sont déjà couvertes par `uses_type`/`imports`, d'où un classement inchangé). La valeur est la requêtabilité « qui appelle X » et le socle du chantier de résolution de types — désormais en place : les cibles d'appels sont résolues en FQN à l'extraction (import explicite > visibilité même paquet ; schéma v3, ré-extraction Java sans aucun appel LLM), ce qui désambiguïse les homonymes ; re-benchmark ultérieur sur cet index : le tableau ci-dessus est **strictement identique** (les cibles étant déjà couvertes par les autres canaux), la valeur étant la précision du canal graphe et la requêtabilité FQN.
 >
-> Tableau mis à jour le 2026-12-11 avec l'**espace « intent de changement »** (schéma v5) : 1 286 messages de commit vectorisés (historique non-merge, hors messages mécaniques de release), sync append-only à l'indexation. Le mode dédié `search --mode intent` (requête → commits similaires → fichiers touchés) est un canal **brut** (MRR 0,311 : un message de commit cible souvent plusieurs fichiers, d'où une précision faible seule) mais il équipe le **4ᵉ canal RRF de `hybrid_graph`** (poids 1,0, calibré) et améliore ce mode sur toute la table : `Prec@5` 20,5 → **22,5 %**, `Recall@10` 58,7 → **64,1 %**, `Recall@20` 66,2 → **74,1 %**, `MRR` 0,519 → **0,627**. Les autres modes sont **inchangés** (le canal commit ne les touche pas). Leave-one-out garanti : le benchmark exclut du canal commit le commit du cas lui-même (la requête *est* son message — auto-appari trivial sinon). Les commits mécaniques (126 sur scribejava : `maven-release-plugin`, `Bump`, `Version`, `prepare release`…) et les merges sont exclus à l'indexation ; la corrélation message↔contenu mesurée sur scribejava est de 95 %.
+> Tableau mis à jour le 2026-12-11 avec l'**espace « intent de changement »** (schéma v5) : 1 286 messages de commit vectorisés (historique non-merge, hors messages mécaniques de release), sync append-only à l'indexation. Le mode dédié `search --mode intent` (requête → commits similaires → fichiers touchés) est un canal **brut** (MRR 0,311 : un message de commit cible souvent plusieurs fichiers, d'où une précision faible seule) mais il équipe le **4ᵉ canal RRF de `hybrid_graph`** (poids 1,0, calibré) et améliore ce mode sur toute la table : `Prec@5` 20,5 → **22,5 %**, `Recall@10` 58,7 → **64,1 %**, `Recall@20` 66,2 → **74,1 %**, `MRR` 0,519 → **0,627**. Les autres modes sont **inchangés** (le canal commit ne les touche pas). Leave-one-out garanti : le benchmark exclut du canal commit le commit du cas lui-même (la requête *est* son message — auto-appari trivial sinon). Les commits mécaniques (126 sur scribejava : `maven-release-plugin`, `Bump`, `Version`, `prepare release`…) et les merges sont exclus à l'indexation ; la corrélation message↔contenu mesurée sur scribejava est de 95 %. Les commits **sans message** VCS peuvent être complétés optionnellement par le LLM (`index --generate-commit-messages`, schéma v6) à partir du contexte indexé des fichiers touchés — résumés ou squelettes, jamais le diff — ; marqués `commits.source = 'llm'`, ils restent hors du benchmark (miné depuis git, `exclude_commit`) ; scribejava n'en compte aucun, les chiffres ci-dessus sont donc inchangés.
 
 ### Comparaison A/B : Indexé (`iacorrect`) vs Agent sans index (style OpenCode)
 

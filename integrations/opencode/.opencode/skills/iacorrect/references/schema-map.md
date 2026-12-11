@@ -12,7 +12,7 @@ they are managed by the search engine, not meant for direct SQL.
 | `type_relations` | type edges | `source_class`, `relation`, `target_type`, `target_fqn` (nullable; resolved FQN of Java `calls`), `source_method` (enclosing method of a `calls` edge, `''` otherwise), `line_start` (first call-site line, nullable), `file_path` | who extends / implements / calls X; what types does Y use; what does method M call |
 | `file_imports` | imports per file | `file_path`, `imported_symbol` | what does file X import; who imports Y |
 | `co_changes` | co-change history from VCS | `file_a`, `file_b`, `weight` | which files change together |
-| `commits` | commit history (change-intent messages; merges and mechanical release messages excluded) | `hash`, `message`, `committed_at` | what did past commits say; find commits similar to a need |
+| `commits` | commit history (change-intent messages; merges and mechanical release messages excluded) | `hash`, `message`, `committed_at`, `source` (`vcs` = human message, `llm` = LLM-drafted for empty-message commits) | what did past commits say; find commits similar to a need |
 | `commit_files` | files touched per commit | `commit_hash`, `file_path` | which files did commit X touch; which commits touched file Y |
 | `ui_strings` | UI / routing / i18n strings | `file_path`, `line`, `kind`, `key`, `text` | routing or translation strings |
 | `meta` | key/value index metadata | `key`, `value` | `repo_root`, `repo_identity`, `embedding_model`, `embedding_dim`, `last_indexed_commit`, `last_dirty_paths` |

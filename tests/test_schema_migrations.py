@@ -229,5 +229,42 @@ class TestSchemaVersioning(unittest.TestCase):
             conn.close()
 
 
+    def test_v6_migration_adds_commit_message_source(self) -> None:
+        """A v5 database gains ``commits.source`` (provenance of the intent message).
+
+        ``'vcs'`` for human messages (default), ``'llm'`` for opt-in drafted
+        messages. Existing rows keep ``'vcs'``; the column is added idempotently.
+        """
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "v5.db"
+            conn = sqlite3.connect(db)
+            conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+            conn.execute("INSERT INTO meta VALUES ('embedding_dim', '768')")
+            conn.execute(
+                "CREATE TABLE commits ("
+                "hash TEXT PRIMARY KEY, message TEXT NOT NULL, "
+                "committed_at TEXT NOT NULL DEFAULT ''"
+                ")"
+            )
+            conn.execute(
+                "INSERT INTO commits VALUES ('abc123', 'feat: something', '2024-01-01T00:00:00Z')"
+            )
+            conn.execute("PRAGMA user_version = 5")
+            conn.commit()
+            conn.close()
+
+            conn = connect(db)
+            init_schema(conn)
+            self.assertEqual(get_schema_version(conn), SCHEMA_VERSION)
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(commits)")}
+            self.assertIn("source", cols)
+            row = conn.execute(
+                "SELECT message, source FROM commits WHERE hash = 'abc123'"
+            ).fetchone()
+            self.assertEqual(row[0], "feat: something")
+            self.assertEqual(row[1], "vcs")
+            conn.close()
+
+
 if __name__ == "__main__":
     unittest.main()

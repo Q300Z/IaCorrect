@@ -197,7 +197,7 @@ def connect(db_path: Path, read_only: bool = False) -> sqlite3.Connection:
 #: Current schema version. Bump this AND add a migration entry in _MIGRATIONS
 #: when the schema changes (ALTER TABLE etc.); existing databases are migrated
 #: in order on the next init_schema() call.
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 def get_schema_version(conn: sqlite3.Connection) -> int:
@@ -317,6 +317,20 @@ def _migrate_v5_commit_messages(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migrate_v6_commit_message_source(conn: sqlite3.Connection) -> None:
+    """v6: ``commits.source`` — provenance of the change-intent message.
+
+    ``'vcs'`` (default): the message was written by a human in the VCS.
+    ``'llm'``: the message was drafted by the LLM (opt-in
+    ``index --generate-commit-messages``) from the indexed context of the
+    files the commit touched, for commits whose VCS message is empty.
+    Idempotent: fresh databases already have the column via CREATE TABLE.
+    """
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(commits)")}
+    if "source" not in cols:
+        conn.execute("ALTER TABLE commits ADD COLUMN source TEXT NOT NULL DEFAULT 'vcs'")
+
+
 #: Ordered migrations keyed by target version (applied 1-based, in order).
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _migrate_v1_baseline,
@@ -324,6 +338,7 @@ _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     3: _migrate_v3_add_type_relation_fqn,
     4: _migrate_v4_calls_method_granularity,
     5: _migrate_v5_commit_messages,
+    6: _migrate_v6_commit_message_source,
 }
 
 
@@ -404,7 +419,8 @@ def init_schema(conn: sqlite3.Connection, embedding_dim: int = 768) -> None:
         CREATE TABLE IF NOT EXISTS commits (
             hash TEXT PRIMARY KEY,
             message TEXT NOT NULL,
-            committed_at TEXT NOT NULL DEFAULT ''
+            committed_at TEXT NOT NULL DEFAULT '',
+            source TEXT NOT NULL DEFAULT 'vcs'
         );
 
         CREATE TABLE IF NOT EXISTS commit_files (

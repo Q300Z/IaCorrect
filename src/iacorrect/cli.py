@@ -558,6 +558,20 @@ def main() -> None:
         help="Ignore commits touching more than N files for co_changes (default: 15, ex. : 15)",
     )
     p_idx.add_argument(
+        "--generate-commit-messages",
+        action="store_true",
+        help=(
+            "Draft messages with the LLM for commits whose VCS message is empty "
+            "(from indexed file context only; stored with source='llm')"
+        ),
+    )
+    p_idx.add_argument(
+        "--max-commit-messages",
+        type=_bounded_int(0, 100000, "--max-commit-messages"),
+        default=100,
+        help="Max empty-message commits to draft per run with --generate-commit-messages (0 = all, default: 100)",
+    )
+    p_idx.add_argument(
         "-y",
         "--yes",
         action="store_true",
@@ -811,6 +825,8 @@ def _dispatch(
                         full=args.full,
                         summarize=args.summarize,
                         max_summaries=args.max_summaries,
+                        generate_commit_messages=args.generate_commit_messages,
+                        max_generated_commit_messages=args.max_commit_messages,
                         embedder=shared_embedder,
                         memory_guard=guard,
                     )
@@ -825,6 +841,8 @@ def _dispatch(
                     full=args.full,
                     summarize=args.summarize,
                     max_summaries=args.max_summaries,
+                    generate_commit_messages=args.generate_commit_messages,
+                    max_generated_commit_messages=args.max_commit_messages,
                     memory_guard=guard,
                 )
             print(json.dumps(res, indent=2, ensure_ascii=False))

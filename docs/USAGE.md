@@ -72,6 +72,20 @@ Les résumés déjà stockés en base SQLite (`vec_summaries`) sont conservés t
 
 Option avancée d'indexation : `--max-cochange-files <N>` limite le nombre de fichiers par commit pris en compte dans le graphe `co_changes`. Pour `analyze`, `--max-tool-turns <N>` borne le nombre d'appels d'outils LLM en Pass 2.
 
+### Compléter les messages de commit manquants (`--generate-commit-messages`)
+
+Quelques dépôts (imports squashés, commits vides, historique mécanique) ont des commits **sans message** : l'espace « intent de changement » (`vec_commits`) les ignore. L'option `--generate-commit-messages` demande au LLM de rédiger un sujet pour ces seuls commits, en s'appuyant uniquement sur le **contexte indexé** des fichiers touchés (résumé métier si disponible, sinon squelette de classe) — jamais sur le diff brut :
+
+```bash
+# Rédige un message pour chaque commit sans message VCS (jusqu'à 100 par défaut)
+.venv/bin/iacorrect index --generate-commit-messages
+
+# Lever le plafond (0 = tous) ou changer de modèle
+.venv/bin/iacorrect index --generate-commit-messages --max-commit-messages 0 --summary-model gemma4-26b
+```
+
+Garanties anti-hallucination : aucun message n'est fabriqué si aucun fichier du commit n'a de matière indexée ; un hash déjà stocké n'est jamais regénéré (append-only) ; les messages générés sont marqués `commits.source = 'llm'` (vs `'vcs'` pour les messages humains) et restent distinguables dans `iacorrect stats`. Le benchmark leave-one-out, miné depuis git avec `exclude_commit`, n'est jamais contaminé par ces messages.
+
 ### Options multi-projets lors de l'indexation
 
 ```bash

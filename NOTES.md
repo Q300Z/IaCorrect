@@ -1542,3 +1542,80 @@ schema-map.md OpenCode (2 tables + vec_commits), SKILL.md Antigravity query
 - [x] Commit GPG signé + push → `cb520b9` poussé sur origin/main.
 - Pistes reportées : budget summaries élargi, reranking cross-encoder, HyDE
   côté agent ; morphologie FR FTS.
+
+## Session 2026-12-11 (2) — Messages de commit générés par LLM (schéma v6) + mesure temps d'indexation
+
+### Objectif
+Faire rédiger par le LLM les messages des commits **sans message VCS**, en
+s'appuyant sur les résumés/squelettes des fichiers touchés, « que si c'est
+nécessaire ». Demande complémentaire : mesurer le temps d'indexation d'un
+projet sans phase LLM (résumés ni génération de messages).
+
+### Décisions & contraintes
+- **Opt-in** : `index --generate-commit-messages` (+ `--max-commit-messages`,
+  défaut 100, 0 = tous). Rien ne change sans le drapeau.
+- **Uniquement les commits sans message** (`message` vide après strip) ; les
+  commits à message mécanique/humain ne sont jamais regénérés.
+- **Ancrage anti-hallucination** : contexte = `files.summary` sinon
+  `class_skeleton` (8 fichiers max, 400 caractères chacun) — **jamais le diff
+  brut**. Sans matière indexée → aucun message fabriqué (commit sauté).
+- **Provenance** : colonne `commits.source` (`'vcs'` défaut / `'llm'`),
+  migration **v6** idempotente (`_migrate_v6_commit_message_source`).
+- **Append-only** : un hash déjà stocké n'est jamais regénéré (`known`-set) ;
+  re-run sans changement → 0 appel LLM (vérifié en live).
+- **Benchmark intact** : `mine_commit_cases` mine git directement (pas la
+  table commits) + `exclude_commit` → les messages `llm` ne contaminent jamais
+  le leave-one-out. Aucun changement dans `benchmark.py`.
+- Sémantique `max_generated <= 0` = illimité (côté indexeur) ; le CLI borne à
+  100 par défaut. Chemin « même HEAD + generate_missing » : parcours
+  historique complet (sinon les commits vides d'un run sans drapeau ne
+  seraient jamais retentés).
+
+### Fichiers modifiés / clés
+- `db.py` : `SCHEMA_VERSION = 6`, colonne `source` dans le bloc CREATE +
+  `_migrate_v6_commit_message_source` (ALTER TABLE ADD COLUMN, idempotent).
+- `indexer.py` : `_COMMIT_MSG_*` (bornes + prompt système),
+  `_sanitize_commit_message` (1 ligne, ≤160 car., pas de quotes/point final,
+  rejette les mécaniques), `_commit_message_material`,
+  `_generate_missing_commit_messages` (LLM `summary_*`, resilience par commit,
+  `memory_guard.check_now`, INSERT commits+commit_files avec `source='llm'`) ;
+  `_sync_commit_messages` : param `generate_missing/max_generated/llm/
+  settings/memory_guard`, retour triplet `(stored, embedded, generated)`,
+  parcours complet si `generate_missing` ; `index_repository` : params
+  `generate_commit_messages`/`max_generated_commit_messages` (défaut 100) +
+  clé `commit_messages_generated` dans le résultat.
+- `cli.py` : flags `--generate-commit-messages` / `--max-commit-messages`
+  (0–100000), passés aux deux chemins d'indexation (mono-projet et `--all`).
+- Tests : `tests/test_commit_message_generation.py` (7 tests : draft live
+  shape, retry après run sans drapeau, saut sans matière, plafond,
+  idempotence, sanitize unitaire) + `test_v6_migration_adds_commit_message_
+  source` dans `test_schema_migrations.py`. **184/184**, ruff OK.
+- Docs (même commit) : SCHEMA.md (v6 + colonne `source`), USAGE.md (section
+  dédiée), README (étape 1 du workflow + note benchmark v6 + **184 tests**),
+  plugin OpenCode `iacorrect.ts` (2 params + rejectUnknownKeys),
+  `parameters.md`, `schema-map.md` OpenCode, SKILL.md Antigravity index+query.
+  Resync copies globales + `check_integrations.sh --check` : tout OK.
+
+### Validation live
+- Démo `/tmp/opencode/iacorrect_bench/llm_commitmsg_demo` (3 commits dont 2
+  vides) avec `qwen4-35b` : 2 messages rédigés (« Add App class with main
+  method », « Add UserService with greet method »), `source='llm'`, 3 commits
+  / 3 vecteurs ; re-run → 0 regénération. scribejava : **0 commit sans
+  message** → feature no-op sur le benchmark (chiffres README inchangés).
+- Index du repo lui-même migré v5 → v6 au run incrémental (14 commits, tous
+  `source='vcs'`).
+
+### Mesure temps d'indexation (scribejava, sans phase LLM)
+Run complet `iacorrect index` (DB neuve, 473 fichiers, 2 975 symboles,
+1 286 commits, ni `--summarize` ni génération) : **7 min 33 s au total**
+(`time` real ; 157 min CPU en parallèle). Détail par phase (logs indexeur) :
+- **extraction AST : 0,8 s** (négligeable) ;
+- **embedding : 430,5 s** — ~95 % du coût, ~7 symboles/s sur CPU
+  (`jina-embeddings-v2-base-code`, 2 975 vecteurs) ;
+- écriture SQLite : 1,0 s ;
+- finalisation (co_changes + 1 286 vecteurs commits + stats) : ≈ 21 s.
+Note : « sans embedding » n'est pas un mode existant — la vectorisation est
+constitutive de la recherche ; l'extraction seule est < 1 s.
+
+### Prochaines étapes
+- [x] Commit GPG signé + push (ce chantier).

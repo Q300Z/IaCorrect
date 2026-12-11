@@ -328,6 +328,17 @@ export default Plugin.define({
             full: { type: "boolean" },
             summarize: { type: "boolean" },
             max_summaries: { type: "integer", minimum: 1, maximum: 500 },
+            generate_commit_messages: {
+              type: "boolean",
+              description:
+                "LLM-draft subjects for commits whose VCS message is empty (from indexed file context only; stored with source='llm')",
+            },
+            max_commit_messages: {
+              type: "integer",
+              minimum: 0,
+              maximum: 100000,
+              description: "Cap on drafted empty-message commits (0 = all; default 100)",
+            },
             repo: { type: "string", description: "Repository path override (--repo; relative paths resolve against the project root)" },
             db: { type: "string", description: "SQLite index path override (--db; relative paths resolve against the project root)" },
           },
@@ -342,6 +353,8 @@ export default Plugin.define({
             "full",
             "summarize",
             "max_summaries",
+            "generate_commit_messages",
+            "max_commit_messages",
             "repo",
             "db",
           ]);
@@ -353,6 +366,13 @@ export default Plugin.define({
           if (args.full) cmd.push("--full");
           if (args.summarize) {
             cmd.push("--summarize", "--max-summaries", String(args.max_summaries ?? 20), "-y");
+          }
+          if (args.generate_commit_messages) {
+            cmd.push(
+              "--generate-commit-messages",
+              "--max-commit-messages",
+              String(args.max_commit_messages ?? 100),
+            );
           }
           pushOverrides(cmd, root, args);
           return { content: await runIaCorrect(root, cmd) };

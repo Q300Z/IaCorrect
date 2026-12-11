@@ -22,7 +22,7 @@ they are managed by the search engine.
 | `type_relations` | type edges | `source_class`, `relation` (extends/implements/uses_type/calls), `target_type`, `target_fqn` (resolved FQN of Java `calls`, NULL otherwise), `source_method` (enclosing method of a `calls` edge, `''` otherwise), `line_start` (first call-site line, nullable) |
 | `file_imports` | imports per file | `file_path`, `imported_symbol` |
 | `co_changes` | co-change history (VCS) | `file_a`, `file_b`, `weight` |
-| `commits` | commit history — change-intent messages (merges and mechanical release messages excluded) | `hash`, `message`, `committed_at` |
+| `commits` | commit history — change-intent messages (merges and mechanical release messages excluded) | `hash`, `message`, `committed_at`, `source` (`vcs` = human message, `llm` = LLM-drafted for empty-message commits) |
 | `commit_files` | files touched per commit | `commit_hash`, `file_path` |
 | `ui_strings` | UI / routing / i18n strings | `file_path`, `line`, `kind`, `key`, `text` |
 | `meta` | index metadata | `key`, `value` |

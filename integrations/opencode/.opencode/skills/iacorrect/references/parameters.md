@@ -69,6 +69,8 @@ Runs 2-pass retrieval plus bounded LLM tool turns end-to-end.
 | `full` | boolean | Force a full (non-incremental) reindex. |
 | `summarize` | boolean | Also generate LLM summaries (auto-confirmed with `-y`). |
 | `max_summaries` | integer 1–500 | Plugin default 20 when `summarize` is set. |
+| `generate_commit_messages` | boolean | LLM-draft subjects for commits whose VCS message is empty, from indexed file context only (never the diff); stored with `commits.source = 'llm'`. |
+| `max_commit_messages` | integer 0–100000 | Cap on drafted empty-message commits (0 = all); plugin default 100 when `generate_commit_messages` is set. |
 | `repo` | string | Repository path override (`--repo`); relative paths resolve against the project root. |
 | `db` | string | SQLite index path override (`--db`); relative paths resolve against the project root. |
 
