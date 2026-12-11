@@ -50,7 +50,7 @@ _iacorrect() {
         --project) COMPREPLY=( $(compgen -W "$(_iacorrect_projects)" -- "$cur") ); return 0 ;;
         --repo) COMPREPLY=( $(compgen -d -- "$cur") ); return 0 ;;
         --db) COMPREPLY=( $(compgen -f -- "$cur") ); return 0 ;;
-        --mode) COMPREPLY=( $(compgen -W "fts vector hybrid_rrf hybrid_graph" -- "$cur") ); return 0 ;;
+        --mode) COMPREPLY=( $(compgen -W "fts vector hybrid_rrf hybrid_graph intent" -- "$cur") ); return 0 ;;
         completion) COMPREPLY=( $(compgen -W "bash" -- "$cur") ); return 0 ;;
     esac
 

@@ -296,6 +296,10 @@ public class JsonTokenExtractor implements TokenExtractor {
                 self.assertEqual(res1["stats"]["files_total"], 9)
                 self.assertGreater(res1["stats"]["type_relations"], 0)
                 self.assertGreater(res1["stats"]["summary_vectors"], 0)
+                # Commit-message intent space: history synced and embedded on full index.
+                self.assertGreaterEqual(res1["commits_stored"], 1)
+                self.assertGreaterEqual(res1["commit_vectors_embedded"], 1)
+                self.assertGreaterEqual(res1["stats"]["commits"], 1)
 
                 # 2. Incremental commit modifying 1 of 2 methods -> symbol reuse + summary invalidation
                 (repo / "src/main/java/com/demo/TokenService.java").write_text(
@@ -358,13 +362,13 @@ public class TokenService {
                     ["src/test/java/com/demo/TokenServiceTest.java"],
                 )
 
-                # 5. Leak-free benchmark E2E across all 5 modes
+                # 5. Leak-free benchmark E2E across all 6 modes
                 bench = run_benchmark(settings, limit=5)
                 self.assertTrue(bench["cochange_leak_free"])
                 self.assertEqual(bench["cases_count"], 1)
                 self.assertEqual(
                     set(bench["modes"].keys()),
-                    {"fts", "vector", "hybrid_rrf", "hybrid_graph", "sym_hybrid"},
+                    {"fts", "vector", "hybrid_rrf", "hybrid_graph", "intent", "sym_hybrid"},
                 )
 
     def test_repos_diversity_index_smoke(self) -> None:

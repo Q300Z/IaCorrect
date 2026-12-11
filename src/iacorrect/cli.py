@@ -585,9 +585,12 @@ def main() -> None:
     p_search.add_argument("query", help='Search query (ex. : "refresh token null overwrite")')
     p_search.add_argument(
         "--mode",
-        choices=("fts", "vector", "hybrid_rrf", "hybrid_graph"),
+        choices=("fts", "vector", "hybrid_rrf", "hybrid_graph", "intent"),
         default="hybrid_graph",
-        help="Search mode: fts | vector | hybrid_rrf | hybrid_graph (default: hybrid_graph)",
+        help=(
+            "Search mode: fts | vector | hybrid_rrf | hybrid_graph | "
+            "intent (default: hybrid_graph)"
+        ),
     )
     p_search.add_argument(
         "--top",

@@ -7,6 +7,7 @@ import itertools
 import json
 import logging
 import os
+import re
 import sqlite3
 import subprocess
 import time
@@ -357,6 +358,10 @@ def _delete_file_data(
             (file_path, file_path),
         )
 
+    # Commit history rows are kept (immutable), but file references to the
+    # deleted path must go so the intent channel never surfaces dead files.
+    conn.execute("DELETE FROM commit_files WHERE file_path = ?", (file_path,))
+
 
 def _apply_co_changes(
     conn: sqlite3.Connection,
@@ -380,6 +385,93 @@ def _apply_co_changes(
             )
             pairs_updated += 1
     return pairs_updated
+
+
+#: Mechanical commit messages carry no change intent (release automation).
+_MECHANICAL_COMMIT_RE = re.compile(
+    r"^\[maven-release-plugin\]|prepare for next development iteration|prepare release|^Bump |^Version "
+)
+
+
+def _sync_commit_messages(
+    conn: sqlite3.Connection,
+    vcs: VcsBackend,
+    embedder: EmbedderProtocol,
+    last_rev: str | None,
+    head_rev: str,
+    full: bool,
+) -> tuple[int, int]:
+    """Upsert the commit history (messages = change intent) and embed new ones.
+
+    Commits are immutable history: a hash already stored never changes its
+    message, so sync is append-only and embedding is skipped for commits
+    already mapped in ``vec_item_map`` (``item_type = 'commit'``). Mechanical
+    messages (release automation) and empty messages are excluded — they add
+    noise to the intent space without semantic value. Returns
+    ``(commits_stored, vectors_embedded)``.
+    """
+    if not full and last_rev is not None and last_rev == head_rev:
+        # Rien de neuf côté VCS. On saute uniquement si l'espace intent est
+        # déjà peuplé et entièrement vectorisé. Une base antérieure au canal
+        # commit (migration v4 -> v5) a la table commits vide : il faut alors
+        # parcourir tout l'historique (l'upsert est idempotent par hash).
+        n_commits = conn.execute("SELECT COUNT(*) FROM commits").fetchone()[0]
+        n_vecs = conn.execute(
+            "SELECT COUNT(*) FROM vec_item_map WHERE item_type = 'commit'"
+        ).fetchone()[0]
+        if n_commits and n_commits == n_vecs:
+            return 0, 0
+        records = vcs.commit_log(None, head_rev)
+    else:
+        records = vcs.commit_log(None if full else last_rev, head_rev)
+
+    known = {r["hash"] for r in conn.execute("SELECT hash FROM commits")}
+    stored = 0
+    with conn:
+        for rec in records:
+            msg = rec.message.strip()
+            if not msg or _MECHANICAL_COMMIT_RE.search(msg):
+                continue
+            conn.execute(
+                "INSERT OR IGNORE INTO commits(hash, message, committed_at) VALUES (?, ?, ?)",
+                (rec.hash, msg, rec.committed_at),
+            )
+            for fp in rec.files:
+                conn.execute(
+                    "INSERT OR IGNORE INTO commit_files(commit_hash, file_path) VALUES (?, ?)",
+                    (rec.hash, fp),
+                )
+            if rec.hash not in known:
+                known.add(rec.hash)
+                stored += 1
+
+    pending = conn.execute(
+        """
+        SELECT c.hash, c.message
+        FROM commits c
+        LEFT JOIN vec_item_map m ON m.ref_id = c.hash AND m.item_type = 'commit'
+        WHERE m.item_id IS NULL
+        ORDER BY c.hash
+        """
+    ).fetchall()
+
+    embedded = 0
+    with conn:
+        for i in range(0, len(pending), 64):
+            chunk = pending[i : i + 64]
+            vectors = embedder.embed_passages([r["message"] for r in chunk])
+            for r, vec in zip(chunk, vectors, strict=True):
+                item_id = conn.execute(
+                    "INSERT INTO vec_item_map(file_path, item_type, ref_id, content_hash) "
+                    "VALUES ('', 'commit', ?, ?)",
+                    (r["hash"], r["hash"]),
+                ).lastrowid
+                conn.execute(
+                    "INSERT INTO vec_commits(item_id, embedding, ref_id) VALUES (?, ?, ?)",
+                    (item_id, pack_vector(vec), r["hash"]),
+                )
+                embedded += 1
+    return stored, embedded
 
 
 def index_repository(
@@ -432,6 +524,10 @@ def index_repository(
         had_changes=bool(deleted_paths) or batch.upserted_files > 0,
     )
 
+    commits_stored, commit_vectors = _sync_commit_messages(
+        conn, vcs, active_embedder, last_rev, head_rev, full
+    )
+
     summaries_generated = 0
     summaries_remaining = 0
     if summarize:
@@ -453,6 +549,8 @@ def index_repository(
         "embedded_symbols": batch.embedded_symbols,
         "reused_symbols": batch.reused_symbols,
         "cochange_pairs_updated": co_pairs,
+        "commits_stored": commits_stored,
+        "commit_vectors_embedded": commit_vectors,
         "summaries_generated": summaries_generated,
         "summaries_eligible_remaining": summaries_remaining,
         "stats": stats,
@@ -1419,10 +1517,14 @@ def get_stats(conn: sqlite3.Connection) -> dict:
         "type_relations": conn.execute("SELECT COUNT(*) FROM type_relations").fetchone()[0],
         "ui_strings": conn.execute("SELECT COUNT(*) FROM ui_strings").fetchone()[0],
         "co_changes": conn.execute("SELECT COUNT(*) FROM co_changes").fetchone()[0],
+        "commits": conn.execute("SELECT COUNT(*) FROM commits").fetchone()[0],
         "symbol_vectors": conn.execute(
             "SELECT COUNT(*) FROM vec_item_map WHERE item_type = 'symbol'"
         ).fetchone()[0],
         "summary_vectors": conn.execute(
             "SELECT COUNT(*) FROM vec_item_map WHERE item_type = 'file_summary'"
+        ).fetchone()[0],
+        "commit_vectors": conn.execute(
+            "SELECT COUNT(*) FROM vec_item_map WHERE item_type = 'commit'"
         ).fetchone()[0],
     }

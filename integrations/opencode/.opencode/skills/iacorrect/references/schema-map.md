@@ -12,6 +12,8 @@ they are managed by the search engine, not meant for direct SQL.
 | `type_relations` | type edges | `source_class`, `relation`, `target_type`, `target_fqn` (nullable; resolved FQN of Java `calls`), `source_method` (enclosing method of a `calls` edge, `''` otherwise), `line_start` (first call-site line, nullable), `file_path` | who extends / implements / calls X; what types does Y use; what does method M call |
 | `file_imports` | imports per file | `file_path`, `imported_symbol` | what does file X import; who imports Y |
 | `co_changes` | co-change history from VCS | `file_a`, `file_b`, `weight` | which files change together |
+| `commits` | commit history (change-intent messages; merges and mechanical release messages excluded) | `hash`, `message`, `committed_at` | what did past commits say; find commits similar to a need |
+| `commit_files` | files touched per commit | `commit_hash`, `file_path` | which files did commit X touch; which commits touched file Y |
 | `ui_strings` | UI / routing / i18n strings | `file_path`, `line`, `kind`, `key`, `text` | routing or translation strings |
 | `meta` | key/value index metadata | `key`, `value` | `repo_root`, `repo_identity`, `embedding_model`, `embedding_dim`, `last_indexed_commit`, `last_dirty_paths` |
 
@@ -25,8 +27,9 @@ Enumerated values (the subset present depends on the language / extractors):
 - `files.file_role` ∈ `code` / `test` / `doc` / `config`.
 
 Full-text and vector tables are internal: `fts_symbols`, `fts_files`, `fts_ui`
-(keyword search) and `vec_symbols` / `vec_summaries` / `vec_item_map` (embeddings).
-For those, prefer `iacorrect_search` — do not hand-query them.
+(keyword search) and `vec_symbols` / `vec_summaries` / `vec_commits` /
+`vec_item_map` (embeddings). For those, prefer `iacorrect_search` — do not
+hand-query them.
 
 ## Traps (avoid wasted queries)
 

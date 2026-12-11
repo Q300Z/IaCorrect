@@ -331,6 +331,81 @@ class HybridRetriever:
                     break
         return out
 
+    #: A single commit may contribute at most this many files to the intent
+    #: channel — huge commits (version bumps, mass refactors) are noise.
+    _MAX_COMMIT_FILES = 50
+
+    def _commit_intent_search(
+        self,
+        query: str,
+        k: int,
+        roles: tuple[str, ...],
+        exclude_commit: str | None = None,
+    ) -> list[dict]:
+        """Files touched by past commits whose *message* matches the query intent.
+
+        Embeds the query, KNN-searches ``vec_commits``, then expands the top
+        commits through ``commit_files`` (restricted to indexed files of the
+        allowed roles), keeping the best distance per file. ``exclude_commit``
+        implements leave-one-out for the benchmark: the case's own commit
+        would otherwise be a trivial self-match (the query *is* its message).
+        """
+        total = self.conn.execute(
+            "SELECT COUNT(*) FROM vec_item_map WHERE item_type = 'commit'"
+        ).fetchone()[0]
+        if total == 0:
+            return []
+        q_vec = pack_vector(self.embedder.embed_query(query))
+        fetch_k = min(total, max(k * 4, 20))
+        rows = self.conn.execute(
+            """
+            SELECT ref_id, distance
+            FROM vec_commits
+            WHERE embedding MATCH ? AND k = ?
+            ORDER BY distance ASC
+            """,
+            (q_vec, fetch_k),
+        ).fetchall()
+
+        role_set = set(roles)
+        msg_cache: dict[str, str] = {}
+        best: dict[str, dict] = {}
+        for rank, r in enumerate(rows, start=1):
+            chash = r["ref_id"]
+            if exclude_commit is not None and chash == exclude_commit:
+                continue
+            file_rows = self.conn.execute(
+                """
+                SELECT cf.file_path, f.file_role
+                FROM commit_files cf
+                JOIN files f ON f.path = cf.file_path
+                WHERE cf.commit_hash = ?
+                """,
+                (chash,),
+            ).fetchall()
+            if not file_rows or len(file_rows) > self._MAX_COMMIT_FILES:
+                continue
+            if chash not in msg_cache:
+                mrow = self.conn.execute(
+                    "SELECT message FROM commits WHERE hash = ?", (chash,)
+                ).fetchone()
+                msg_cache[chash] = mrow["message"] if mrow else ""
+            for fr in file_rows:
+                fp = fr["file_path"]
+                if fr["file_role"] not in role_set:
+                    continue
+                cur = best.get(fp)
+                if cur is None or r["distance"] < cur["distance"]:
+                    best[fp] = {
+                        "file_path": fp,
+                        "distance": r["distance"],
+                        "commit_hash": chash,
+                        "commit_message": msg_cache[chash],
+                        "commit_rank": rank,
+                    }
+        out = sorted(best.values(), key=lambda h: (h["distance"], h["commit_rank"]))
+        return out[:k]
+
     def _graph_neighbors(
         self,
         seed_files: list[str],
@@ -523,6 +598,7 @@ class HybridRetriever:
         prebuilt_fts: bool = False,
         search_scope: list[str] | None = None,
         scope_min_results: int = 3,
+        exclude_commit: str | None = None,
     ) -> list[RetrievalHit]:
         """Search and rank files with separated symbol/summary KNNs and calibrated graph.
 
@@ -530,6 +606,10 @@ class HybridRetriever:
         soft ``likely_paths`` bonus: when fewer than ``scope_min_results`` hits
         match the scope, the search falls back to the global index so a too-narrow
         scope never empties the results.
+
+        ``exclude_commit`` removes one commit from the message-intent channel
+        (leave-one-out for the benchmark: the case's own commit message would
+        trivially self-match the query).
         """
         active_roles = self._allowed_roles(include_tests, roles)
         sem_q = semantic_query or lexical_query
@@ -602,6 +682,22 @@ class HybridRetriever:
                 add_rank(h["file_path"], rank_s, 0.35, "vec_summary")
         else:
             vec_sim = {}
+
+        # Message-intent channel: files touched by past commits whose message
+        # matches the query. Dedicated in `intent` mode; a fourth RRF channel
+        # in hybrid_graph (weight calibrated on the benchmark).
+        if mode == "intent":
+            intent_hits = self._commit_intent_search(
+                sem_q, k=top_k * 3, roles=active_roles, exclude_commit=exclude_commit
+            )
+            for rank_i, h in enumerate(intent_hits, start=1):
+                add_rank(h["file_path"], rank_i, 1.0, "commit_intent")
+        elif mode == "hybrid_graph":
+            intent_hits = self._commit_intent_search(
+                sem_q, k=20, roles=active_roles, exclude_commit=exclude_commit
+            )
+            for rank_i, h in enumerate(intent_hits, start=1):
+                add_rank(h["file_path"], rank_i, 1.0, "commit_intent")
 
         if mode == "hybrid_graph" and scores:
             seed_files = [

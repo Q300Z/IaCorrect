@@ -60,6 +60,55 @@ class TestVcsBackends(unittest.TestCase):
             wt = vcs.uncommitted_changes()
             self.assertIn("untracked.java", wt.upsert_paths)
 
+    def test_git_commit_log_messages_files_and_merge_exclusion(self) -> None:
+        """commit_log retourne (hash, message, date, fichiers) hors merges."""
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            _git(repo, "init")
+            _git(repo, "config", "user.email", "test@example.com")
+            _git(repo, "config", "user.name", "Tester")
+
+            (repo / "A.java").write_text("class A {}", encoding="utf-8")
+            _git(repo, "add", ".")
+            _git(repo, "commit", "-m", "initial scaffold")
+
+            _git(repo, "checkout", "-b", "feature")
+            (repo / "C.java").write_text("class C {}", encoding="utf-8")
+            _git(repo, "add", ".")
+            _git(repo, "commit", "-m", "add C on feature")
+            _git(repo, "checkout", "-")
+            (repo / "B.java").write_text("class B {}", encoding="utf-8")
+            _git(repo, "add", ".")
+            _git(repo, "commit", "-m", "add B")
+            _git(repo, "merge", "--no-ff", "feature", "-m", "merge feature branch")
+            head = _git(repo, "rev-parse", "HEAD")
+            merge_hash = head
+
+            vcs = detect_vcs(repo)
+            assert isinstance(vcs, GitBackend)
+            records = vcs.commit_log(None, head)
+
+            hashes = {r.hash for r in records}
+            self.assertNotIn(merge_hash, hashes)  # --no-merges
+            self.assertEqual(len(records), 3)
+
+            by_msg = {r.message: r for r in records}
+            self.assertEqual(set(by_msg), {"initial scaffold", "add C on feature", "add B"})
+            self.assertEqual(by_msg["add B"].files, ("B.java",))
+            self.assertEqual(by_msg["initial scaffold"].files, ("A.java",))
+            self.assertIn("T", by_msg["add B"].committed_at)  # date ISO-8601
+
+            # Borne basse : depuis 'add B', le walk remonte 'add C on feature'
+            # (atteignable depuis HEAD via le merge) mais jamais 'add B' lui-même.
+            since = by_msg["add B"].hash
+            after = vcs.commit_log(since, head)
+            self.assertEqual({r.message for r in after}, {"add C on feature"})
+
+    def test_no_vcs_commit_log_is_empty(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            vcs = NoVcsBackend(Path(td))
+            self.assertEqual(vcs.commit_log(None, "no-vcs"), [])
+
     def test_svn_backend_mocked_streaming_branches_and_subcheckout(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

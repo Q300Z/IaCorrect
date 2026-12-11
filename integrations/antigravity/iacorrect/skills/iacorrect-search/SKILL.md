@@ -15,7 +15,7 @@ Use this skill to locate relevant files, classes, and symbols in a workspace ind
    .venv/bin/iacorrect search "<query>" --top 10
    ```
 3. Useful options:
-   - `--mode {fts,vector,hybrid_rrf,hybrid_graph}` to select a specific retrieval mode.
+   - `--mode {fts,vector,hybrid_rrf,hybrid_graph,intent}` to select a specific retrieval mode (`intent` = files touched by commits with a similar message).
    - `--project <name> --with-deps` (always include `--with-deps` when `iacorrect.toml` links related projects via `depends_on`, even across different disks) or `--all`.
    - `--include-tests` when test files are relevant.
    - `--scope <prefixes>` (comma-separated folder prefixes, e.g. `src/main/java,src/test`) to hard-restrict results to a perimeter; falls back to the global index when fewer than 3 results match.

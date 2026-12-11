@@ -186,6 +186,48 @@ class TestSchemaVersioning(unittest.TestCase):
             )
             conn.close()
 
+    def test_v5_migration_adds_commit_message_tables(self) -> None:
+        """A v4 database gains the commits/commit_files tables (intent space).
+
+        Les tables sont créées par la migration (bases existantes) comme par
+        le bloc CREATE principal (bases neuves) ; vec_commits est porté par
+        le schéma principal (vec0 exige la dimension d'embedding).
+        """
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "v4.db"
+            conn = sqlite3.connect(db)
+            conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+            conn.execute("INSERT INTO meta VALUES ('embedding_dim', '768')")
+            conn.execute(
+                "CREATE TABLE type_relations ("
+                "file_path TEXT NOT NULL, source_class TEXT NOT NULL, "
+                "relation TEXT NOT NULL, target_type TEXT NOT NULL, "
+                "target_fqn TEXT, source_method TEXT NOT NULL DEFAULT '', "
+                "line_start INTEGER, "
+                "PRIMARY KEY (file_path, source_class, relation, target_type, source_method))"
+            )
+            conn.execute(
+                "INSERT INTO type_relations VALUES ('A.java','A','calls','B','com.acme.B','m1',10)"
+            )
+            conn.execute("PRAGMA user_version = 4")
+            conn.commit()
+            conn.close()
+
+            conn = connect(db)
+            init_schema(conn)
+            self.assertEqual(get_schema_version(conn), SCHEMA_VERSION)
+            tables = {
+                r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            }
+            self.assertIn("commits", tables)
+            self.assertIn("commit_files", tables)
+            self.assertIn("vec_commits", tables)
+            # Ligne v4 préservée après la migration.
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM type_relations").fetchone()[0], 1
+            )
+            conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

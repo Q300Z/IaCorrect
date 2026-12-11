@@ -197,7 +197,7 @@ def connect(db_path: Path, read_only: bool = False) -> sqlite3.Connection:
 #: Current schema version. Bump this AND add a migration entry in _MIGRATIONS
 #: when the schema changes (ALTER TABLE etc.); existing databases are migrated
 #: in order on the next init_schema() call.
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 def get_schema_version(conn: sqlite3.Connection) -> int:
@@ -287,12 +287,43 @@ def _migrate_v4_calls_method_granularity(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migrate_v5_commit_messages(conn: sqlite3.Connection) -> None:
+    """v5: commit-message 'change intent' space.
+
+    Adds the relational side of the new channel: ``commits`` (one row per
+    historical commit: hash, message = the change intent, date) and
+    ``commit_files`` (files each commit touched). The vector side
+    (``vec_commits``) is created by the main schema block because vec0
+    requires the embedding dimension; commit vectors are mapped through
+    ``vec_item_map`` with ``item_type = 'commit'`` and ``file_path = ''``
+    (commits are immutable history, never deleted per-file). Idempotent:
+    fresh databases already have these tables via CREATE TABLE.
+    """
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS commits (
+            hash TEXT PRIMARY KEY,
+            message TEXT NOT NULL,
+            committed_at TEXT NOT NULL DEFAULT ''
+        );
+
+        CREATE TABLE IF NOT EXISTS commit_files (
+            commit_hash TEXT NOT NULL,
+            file_path TEXT NOT NULL,
+            PRIMARY KEY (commit_hash, file_path)
+        );
+        CREATE INDEX IF NOT EXISTS idx_commit_files_path ON commit_files(file_path);
+        """
+    )
+
+
 #: Ordered migrations keyed by target version (applied 1-based, in order).
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _migrate_v1_baseline,
     2: _migrate_v2_add_extractor_version,
     3: _migrate_v3_add_type_relation_fqn,
     4: _migrate_v4_calls_method_granularity,
+    5: _migrate_v5_commit_messages,
 }
 
 
@@ -370,6 +401,19 @@ def init_schema(conn: sqlite3.Connection, embedding_dim: int = 768) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_co_changes_b ON co_changes(file_b);
 
+        CREATE TABLE IF NOT EXISTS commits (
+            hash TEXT PRIMARY KEY,
+            message TEXT NOT NULL,
+            committed_at TEXT NOT NULL DEFAULT ''
+        );
+
+        CREATE TABLE IF NOT EXISTS commit_files (
+            commit_hash TEXT NOT NULL,
+            file_path TEXT NOT NULL,
+            PRIMARY KEY (commit_hash, file_path)
+        );
+        CREATE INDEX IF NOT EXISTS idx_commit_files_path ON commit_files(file_path);
+
         CREATE VIRTUAL TABLE IF NOT EXISTS fts_symbols USING fts5(
             symbol_id UNINDEXED,
             file_path,
@@ -417,6 +461,12 @@ def init_schema(conn: sqlite3.Connection, embedding_dim: int = 768) -> None:
             embedding float[{embedding_dim}] distance_metric=cosine,
             +ref_id TEXT,
             +file_path TEXT
+        );
+
+        CREATE VIRTUAL TABLE IF NOT EXISTS vec_commits USING vec0(
+            item_id INTEGER PRIMARY KEY,
+            embedding float[{embedding_dim}] distance_metric=cosine,
+            +ref_id TEXT
         );
         """
     )

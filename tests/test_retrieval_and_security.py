@@ -390,6 +390,71 @@ class TestRetrievalAndSecurity(unittest.TestCase):
             self.assertNotIn("src/main/Logger.java", neighbors2)
             conn.close()
 
+    def test_commit_intent_channel_and_leave_one_out(self) -> None:
+        """Le canal intent classe les fichiers par similarité de message de commit.
+
+        exclude_commit implante le leave-one-out du benchmark : le commit du
+        cas (dont le message EST la requête) ne doit pas répondre.
+        """
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "intent.db"
+            conn = connect(db)
+            init_schema(conn, 4)
+
+            for fp in ("src/DpopService.java", "src/TokenService.java"):
+                conn.execute(
+                    "INSERT INTO files(path, content_hash, file_role) VALUES (?, ?, 'code')",
+                    (fp, f"h-{fp}"),
+                )
+            # c1 : message proche de la requête -> vecteur [1,0,0,0]
+            conn.execute(
+                "INSERT INTO commits(hash, message, committed_at) VALUES (?, ?, ?)",
+                ("c1", "add dpop proof validation", "2024-01-01T00:00:00Z"),
+            )
+            conn.execute("INSERT INTO commit_files VALUES ('c1', 'src/DpopService.java')")
+            conn.execute(
+                "INSERT INTO vec_item_map(item_id, file_path, item_type, ref_id, content_hash) "
+                "VALUES (1, '', 'commit', 'c1', 'c1')"
+            )
+            conn.execute(
+                "INSERT INTO vec_commits(item_id, embedding, ref_id) VALUES (1, ?, 'c1')",
+                (pack_vector([1.0, 0.0, 0.0, 0.0]),),
+            )
+            # c2 : sujet différent -> vecteur [0,1,0,0]
+            conn.execute(
+                "INSERT INTO commits(hash, message, committed_at) VALUES (?, ?, ?)",
+                ("c2", "fix token cache refresh", "2024-01-02T00:00:00Z"),
+            )
+            conn.execute("INSERT INTO commit_files VALUES ('c2', 'src/TokenService.java')")
+            conn.execute(
+                "INSERT INTO vec_item_map(item_id, file_path, item_type, ref_id, content_hash) "
+                "VALUES (2, '', 'commit', 'c2', 'c2')"
+            )
+            conn.execute(
+                "INSERT INTO vec_commits(item_id, embedding, ref_id) VALUES (2, ?, 'c2')",
+                (pack_vector([0.0, 1.0, 0.0, 0.0]),),
+            )
+            conn.commit()
+
+            ret = HybridRetriever(conn, _FakeEmbedder())  # type: ignore[arg-type]
+
+            hits = ret._commit_intent_search("dpop proof validation", k=5, roles=("code",))
+            # k est une borne haute, pas un cutoff : les 2 commits matchent,
+            # triés par distance (c1 = requête dpop, c2 = autre sujet).
+            self.assertEqual(
+                [h["file_path"] for h in hits],
+                ["src/DpopService.java", "src/TokenService.java"],
+            )
+            self.assertEqual(hits[0]["commit_hash"], "c1")
+            self.assertIn("dpop", hits[0]["commit_message"])
+
+            # Leave-one-out : exclure c1, c2 répond à la place.
+            hits_loo = ret._commit_intent_search(
+                "dpop proof validation", k=5, roles=("code",), exclude_commit="c1"
+            )
+            self.assertEqual([h["file_path"] for h in hits_loo], ["src/TokenService.java"])
+            conn.close()
+
 
 class TestAnalyzePass1ScopeWiring(unittest.TestCase):
     """Pass-1 ``likely_paths`` is wired as a hard ``search_scope`` on the main channels."""
@@ -503,7 +568,6 @@ class TestAnalyzePass1ScopeWiring(unittest.TestCase):
         self.assertEqual(main_files[0][1], ["src/main"])
         self.assertEqual(len(test_files), 1)
         self.assertIsNone(test_files[0][1])
-
 
 if __name__ == "__main__":
     unittest.main()

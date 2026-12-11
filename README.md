@@ -192,7 +192,7 @@ Manuellement, sinon :
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 
-# Suite de tests unitaires et E2E (150 tests)
+# Suite de tests unitaires et E2E (176 tests)
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
@@ -220,21 +220,24 @@ déclarés dans `iacorrect.toml`** (`--project`, lit la section `[projects.*]`).
 
 ### Recall@K & Precision@K (40 commits historiques, `co_changes` sans fuite)
 
-Index (HEAD `a703b72b`, reconstruit après les correctifs d'extracteurs et la migration `EXTRACTOR_VERSION`) : 473 fichiers (228 code, 172 test, 51 doc, 22 config), 2 975 symboles, 2 184 `type_relations` (dont 664 appels Java `calls` résolus en FQN et rattachés à la **méthode appelante** + à la ligne du premier site), 2 376 imports, 1 721 `co_changes`, 151 résumés LLM (`gemma4-26b` : 100 fichiers de code + les 51 docs ; 2 975 vecteurs symboles + 151 vecteurs résumés) avec `jinaai/jina-embeddings-v2-base-code` :
+Index (HEAD `a703b72b`, reconstruit après les correctifs d'extracteurs et la migration `EXTRACTOR_VERSION`) : 473 fichiers (228 code, 172 test, 51 doc, 22 config), 2 975 symboles, 2 184 `type_relations` (dont 664 appels Java `calls` résolus en FQN et rattachés à la **méthode appelante** + à la ligne du premier site), 2 376 imports, 1 721 `co_changes`, **1 286 messages de commit** (historique non-merge hors messages mécaniques — espace « intent de changement », schéma v5), 151 résumés LLM (`gemma4-26b` : 100 fichiers de code + les 51 docs ; 2 975 vecteurs symboles + 151 vecteurs résumés + 1 286 vecteurs commits) avec `jinaai/jina-embeddings-v2-base-code` :
 
 | Mode | Prec@5 | Prec@10 | Recall@5 | Recall@10 | Recall@20 | Any@10 | MRR | Avg ms |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `fts` | 18.5% | 10.5% | 47.6% | 52.0% | 58.2% | 72.5% | 0.460 | **3.8** |
-| `vector` | 15.5% | 10.0% | 43.0% | 53.6% | 64.3% | 67.5% | 0.491 | 65.1 |
-| `hybrid_rrf` | 19.5% | **12.0%** | 51.1% | 58.7% | 65.4% | **80.0%** | 0.518 | 46.9 |
-| `hybrid_graph` | **20.5%** | **12.0%** | **53.6%** | 58.7% | 66.2% | **80.0%** | 0.519 | 48.5 |
-| `sym_hybrid` | 16.5% | 11.8% | 46.2% | **60.0%** | **68.3%** | 77.5% | **0.528** | 50.6 |
+| `fts` | 18.5% | 10.5% | 47.6% | 52.0% | 58.2% | 72.5% | 0.460 | **3.9** |
+| `vector` | 15.5% | 10.0% | 43.0% | 53.6% | 64.3% | 67.5% | 0.491 | 73.6 |
+| `hybrid_rrf` | 19.5% | 12.0% | 51.1% | 58.7% | 65.4% | 80.0% | 0.518 | 55.8 |
+| `hybrid_graph` | **22.5%** | **13.0%** | **58.5%** | **64.1%** | **74.1%** | **82.5%** | **0.627** | 77.1 |
+| `intent` | 12.0% | 9.0% | 28.7% | 41.8% | 64.2% | 60.0% | 0.311 | 23.6 |
+| `sym_hybrid` | 16.5% | 11.8% | 46.2% | 60.0% | 68.3% | 77.5% | 0.528 | 59.8 |
 
 > Mesure reproductible : `iacorrect benchmark --limit 40` (cases historiques minées sans fuite depuis `co_changes`). Index reconstruit après les correctifs d'extracteurs et la migration `EXTRACTOR_VERSION`, avec le budget de résumés porté de 60 à 151 (100 code + 51 docs, `gemma4-26b`). `scribejava` étant 100 % Java, son extraction n'est pas affectée par les correctifs JS/TS/Vue/Python/SQL — vérifié : symboles, `type_relations` et imports **identiques au run précédent** (empreintes comparées) ; les variations de quelques points proviennent uniquement de la régénération non déterministe des résumés LLM. `hybrid_graph` conserve sa tête en rappel et précision (`Recall@5` 53.6 %, `Prec@5` 20.5 %) ; `sym_hybrid` gagne en profondeur (`Recall@10` 60.0 %, `Recall@20` 68.3 %) ; les latences montent de ~10 à 25 ms avec 2,5× plus de vecteurs résumés, le `fts` restant quasi instantané.
 >
 > Table re-générée le 2026-12-11 avec l'ajout de `Precision@K` sur le **même index** : `Recall`/`MRR`/`Any@10` strictement identiques (reproductibilité confirmée), seules les latences varient selon la charge machine. La précision reste basse par construction (1 à 5 fichiers cibles par cas pour 228 fichiers de code indexés) : `hybrid_graph` mène `Prec@5` (20,5 %, soit ~1 fichier pertinent dans le top 5) — ce qui quantifie la marge de progrès du classement et du périmètre de recherche (chantier P1).
 >
 > Les relations d'**appels** Java (`calls`, `EXTRACTOR_VERSION` 2) ont été ajoutées ensuite et validées par A/B sur le même dépôt : la ré-indexation incrémentale les ajoute (+461 arêtes sur scribejava) **sans aucun appel LLM ni embedding** (summaries et vecteurs préservés, symboles recyclés par `content_hash`), et le benchmark `--limit 40` est **strictement identique** au tableau ci-dessus (aucune régression ; sur ce dépôt les cibles d'appels sont déjà couvertes par `uses_type`/`imports`, d'où un classement inchangé). La valeur est la requêtabilité « qui appelle X » et le socle du chantier de résolution de types — désormais en place : les cibles d'appels sont résolues en FQN à l'extraction (import explicite > visibilité même paquet ; schéma v3, ré-extraction Java sans aucun appel LLM), ce qui désambiguïse les homonymes ; re-benchmark ultérieur sur cet index : le tableau ci-dessus est **strictement identique** (les cibles étant déjà couvertes par les autres canaux), la valeur étant la précision du canal graphe et la requêtabilité FQN.
+>
+> Tableau mis à jour le 2026-12-11 avec l'**espace « intent de changement »** (schéma v5) : 1 286 messages de commit vectorisés (historique non-merge, hors messages mécaniques de release), sync append-only à l'indexation. Le mode dédié `search --mode intent` (requête → commits similaires → fichiers touchés) est un canal **brut** (MRR 0,311 : un message de commit cible souvent plusieurs fichiers, d'où une précision faible seule) mais il équipe le **4ᵉ canal RRF de `hybrid_graph`** (poids 1,0, calibré) et améliore ce mode sur toute la table : `Prec@5` 20,5 → **22,5 %**, `Recall@10` 58,7 → **64,1 %**, `Recall@20` 66,2 → **74,1 %**, `MRR` 0,519 → **0,627**. Les autres modes sont **inchangés** (le canal commit ne les touche pas). Leave-one-out garanti : le benchmark exclut du canal commit le commit du cas lui-même (la requête *est* son message — auto-appari trivial sinon). Les commits mécaniques (126 sur scribejava : `maven-release-plugin`, `Bump`, `Version`, `prepare release`…) et les merges sont exclus à l'indexation ; la corrélation message↔contenu mesurée sur scribejava est de 95 %.
 
 ### Comparaison A/B : Indexé (`iacorrect`) vs Agent sans index (style OpenCode)
 
@@ -242,16 +245,16 @@ Mesuré sur 3 tickets français (`T1` OAuth2 `refresh_token`, `T2` validation OI
 
 | Ticket | Mode | Files | Facts | LLM | Tools | Prompt tok | Cached tok | Peak ctx | Total tok | Temps |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `T1` | `indexed` | 1/2 | 2/3 | 2 | 0 | 9 051 | 2 950 | 6 097 | 11 166 | 50.6s |
-| `T1` | `unindexed` | **2/2** | 2/3 | 12 | 21 | 137 564 | 99 809 | 19 891 | 140 378 | 125.8s |
-| `T2` | `indexed` | 1/3 | 2/3 | 4 | 5 | 32 189 | 16 091 | 13 579 | 35 430 | 51.6s |
-| `T2` | `unindexed` | **3/3** | **3/3** | 12 | 24 | 171 119 | 118 179 | 27 680 | 174 038 | 87.0s |
-| `T3` | `indexed` | 3/3 | 2/3 | 2 | 0 | 9 136 | 0 | 6 185 | 11 190 | 33.6s |
-| `T3` | `unindexed` | 3/3 | **3/3** | 12 | 21 | 110 358 | 83 282 | 14 159 | 113 264 | 65.0s |
-| **TOTAL** | **`indexed`** | **5/8** | **6/9** | **8** | **5** | **50 376** | **19 041** | **13 579** | **57 786** | **135.8s** |
-| **TOTAL** | **`unindexed`** | **8/8** | **8/9** | **36** | **66** | **419 041** | **301 270** | **27 680** | **427 680** | **277.8s** |
+| `T1` | `indexed` | 2/2 | 3/3 | 5 | 8 | 40 913 | 15 874 | 11 360 | 44 128 | 105.9s |
+| `T1` | `unindexed` | 1/2 | 2/3 | 12 | 24 | 170 911 | 123 437 | 24 684 | 173 956 | 183.1s |
+| `T2` | `indexed` | 2/3 | 3/3 | 5 | 8 | 50 437 | 19 104 | 14 476 | 54 010 | 70.2s |
+| `T2` | `unindexed` | **3/3** | **3/3** | 12 | 24 | 174 094 | 99 411 | 27 008 | 177 027 | 125.5s |
+| `T3` | `indexed` | 3/3 | 3/3 | 5 | 7 | 34 836 | 12 433 | 10 594 | 38 377 | 74.2s |
+| `T3` | `unindexed` | 3/3 | 3/3 | 12 | 23 | 129 148 | 94 581 | 17 870 | 131 756 | 62.7s |
+| **TOTAL** | **`indexed`** | **7/8** | **9/9** | **15** | **23** | **126 186** | **47 411** | **14 476** | **136 515** | **250.2s** |
+| **TOTAL** | **`unindexed`** | **7/8** | **8/9** | **36** | **71** | **474 153** | **317 429** | **27 008** | **482 739** | **371.3s** |
 
-> Mesure ponctuelle du 2026-12-11 (code et index identiques d'un run à l'autre). La stochasticité du LLM introduit une variabilité inter-runs de l'ordre de ±1 fichier/faits : quatre runs consécutifs sur ce dépôt donnent des totaux indexés de 6/8, 6/8, 6/8 puis 5/8 — l'écart A/B reste inchangé : l'agent sans index retrouve davantage de cibles (8/8) mais à ~7× plus de tokens (427 k contre 58 k) et ~2× plus de temps. Le câblage `search_scope` a été validé par expérience contrôlée au niveau du retriever : les fichiers clés des tickets restent dans les candidats avec ou sans périmètre (le repli global empêche tout vidage des résultats).
+> Run du 2026-12-11 sur l'index v5 (espace « intent de changement »). L'agent indexé atteint **9/9 faits vérifiés** et **7/8 fichiers** — à l'égalité sur les fichiers avec le canal sans index (7/8) et un fait de plus vérifié, avec **~3,5× moins de tokens** (137 k contre 483 k), 2,4× moins d'appels LLM et un temps total inférieur (250 s contre 371 s). Stochasticité oblige, la variabilité inter-runs est de ±1 fichier/faits : le canal `unindexed` (inchangé côté code) est passé de 8/8 à 7/8 entre runs, et l'indexé est monté de 5/8 à 7/8 fichiers avec 9/9 faits — cette progression coïncide avec le gain de rappel `hybrid_graph` (Recall@10 58,7 → 64,1 %) qui élargit le périmètre Pass-1, l'agent explorant davantage de cibles (23 tours d'outils contre 5) tout restant ~3,5× moins cher que sans index. Le câblage `search_scope` reste validé par expérience contrôlée au niveau du retriever : les fichiers clés des tickets restent dans les candidats avec ou sans périmètre (le repli global empêche tout vidage des résultats).
 
 ---
 

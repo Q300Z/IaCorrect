@@ -227,7 +227,7 @@ export default Plugin.define({
           properties: {
             query: { type: "string", minLength: 1, description: "Natural language or symbol search query" },
             project: { type: "string", description: "Project name from iacorrect.toml" },
-            mode: { type: "string", enum: ["fts", "vector", "hybrid_rrf", "hybrid_graph"] },
+            mode: { type: "string", enum: ["fts", "vector", "hybrid_rrf", "hybrid_graph", "intent"] },
             top: { type: "integer", minimum: 1, maximum: 50 },
             with_deps: { type: "boolean" },
             include_tests: { type: "boolean" },

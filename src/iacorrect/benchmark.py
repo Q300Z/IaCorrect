@@ -150,7 +150,7 @@ def mine_commit_cases(settings: Settings, limit: int = 40) -> list[CommitCase]:
 
 
 def run_benchmark(settings: Settings, limit: int = 40) -> dict:
-    """Evaluate fts, vector, hybrid_rrf, hybrid_graph (leak-free), and sym_hybrid."""
+    """Evaluate fts, vector, hybrid_rrf, hybrid_graph, intent (all leak-free), and sym_hybrid."""
     assert settings.db_path is not None
     assert settings.cache_dir is not None
     assert settings.project_root is not None
@@ -163,7 +163,7 @@ def run_benchmark(settings: Settings, limit: int = 40) -> dict:
     embedder = Embedder(settings.embedding_model, settings.cache_dir)
     retriever = HybridRetriever(conn, embedder)
 
-    modes = ("fts", "vector", "hybrid_rrf", "hybrid_graph", "sym_hybrid")
+    modes = ("fts", "vector", "hybrid_rrf", "hybrid_graph", "intent", "sym_hybrid")
     summary: dict[str, dict] = {}
 
     for mode in modes:
@@ -203,6 +203,9 @@ def run_benchmark(settings: Settings, limit: int = 40) -> dict:
                     top_k=20,
                     roles=("code",),
                     cochange_override=case.prior_cochanges if mode == "hybrid_graph" else None,
+                    # Leave-one-out: the case's own commit must not answer in
+                    # the message-intent channel (query == its message).
+                    exclude_commit=case.commit,
                 )
                 pred_files = [h.file_path for h in hits]
             lat_ms_sum += (time.perf_counter() - t0) * 1000.0

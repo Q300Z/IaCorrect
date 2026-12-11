@@ -11,7 +11,7 @@ orients; query enumerates.
 
 ## Schema map (logical tables)
 
-The index has ~7 logical tables. `sqlite_master` also lists FTS5 shadow tables
+The index has ~9 logical tables. `sqlite_master` also lists FTS5 shadow tables
 (`fts_*_content`, `fts_*_idx`, …) and vec0 internals (`vec_*_chunks`, …) — ignore those,
 they are managed by the search engine.
 
@@ -22,6 +22,8 @@ they are managed by the search engine.
 | `type_relations` | type edges | `source_class`, `relation` (extends/implements/uses_type/calls), `target_type`, `target_fqn` (resolved FQN of Java `calls`, NULL otherwise), `source_method` (enclosing method of a `calls` edge, `''` otherwise), `line_start` (first call-site line, nullable) |
 | `file_imports` | imports per file | `file_path`, `imported_symbol` |
 | `co_changes` | co-change history (VCS) | `file_a`, `file_b`, `weight` |
+| `commits` | commit history — change-intent messages (merges and mechanical release messages excluded) | `hash`, `message`, `committed_at` |
+| `commit_files` | files touched per commit | `commit_hash`, `file_path` |
 | `ui_strings` | UI / routing / i18n strings | `file_path`, `line`, `kind`, `key`, `text` |
 | `meta` | index metadata | `key`, `value` |
 
@@ -43,7 +45,8 @@ table use the live source of truth: `PRAGMA table_info(<table>)`.
    - Explore the schema first: `query --sql "PRAGMA table_info(symbols)"` or
      `query --sql "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL"`.
    - Types: `type_relations` (`extends`, `implements`, `uses_type`, `calls`), `symbols`
-     (`symbol_type`, `parent_name`), `file_imports`, `files`, `co_changes`, `ui_strings`.
+     (`symbol_type`, `parent_name`), `file_imports`, `files`, `co_changes`,
+     `commits` / `commit_files` (change intent), `ui_strings`.
    - Machine-readable export: add `--json` (`{columns, rows, truncated}`);
      `--max-rows 0` disables the 100-row display cap.
 4. Scope with `--project <name>`, `--repo <path>` or `--db <path>` as needed.

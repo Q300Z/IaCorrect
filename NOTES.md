@@ -1459,3 +1459,86 @@ schema-map.md OpenCode + SKILL.md Antigravity ; resync copies globales
   mesure d'abord (nb/informativité des messages sur scribejava) ; variante
   LLM pour générer des messages manquants. Pistes reportées : (b) budget
   summaries élargi, (c) reranking cross-encoder, (d) HyDE côté agent.
+
+---
+
+## Session 2026-12-11 (17) — Intent de changement : messages de commit (3ᵉ espace vectoriel, schéma v5)
+
+### Objectif
+Indexer les **messages de commit** comme « intention de changement » : mode
+recherche dédié `intent` + 4ᵉ canal RRF dans `hybrid_graph`, benchmark en
+leave-one-out. Chantier validé par l'utilisateur (décisions : mode dédié +
+hybrid ; leave-one-out ; filtrage merges + messages mécaniques à l'indexation).
+
+### Mesures préalables (scribejava)
+1 548 commits total, 1 318 1er-parent, **1 069 exploitables** (exclut merges +
+126 mécaniques : maven-release-plugin/Bump/Version/prepare release), 665 à ≥2
+fichiers, **corrélation message↔contenu 95 %**, 0 commit non-merge sans message
+→ variante « LLM génère les messages manquants » inutile ici (gardée en option).
+
+### Implémentation
+- `vcs.py` : `CommitRecord` (frozen dataclass) + `commit_log(since_rev,
+  head_rev)` sur les 4 backends — Git : `git log --no-merges --name-only
+  --pretty=format:COMMIT:%H\x1f%aI\x1f%s` ; SVN : `svn log -v --xml` (hash =
+  n° de révision) ; NoVcs : [].
+- `db.py` : `SCHEMA_VERSION = 5`, tables `commits` (hash PK, message,
+  committed_at) + `commit_files` (PK composite, index `idx_commit_files_path`),
+  table vec0 `vec_commits`, `_migrate_v5_commit_messages` (idempotente).
+  Mapping via `vec_item_map` (`item_type='commit'`, `file_path=''`,
+  content_hash = hash du message).
+- `indexer.py` : `_sync_commit_messages` (upsert append-only par hash, filtre
+  `_MECHANICAL_COMMIT_RE`, embed en batchs 64, recyclage par vec_item_map) ;
+  garde adaptée : si `last_rev == head_rev` mais table commits vide (migration
+  v4→v5 d'une base à jour) → parcours historique complet. `_delete_file_data`
+  purge `commit_files` (commits conservés : histoire immuable). `get_stats` :
+  `commits` + `commit_vectors`.
+- `retriever.py` : `_commit_intent_search` (KNN `vec_commits` fetch_k =
+  max(k*4, 20), expansion `commit_files` ⨝ `files` rôles autorisés, max 50
+  fichiers/commit, meilleure distance par fichier) + paramètre
+  `exclude_commit` (leave-one-out). Mode `intent` (canal seul, poids 1.0) +
+  4ᵉ canal `hybrid_graph` (poids **1.0 calibré** : 0.4 → MRR 0.577 ; 0.7 →
+  0.623 ; 1.0 → 0.627).
+- `cli.py` : `intent` dans les choices `search --mode`. `benchmark.py` : mode
+  `intent` + `exclude_commit=case.commit`.
+
+### Tests
+`test_vcs.py` (commit_log : excludes merge, files, date, borne `since..head`
+traverse le merge), `test_schema_migrations.py` (v4→v5 : tables créées, ligne
+v4 préservée), `test_retrieval_and_security.py` (`_commit_intent_search` +
+leave-one-out avec `_FakeEmbedder` dim 4), e2e (assertions commits_stored /
+commit_vectors / modes 6). → **176/176**, ruff OK.
+
+### Validation bout-en-bout (bases isolées /tmp/opencode/iacorrect_bench/)
+- Backups v4 : `java_fqn/index_calls_v4.db`, `java_fqn/compare_index_v4.db`.
+- Ré-indexation readme_bench + compare : **1 286 commits stockés + 1 286
+  vecteurs** (tous non-merge hors mécaniques — inclut les commits de branches
+  mergées, au-delà du premier-parent de la mesure), embedded en une passe,
+  aucun autre changement (symboles/vecteurs recyclés).
+- Benchmark `--limit 40` (log `bench_v5_commits.log`) : fts/vector/hybrid_rrf/
+  sym_hybrid **inchangés** ; **hybrid_graph 22.5/13.0/58.5/64.1/74.1/82.5/0.627**
+  (vs 20.5/12.0/53.6/58.7/66.2/80.0/0.519) ; **intent 12.0/9.0/28.7/41.8/64.2/
+  60.0/0.311** (canal brut : un message cible souvent plusieurs fichiers).
+- Compare `--max-turns 12` (log `compare_v5.log`) : indexé **7/8 fichiers,
+  9/9 faits** (vs 5/8, 6/9 en v4), 15 LLM, 23 outils, 136 515 tok, 250,2 s ;
+  non-indexé 7/8, 8/9, 36 LLM, 71 outils, 482 739 tok, 371,3 s. Le canal
+  `unindexed` (inchangé côté code) a bougé de 8/8 à 7/8 entre runs →
+  stochasticité ±1 confirmée ; progression indexée corrélée au gain de rappel
+  `hybrid_graph` (périmètre Pass-1 élargi, l'agent explore plus : 23 tours
+  d'outils contre 5) tout restant ~3,5× moins cher en tokens. README A/B mis
+  à jour avec ce run + note d'honnêteté sur la variabilité.
+
+### Docs (même commit)
+README (tableau benchmark + note v5 + chiffres index), SCHEMA.md (v5 :
+versionnage, tables commits/commit_files, vec_commits, item_type `commit`,
+canal 5 du moteur), USAGE.md (mode intent + exemple + 176 tests),
+schema-map.md OpenCode (2 tables + vec_commits), SKILL.md Antigravity query
+(2 tables) + search (mode intent), plugin OpenCode `iacorrect.ts` (enum mode
++ `intent`), parameters.md. Resync copies globales + `check_integrations.sh
+--check` : tout OK (dérive schema-map resyncée après ré-index de
+`.iacorrect/index.db` → 12 commits).
+
+### Prochaines étapes
+- [x] Résultat compare v5 → section comparée ci-dessus + README A/B mis à jour.
+- [ ] Commit GPG signé + push.
+- Pistes reportées : budget summaries élargi, reranking cross-encoder, HyDE
+  côté agent ; morphologie FR FTS.

@@ -20,7 +20,7 @@
 ## Versionnage du schéma
 
 - La version courante est stockée dans `PRAGMA user_version` (constant
-  `SCHEMA_VERSION = 4` dans `db.py`). Une base dont la version est **plus récente**
+  `SCHEMA_VERSION = 5` dans `db.py`). Une base dont la version est **plus récente**
   que celle supportée provoque une erreur explicite (« upgrade IaCorrect »).
 - Les migrations sont ordonnées (`_MIGRATIONS`) et s'applilent en séquence lors de
   `init_schema()` :
@@ -41,6 +41,14 @@
     DROP, RENAME, recréation de l'index) ; les fichiers Java sont ré-extraités
     au prochain run incrémental (bump `OUTPUT_VERSIONS` java 3 → 4), sans aucun
     appel LLM ni embedding (corps inchangés → `content_hash` préservés).
+  - **v5** : espace vectoriel « intent de changement » — ajout des tables
+    relationnelles `commits` (hash, message = intention du changement, date) et
+    `commit_files` (fichiers touchés par commit). Le côté vectoriel (`vec_commits`)
+    est porté par le bloc CREATE principal (vec0 exige la dimension) ; les
+    messages de commit sont vectorisés via `vec_item_map`
+    (`item_type = 'commit'`, `file_path = ''`). Sync append-only à l'indexation
+    (les commits sont immuables) ; les messages mécaniques (release automation)
+    et vides sont exclus.
 - Pour faire évoluer le schéma : incrémenter `SCHEMA_VERSION` **et** ajouter une
   entrée `_MIGRATIONS[n]` idempotente.
 
@@ -163,6 +171,29 @@ appels (contre 461 au niveau classe), dont 652 rattachés à une méthode nommé
 Index `idx_co_changes_b` : « avec quels fichiers ce fichier est-il historiquement
 associé ? » — signal de pertinence additionnel de la recherche hybride.
 
+### `commits` — historique des commits (v5, « intent de changement »)
+
+| Colonne | Type | Rôle |
+| --- | --- | --- |
+| `hash` | TEXT (PK) | hash Git (ou numéro de révision SVN) — immuable |
+| `message` | TEXT NOT NULL | sujet du commit : la formulation textuelle de l'intention du changement |
+| `committed_at` | TEXT NOT NULL DEFAULT '' | date ISO-8601 |
+
+Alimentée à l'indexation (sync append-only : un hash déjà stocké ne change
+jamais de message). Les commits de fusion et les messages mécaniques
+(release automation : `maven-release-plugin`, `Bump`, `Version`, `prepare
+release`…) et vides sont exclus — ils n'apportent aucune intention sémantique.
+
+### `commit_files` — fichiers touchés par commit (v5)
+
+| Colonne | Type | Rôle |
+| --- | --- | --- |
+| `commit_hash` / `file_path` | TEXT (PK composite) | association commit ↔ fichier |
+
+Index `idx_commit_files_path` : « quels commits ont touché ce fichier ? ».
+Les références aux fichiers supprimés du index sont purgées (les commits,
+eux, sont conservés : histoire immuable).
+
 ---
 
 ## Tables de recherche plein texte (FTS5)
@@ -189,19 +220,19 @@ réutilisation par hash et le rebuild sélectif.
 
 | Colonne | Type | Rôle |
 | --- | --- | --- |
-| `item_id` | INTEGER (PK autoincrement) | jointure avec `vec_symbols.item_id` / `vec_summaries.item_id` |
-| `file_path` | TEXT NOT NULL | fichier de l'item (index `idx_vec_map_file`) |
-| `item_type` | TEXT NOT NULL | `symbol` ou `file_summary` (index `idx_vec_map_type`) |
-| `ref_id` | TEXT NOT NULL | référence logique (id de symbole, chemin) |
-| `content_hash` | TEXT NOT NULL | hash du contenu embeddé → **si le hash est inchangé, l'embedding est réutilisé** (aucun recalcul) |
+| `item_id` | INTEGER (PK autoincrement) | jointure avec `vec_symbols.item_id` / `vec_summaries.item_id` / `vec_commits.item_id` |
+| `file_path` | TEXT NOT NULL | fichier de l'item (index `idx_vec_map_file`) ; `''` pour les commits |
+| `item_type` | TEXT NOT NULL | `symbol`, `file_summary` ou `commit` (index `idx_vec_map_type`) |
+| `ref_id` | TEXT NOT NULL | référence logique (id de symbole, chemin, hash de commit) |
+| `content_hash` | TEXT NOT NULL | hash du contenu embeddé → **si le hash est inchangé, l'embedding est réutilisé** (aucun recalcul) ; pour un commit, le hash du message (immuable) |
 
-### `vec_symbols` / `vec_summaries` — vecteurs
+### `vec_symbols` / `vec_summaries` / `vec_commits` — vecteurs
 
 | Colonne | Type | Rôle |
 | --- | --- | --- |
 | `item_id` | INTEGER (PK) | correspond avec `vec_item_map` |
 | `embedding` | `float[N]` | vecteur, `distance_metric=cosine` — **N = `embedding_dim`** (768 avec `jina-embeddings-v2-base-code`), figé à la création de la table |
-| `+ref_id`, `+file_path` | TEXT (colonnes auxiliaires) | filtres/raccourcis côté vec0 |
+| `+ref_id`, `+file_path` | TEXT (colonnes auxiliaires) | filtres/raccourcis côté vec0 (`vec_commits` : `+ref_id` = hash du commit) |
 
 La dimension stockée est comparée à `meta.embedding_dim` / à la configuration : un
 changement de modèle ou de dimension force un **rebuild complet** (les vecteurs
@@ -258,6 +289,7 @@ Notes :
 | --- | --- |
 | `symbol` | un symbole (jointure `vec_symbols`) |
 | `file_summary` | le résumé LLM d'un fichier (jointure `vec_summaries`) |
+| `commit` | le message d'un commit (jointure `vec_commits`, v5) |
 
 ---
 
@@ -271,9 +303,13 @@ Notes :
 3. **Canal graphe** : `type_relations` (extends/implements/uses_type/calls) et
    `file_imports` étendent le jeu de fichiers candidats autour des hits.
 4. **Co-changes** : `co_changes` ponctue les fichiers historiquement liés.
-5. **Filtrage par rôle** : `files.file_role` — par défaut `code` seul ;
+5. **Intent de changement** (v5) : KNN sur `vec_commits` — les messages de
+   commit proches de la requête « racontent » quels fichiers toucher ; expansion
+   via `commit_files` → fichiers. Canal dédié en mode `search --mode intent` ;
+   quatrième canal RRF (poids calibré) en `hybrid_graph`.
+6. **Filtrage par rôle** : `files.file_role` — par défaut `code` seul ;
    `--include-tests` ajoute `test` ; `roles=` permet doc/config.
-6. **Fraîcheur** : `search` ré-indexe de façon incrémentale avant de chercher
+7. **Fraîcheur** : `search` ré-indexe de façon incrémentale avant de chercher
    (garde automatique, `--no-reindex` pour la désactiver) ; les hits dont
    `files.content_hash` diverge du disque sont marqués `stale`
    (« ⚠ DÉSYNCHRONISÉ », champ `stale` en JSON).

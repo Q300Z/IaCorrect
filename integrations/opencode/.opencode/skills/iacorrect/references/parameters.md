@@ -37,7 +37,7 @@ the index itself); every other tool accepts `repo`/`db` as a runtime escape hatc
 | --- | --- | --- |
 | `query` | string (required) | Natural language or symbol query. |
 | `project` | string | Project name from `iacorrect.toml`. |
-| `mode` | enum | `fts`, `vector`, `hybrid_rrf`, `hybrid_graph` (plugin default `hybrid_graph`). `fts` is the cheapest (no embedding model loaded). |
+| `mode` | enum | `fts`, `vector`, `hybrid_rrf`, `hybrid_graph`, `intent` (plugin default `hybrid_graph`). `fts` is the cheapest (no embedding model loaded). `intent` ranks files by the messages of similar past commits (change-intent space). |
 | `top` | integer 1–50 | Plugin default 10. |
 | `with_deps` | boolean | **Ignored unless `project` is set.** |
 | `include_tests` | boolean | Include test files. |

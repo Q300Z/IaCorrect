@@ -55,6 +55,16 @@ class VcsDiff:
     deleted_dirs: list[str] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class CommitRecord:
+    """One historical commit: identity, message (the 'change intent') and touched files."""
+
+    hash: str
+    message: str
+    committed_at: str
+    files: tuple[str, ...]
+
+
 class VcsBackend(Protocol):
     name: str
     #: Max revisions considered for co-change (None = unlimited).
@@ -68,6 +78,7 @@ class VcsBackend(Protocol):
     def cochange_commits(
         self, since_rev: str | None, head_rev: str, max_files: int
     ) -> list[list[str]]: ...
+    def commit_log(self, since_rev: str | None, head_rev: str) -> list[CommitRecord]: ...
 
 
 class GitBackend:
@@ -186,6 +197,48 @@ class GitBackend:
         if 2 <= len(set(current)) <= max_files:
             commits.append(sorted(set(current)))
         return commits
+
+    def commit_log(self, since_rev: str | None, head_rev: str) -> list[CommitRecord]:
+        """Full commit history (merges excluded) as (hash, message, date, files).
+
+        ``since_rev`` bounds the walk (``since..head``); ``None`` walks everything.
+        The message is the commit *subject* — the textual formulation of the
+        change intent, which is what the ``vec_commits`` space indexes.
+        """
+        rev_range = f"{since_rev}..{head_rev}" if since_rev else head_rev
+        out = self._run(
+            [
+                "log",
+                "--no-merges",
+                "--name-only",
+                "--pretty=format:COMMIT:%H\x1f%aI\x1f%s",
+                rev_range,
+            ]
+        )
+        records: list[CommitRecord] = []
+        cur: tuple[str, str, str] | None = None
+        files: list[str] = []
+
+        def flush() -> None:
+            nonlocal cur, files
+            if cur is not None:
+                records.append(CommitRecord(cur[0], cur[2], cur[1], tuple(files)))
+            cur, files = None, []
+
+        for line in out.splitlines():
+            if not line.strip():
+                continue
+            if line.startswith("COMMIT:"):
+                flush()
+                parts = line[len("COMMIT:") :].split("\x1f")
+                if len(parts) >= 3:
+                    cur = (parts[0], parts[1], parts[2])
+                elif len(parts) == 1:
+                    cur = (parts[0], "", "")
+            elif cur is not None:
+                files.append(line.strip())
+        flush()
+        return records
 
 
 class SvnBackend:
@@ -327,6 +380,62 @@ class SvnBackend:
                 raise VcsError(f"svn log failed: {err}")
         return commits
 
+    def commit_log(self, since_rev: str | None, head_rev: str) -> list[CommitRecord]:
+        """Revision history as CommitRecord list (SVN 'hash' = revision number)."""
+        start = str(int(since_rev) + 1) if since_rev else "1"
+        if int(start) > int(head_rev):
+            return []
+        prefix = self._relative_prefix()
+        proc = subprocess.Popen(
+            [
+                "svn",
+                "--non-interactive",
+                "log",
+                "-v",
+                "--xml",
+                "--limit",
+                str(COCHANGE_LOG_LIMIT),
+                "-r",
+                f"{head_rev}:{start}",
+            ],
+            cwd=str(self.repo_dir),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        records: list[CommitRecord] = []
+        assert proc.stdout is not None
+        try:
+            for _event, elem in ET.iterparse(proc.stdout, events=("end",)):
+                if elem.tag != "logentry":
+                    continue
+                paths: list[str] = []
+                for p_elem in elem.findall("./paths/path"):
+                    if p_elem.get("kind") == "dir" or not p_elem.text:
+                        continue
+                    raw = p_elem.text.lstrip("/")
+                    if prefix and raw.startswith(prefix):
+                        raw = raw[len(prefix) :]
+                    elif raw.startswith("trunk/"):
+                        raw = raw[len("trunk/") :]
+                    paths.append(raw)
+                rev_elem = elem.find("rev")
+                msg_elem = elem.find("msg")
+                date_elem = elem.find("date")
+                rev = rev_elem.text.strip() if rev_elem is not None and rev_elem.text else ""
+                msg = (msg_elem.text or "").strip() if msg_elem is not None else ""
+                date = date_elem.text.strip() if date_elem is not None and date_elem.text else ""
+                if rev:
+                    records.append(
+                        CommitRecord(rev, msg, date, tuple(sorted(set(paths))))
+                    )
+                elem.clear()
+        finally:
+            proc.wait()
+            if proc.returncode != 0:
+                err = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
+                raise VcsError(f"svn log failed: {err}")
+        return records
+
 
 class NoVcsBackend:
     """Filesystem fallback when a directory has no .git/.svn or has an unborn Git HEAD."""
@@ -355,6 +464,9 @@ class NoVcsBackend:
     def cochange_commits(
         self, since_rev: str | None, head_rev: str, max_files: int
     ) -> list[list[str]]:
+        return []
+
+    def commit_log(self, since_rev: str | None, head_rev: str) -> list[CommitRecord]:
         return []
 
 

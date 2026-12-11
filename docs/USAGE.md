@@ -38,7 +38,7 @@ Options globales disponibles sur `index`, `stats`, `search` et `analyze` :
 ### Indexation complète vs incrémentale
 
 ```bash
-# Indexation complète depuis zéro (AST + FTS5 + sqlite-vec + type_relations + co_changes)
+# Indexation complète depuis zéro (AST + FTS5 + sqlite-vec + type_relations + co_changes + commits)
 .venv/bin/iacorrect index --full
 
 # Indexation incrémentale (uniquement les fichiers modifiés/ajoutés/supprimés + working tree)
@@ -116,7 +116,8 @@ hors IaCorrect.
 | `fts` | Recherche lexicale SQLite **FTS5** (`fts_symbols`, `fts_files`, `fts_ui` avec découpage acronymes/CamelCase) | Noms exacts de classes, méthodes, constantes, clés i18n, requêtes SQL |
 | `vector` | Recherche sémantique pure sur `vec_symbols` et `vec_summaries` (cosinus 768 dims, CPU via `fastembed`) | Questions en langage naturel / vocabulaire métier |
 | `hybrid_rrf` | Fusion *Reciprocal Rank Fusion* combinant `fts` et `vector` | Bon équilibre général lexical + sémantique |
-| `hybrid_graph` *(défaut)* | Fusion hybride enrichie par le graphe (`type_relations` et `co_changes`) | Meilleur rappel global sur les tickets et évolutions |
+| `hybrid_graph` *(défaut)* | Fusion hybride enrichie par le graphe (`type_relations`, `co_changes`) **et** par l'intention des commits (4ᵉ canal : messages de commit proches de la requête → fichiers touchés) | Meilleur rappel global sur les tickets et évolutions |
+| `intent` | Canal dédié « intent de changement » : KNN sur les **messages de commit** (`vec_commits`), expansion par `commit_files` → les fichiers que des changements passés au message proche ont touchés | « Qu'a-t-on modifié pour un besoin similaire ? » — explorations par intention, impact de changements antérieurs |
 
 ### Options utiles
 
@@ -164,6 +165,9 @@ Exemples :
 
 # Périmètre adaptatif : restreindre à des dossiers, repli global si résultats insuffisants
 .venv/bin/iacorrect search "refreshToken null" --scope src/main/java,src/test
+
+# Intent de changement : fichiers touchés par des commits au message proche
+.venv/bin/iacorrect search "ajouter la validation d'un DPoP proof" --mode intent --top 10
 ```
 
 `--scope PATHS` (préfixes de dossiers séparés par des virgules) est un **filtre dur**
@@ -353,7 +357,7 @@ Compare le pipeline indexé (`iacorrect`) face à un agent sans index (style Ope
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 
-# Suite de tests unitaires et E2E (150 tests)
+# Suite de tests unitaires et E2E (176 tests)
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
