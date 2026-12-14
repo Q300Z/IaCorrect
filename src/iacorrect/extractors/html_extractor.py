@@ -1,10 +1,18 @@
-"""HTML / XHTML extractor stripping style/script/comments before collecting labels and routes."""
+"""HTML / XHTML extractor driven by the tree-sitter-html grammar.
+
+Structural walk of the parse tree replaces the noise-stripping regex pass:
+comments, ``<script>``/``<style>`` raw text and doctype nodes are separate
+grammar nodes and are never harvested. Labels come from ``text``/``entity``
+runs inside elements; routes from ``action``/``href`` quoted attribute values.
+"""
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import ClassVar
+
+import tree_sitter_html
+from tree_sitter import Language, Node, Parser
 
 from iacorrect.extractors.base import (
     ExtractedString,
@@ -13,14 +21,41 @@ from iacorrect.extractors.base import (
     sha256_text,
 )
 
-_STRIP_NOISE_RE = re.compile(
-    r"<!--.*?-->|<style\b[^>]*>.*?</style>|<script\b[^>]*>.*?</script>",
-    re.DOTALL | re.I,
-)
-_ACTION_RE = re.compile(r'(?:action|href)\s*=\s*["\']([^"\']+)["\']', re.I)
-_TITLE_RE = re.compile(r"<(?:title|h1|h2)\b[^>]*>(.*?)</(?:title|h1|h2)>", re.DOTALL | re.I)
-_TEXT_RE = re.compile(r">([^<>]{4,180})<")
-_TAG_RE = re.compile(r"<[^>]+>")
+_HTML_LANGUAGE = Language(tree_sitter_html.language())
+
+#: Elements whose text content is indexed as a page heading label.
+_HEADING_TAGS = frozenset({"title", "h1", "h2"})
+#: Attributes whose quoted value is an actionable route.
+_ROUTE_ATTRS = frozenset({"action", "href"})
+#: Node types that contribute visible text (``entity`` covers ``&amp;`` etc.).
+_TEXT_NODES = frozenset({"text", "entity"})
+
+
+def _tag_name(element: Node) -> str:
+    start_tag = next((c for c in element.children if c.type == "start_tag"), None)
+    if start_tag is None:
+        return ""
+    name = next((c for c in start_tag.children if c.type == "tag_name"), None)
+    return name.text.decode("utf-8", "replace").lower() if name else ""
+
+
+def _node_text(node: Node) -> str:
+    return node.text.decode("utf-8", "replace")
+
+
+def _subtree_text(node: Node) -> str:
+    """Visible text of a subtree in document order, tags stripped."""
+    parts: list[str] = []
+
+    def walk(n: Node) -> None:
+        if n.type in _TEXT_NODES:
+            parts.append(_node_text(n))
+        elif n.type == "element":
+            for child in n.children:
+                walk(child)
+
+    walk(node)
+    return " ".join(" ".join(parts).split())
 
 
 class HtmlExtractor:
@@ -29,47 +64,92 @@ class HtmlExtractor:
     EXCLUDED_EXTENSIONS: frozenset[str] = frozenset()
     #: Current output version per produced language. Bump the entry of a
     #: language whose OUTPUT changed so only that language is re-extracted.
-    OUTPUT_VERSIONS: ClassVar[dict[str, int]] = {"html": 2}
+    OUTPUT_VERSIONS: ClassVar[dict[str, int]] = {"html": 3}
 
     def extract(self, rel_path: str, text: str, content_hash: str) -> FileExtraction:
-        cleaned = _STRIP_NOISE_RE.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
-        ui_strings: list[ExtractedString] = []
         fname = Path(rel_path).name
+        parser = Parser(_HTML_LANGUAGE)
+        tree = parser.parse(text.encode("utf-8"))
 
-        routes: list[str] = []
-        for m in _ACTION_RE.finditer(cleaned):
-            val = m.group(1).strip()
-            if val and not val.startswith("#"):
-                line = cleaned[: m.start()].count("\n") + 1
-                routes.append(val)
-                ui_strings.append(
-                    ExtractedString(line=line, kind="route", key="action", text=val[:300])
-                )
-
+        routes: list[ExtractedString] = []
+        headings: list[ExtractedString] = []
+        texts: list[ExtractedString] = []
         labels: list[str] = []
-        for m in _TITLE_RE.finditer(cleaned):
-            val = " ".join(_TAG_RE.sub(" ", m.group(1)).split())
-            if len(val) >= 3:
-                line = cleaned[: m.start()].count("\n") + 1
-                labels.append(val)
-                ui_strings.append(
-                    ExtractedString(line=line, kind="label", key="heading", text=val[:300])
-                )
 
-        for m in _TEXT_RE.finditer(cleaned):
-            val = " ".join(m.group(1).split())
-            if len(val) >= 4:
-                line = cleaned[: m.start()].count("\n") + 1
-                if len(labels) < 25:
-                    labels.append(val)
-                ui_strings.append(
-                    ExtractedString(line=line, kind="label", key="ui", text=val[:300])
-                )
+        def visit(node: Node) -> None:
+            node_type = node.type
+            if node_type == "attribute":
+                name_node = next((c for c in node.children if c.type == "attribute_name"), None)
+                if name_node is not None and _node_text(name_node).lower() in _ROUTE_ATTRS:
+                    quoted = next(
+                        (c for c in node.children if c.type == "quoted_attribute_value"), None
+                    )
+                    if quoted is not None:
+                        value = _node_text(quoted).strip()
+                        if value.startswith(('"', "'")) and value.endswith(value[0]):
+                            value = value[1:-1].strip()
+                        if value and not value.startswith("#"):
+                            routes.append(
+                                ExtractedString(
+                                    line=node.start_point.row + 1,
+                                    kind="route",
+                                    key="action",
+                                    text=value[:300],
+                                )
+                            )
+                return
+            if node_type == "element" and _tag_name(node) in _HEADING_TAGS:
+                heading = _subtree_text(node)
+                if len(heading) >= 3:
+                    headings.append(
+                        ExtractedString(
+                            line=node.start_point.row + 1,
+                            kind="label",
+                            key="heading",
+                            text=heading[:300],
+                        )
+                    )
+                    if len(labels) < 25:
+                        labels.append(heading)
+            # Text runs: consecutive text/entity children (the historical
+            # ``>([^<>]{4,180})<`` window). ``script_element``/``style_element``
+            # hold ``raw_text`` and comments are separate nodes, so embedded
+            # code never leaks into labels.
+            run_parts: list[Node] = []
 
-        visible = " ".join(_TAG_RE.sub(" ", cleaned).split())[:1400]
+            def flush_run() -> None:
+                if not run_parts:
+                    return
+                first = run_parts[0]
+                run = " ".join(" ".join(_node_text(n) for n in run_parts).split())
+                run_parts.clear()
+                if len(run) >= 4:
+                    texts.append(
+                        ExtractedString(
+                            line=first.start_point.row + 1,
+                            kind="label",
+                            key="ui",
+                            text=run[:300],
+                        )
+                    )
+                    if len(labels) < 25:
+                        labels.append(run)
+
+            for child in node.children:
+                if child.type in _TEXT_NODES:
+                    run_parts.append(child)
+                else:
+                    flush_run()
+                    visit(child)
+            flush_run()
+
+        visit(tree.root_node)
+
+        visible = _subtree_text(tree.root_node)[:1400]
+        ui_strings = routes + headings + texts
         summary_body = (
             f"HTML: {rel_path}\n"
-            + (f"Routes: {', '.join(routes[:10])}\n" if routes else "")
+            + (f"Routes: {', '.join(r.text for r in routes[:10])}\n" if routes else "")
             + (f"Labels: {', '.join(labels[:15])}\n" if labels else "")
             + f"Text: {visible}"
         )
@@ -91,6 +171,7 @@ class HtmlExtractor:
             language="html",
             file_role="code",
             class_skeleton=summary_body[:1600],
+            imports=[],
             symbols=[sym],
             ui_strings=ui_strings[:200],
         )

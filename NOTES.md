@@ -215,6 +215,15 @@ Lancer : `uv run --with pytest -- pytest -q` ; lint : `.venv/bin/ruff check src 
     signature intacte (consommé par `vue_extractor`). OUTPUT_VERSIONS
     javascript/typescript 4→5. Dépendance `tree-sitter-typescript>=0.23.0`.
     189/189 tests + ruff OK.
+  - **[HTML fait]** `html_extractor.py` migré vers `tree_sitter_html` : plus
+    de `_STRIP_NOISE_RE` (script/style/comment/doctype sont des nœuds séparés,
+    jamais récoltés). Labels = runs `text`/`entity` (fenêtre historique
+    `>([^<>]{4,180})<`), titres via `title/h1/h2`, routes = valeurs quotées
+    `action`/`href` (hors `#…`). Contrat de sortie intact : symbole `html_page`,
+    summary_body Routes/Labels/Text, ordre ui_strings routes→headings→texts,
+    plafond 25 labels. Différentiel ancien/nouveau identique sur HTML valide ;
+    le nouveau capture le texte d'un fichier tronqué que la regex ratait.
+    OUTPUT_VERSIONS html 2→3, dépendance `tree-sitter-html>=0.23.0`.
 - [x] Mesure temps d'indexation sans phase LLM (voir « Configuration LLM locale »).
 - Pistes reportées (rien de bloquant, valider chacune par A/B avant merge) :
   - **Morphologie FR dans `sanitize_fts_query`** (préfixes verbes `-er`, ex.
