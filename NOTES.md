@@ -224,6 +224,15 @@ Lancer : `uv run --with pytest -- pytest -q` ; lint : `.venv/bin/ruff check src 
     plafond 25 labels. Différentiel ancien/nouveau identique sur HTML valide ;
     le nouveau capture le texte d'un fichier tronqué que la regex ratait.
     OUTPUT_VERSIONS html 2→3, dépendance `tree-sitter-html>=0.23.0`.
+  - **[Vue fait]** `vue_extractor.py` : bloc `<template>` migré vers
+    `tree_sitter_html` (la syntaxe Vue `:prop`/`@event`/`{{ }}` parse sans
+    erreur). Composants enfants = `tag_name` PascalCase structurels (fin des
+    faux positifs regex), slots = élément `slot` + attribut `name`, routes =
+    attributs `to/href/action` quotés hors `#`, titres h1-h3/title, runs
+    texte (interpolations `{{ }}` pures exclues). Bloc `<script>` : inchangé
+    (délègue à `extract_js_blocks`, déjà tree-sitter). Différentiel
+    ancien/nouveau strictement identique sur le SFC de test. OUTPUT_VERSIONS
+    vue 2→3.
 - [x] Mesure temps d'indexation sans phase LLM (voir « Configuration LLM locale »).
 - Pistes reportées (rien de bloquant, valider chacune par A/B avant merge) :
   - **Morphologie FR dans `sanitize_fts_query`** (préfixes verbes `-er`, ex.

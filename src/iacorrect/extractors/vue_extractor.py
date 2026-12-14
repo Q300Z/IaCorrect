@@ -6,6 +6,9 @@ import re
 from pathlib import Path
 from typing import ClassVar
 
+import tree_sitter_html
+from tree_sitter import Language, Node, Parser
+
 from iacorrect.extractors.base import (
     ExtractedRelation,
     ExtractedString,
@@ -25,12 +28,68 @@ _VUE_MACRO_DECL_RE = re.compile(
     r"^[ \t]*(?:const\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*)?(defineProps|defineEmits|defineExpose|defineModel|defineSlots)\b[^\n]*",
     re.M,
 )
-_SLOT_TAG_RE = re.compile(r'<slot\b(?:\s+[^>]*?\bname\s*=\s*["\']([^"\']+)["\'])?[^>]*>', re.I)
-_PASCAL_TAG_RE = re.compile(r"<([A-Z][A-Za-z0-9_]*)(?:\s|>|/>)")
-_ATTR_ROUTE_RE = re.compile(r'(?:\bto|\bhref|\baction)\s*=\s*["\']([^"\']+)["\']', re.I)
-_HEADING_RE = re.compile(r"<(?:h1|h2|h3|title)\b[^>]*>(.*?)</(?:h1|h2|h3|title)>", re.DOTALL | re.I)
-_TEXT_NODE_RE = re.compile(r">([^<>]{4,180})<")
-_TAG_STRIP_RE = re.compile(r"<[^>]+>")
+_PASCAL_TAG_RE = re.compile(r"[A-Z][A-Za-z0-9_]*$")
+
+#: Template grammar: .vue templates are parsed with the HTML grammar (it
+#: accepts Vue bindings like ``:model-id`` / ``@click`` and ``{{ }}`` text).
+_TPL_LANGUAGE = Language(tree_sitter_html.language())
+#: Template attributes whose quoted value is a navigation route.
+_VUE_ROUTE_ATTRS = frozenset({"to", "href", "action"})
+#: Template elements whose text content is indexed as a heading label.
+_VUE_HEADING_TAGS = frozenset({"h1", "h2", "h3", "title"})
+#: Node types contributing visible text (``entity`` covers ``&amp;`` etc.).
+_TEXT_NODES = frozenset({"text", "entity"})
+
+
+def _node_text(node: Node) -> str:
+    return node.text.decode("utf-8", "replace")
+
+
+def _open_tag(node: Node) -> Node | None:
+    for child in node.children:
+        if child.type in ("start_tag", "self_closing_tag"):
+            return child
+    return None
+
+
+def _tag_of(node: Node) -> str:
+    open_tag = _open_tag(node)
+    if open_tag is None:
+        return ""
+    name = next((c for c in open_tag.children if c.type == "tag_name"), None)
+    return _node_text(name) if name is not None else ""
+
+
+def _subtree_text(node: Node) -> str:
+    """Visible text of a subtree in document order, tags stripped."""
+    parts: list[str] = []
+
+    def walk(n: Node) -> None:
+        if n.type in _TEXT_NODES:
+            parts.append(_node_text(n))
+        elif n.type == "element":
+            for child in n.children:
+                walk(child)
+
+    walk(node)
+    return " ".join(" ".join(parts).split())
+
+
+def _quoted_attr_value(open_tag: Node, attr_name: str) -> str | None:
+    for child in open_tag.children:
+        if child.type != "attribute":
+            continue
+        name_node = next((c for c in child.children if c.type == "attribute_name"), None)
+        if name_node is None or _node_text(name_node).lower() != attr_name:
+            continue
+        quoted = next((c for c in child.children if c.type == "quoted_attribute_value"), None)
+        if quoted is None:
+            continue
+        value = _node_text(quoted).strip()
+        if value.startswith(('"', "'")) and value.endswith(value[0]):
+            value = value[1:-1].strip()
+        return value or None
+    return None
 
 
 class VueExtractor:
@@ -42,7 +101,7 @@ class VueExtractor:
     EXCLUDED_EXTENSIONS: frozenset[str] = frozenset()
     #: Current output version per produced language. Bump the entry of a
     #: language whose OUTPUT changed so only that language is re-extracted.
-    OUTPUT_VERSIONS: ClassVar[dict[str, int]] = {"vue": 2}
+    OUTPUT_VERSIONS: ClassVar[dict[str, int]] = {"vue": 3}
 
     def extract(self, rel_path: str, text: str, content_hash: str) -> FileExtraction:
         lines = text.splitlines()
@@ -102,65 +161,119 @@ class VueExtractor:
         if tpl_m:
             tpl_body = tpl_m.group(1)
             tpl_offset = text[: tpl_m.start(1)].count("\n")
+            tpl_tree = Parser(_TPL_LANGUAGE).parse(tpl_body.encode("utf-8"))
 
             seen_tags: set[str] = set()
-            for tag_m in _PASCAL_TAG_RE.finditer(tpl_body):
-                tag = tag_m.group(1)
-                if tag != component_name and tag not in seen_tags:
-                    seen_tags.add(tag)
-                    child_components.append(tag)
-                    relations.append(
-                        ExtractedRelation(
-                            source_class=component_name,
-                            relation="uses_type",
-                            target_type=tag,
+            tpl_routes: list[ExtractedString] = []
+            tpl_headings: list[ExtractedString] = []
+            tpl_texts: list[ExtractedString] = []
+
+            def visit(node: Node) -> None:
+                node_type = node.type
+                if node_type == "attribute":
+                    name_node = next((c for c in node.children if c.type == "attribute_name"), None)
+                    if name_node is not None and _node_text(name_node).lower() in _VUE_ROUTE_ATTRS:
+                        quoted = next(
+                            (c for c in node.children if c.type == "quoted_attribute_value"), None
                         )
-                    )
+                        if quoted is not None:
+                            val = _node_text(quoted).strip()
+                            if val.startswith(('"', "'")) and val.endswith(val[0]):
+                                val = val[1:-1].strip()
+                            if val and not val.startswith("#"):
+                                tpl_routes.append(
+                                    ExtractedString(
+                                        line=tpl_offset + node.start_point.row + 1,
+                                        kind="route",
+                                        key="vue_link",
+                                        text=val[:300],
+                                    )
+                                )
+                    return
+                if node_type == "element":
+                    tag = _tag_of(node)
+                    if (
+                        _PASCAL_TAG_RE.fullmatch(tag)
+                        and tag != component_name
+                        and tag not in seen_tags
+                    ):
+                        seen_tags.add(tag)
+                        child_components.append(tag)
+                        relations.append(
+                            ExtractedRelation(
+                                source_class=component_name,
+                                relation="uses_type",
+                                target_type=tag,
+                            )
+                        )
+                    if tag == "slot":
+                        open_tag = _open_tag(node)
+                        slot_name = (
+                            _quoted_attr_value(open_tag, "name") if open_tag else None
+                        ) or ("default")
+                        line = tpl_offset + node.start_point.row + 1
+                        tag_text = _node_text(open_tag) if open_tag is not None else ""
+                        symbols.append(
+                            ExtractedSymbol(
+                                parent_name=component_name,
+                                name=f"slot:{slot_name}",
+                                symbol_type="vue_slot",
+                                signature=f'<slot name="{slot_name}">',
+                                doc="",
+                                body_preview=tag_text[:400],
+                                start_line=line,
+                                end_line=line,
+                                content_hash=sha256_text(tag_text),
+                            )
+                        )
+                    if tag in _VUE_HEADING_TAGS:
+                        val = _subtree_text(node)
+                        if len(val) >= 3:
+                            labels.append(val)
+                            tpl_headings.append(
+                                ExtractedString(
+                                    line=tpl_offset + node.start_point.row + 1,
+                                    kind="label",
+                                    key="heading",
+                                    text=val[:300],
+                                )
+                            )
+                # Text runs: consecutive text/entity children (the historical
+                # ``>([^<>]{4,180})<`` window). Pure ``{{ }}`` interpolations
+                # are not labels.
+                run_parts: list[Node] = []
 
-            for s_m in _SLOT_TAG_RE.finditer(tpl_body):
-                slot_name = s_m.group(1) or "default"
-                line = tpl_offset + tpl_body[: s_m.start()].count("\n") + 1
-                symbols.append(
-                    ExtractedSymbol(
-                        parent_name=component_name,
-                        name=f"slot:{slot_name}",
-                        symbol_type="vue_slot",
-                        signature=f'<slot name="{slot_name}">',
-                        doc="",
-                        body_preview=s_m.group(0)[:400],
-                        start_line=line,
-                        end_line=line,
-                        content_hash=sha256_text(s_m.group(0)),
-                    )
-                )
+                def flush_run() -> None:
+                    if not run_parts:
+                        return
+                    first = run_parts[0]
+                    val = " ".join(" ".join(_node_text(n) for n in run_parts).split())
+                    run_parts.clear()
+                    if len(val) >= 4 and not (val.startswith("{{") and val.endswith("}}")):
+                        tpl_texts.append(
+                            ExtractedString(
+                                line=tpl_offset + first.start_point.row + 1,
+                                kind="label",
+                                key="ui",
+                                text=val[:300],
+                            )
+                        )
+                        if len(labels) < 25:
+                            labels.append(val)
 
-            for r_m in _ATTR_ROUTE_RE.finditer(tpl_body):
-                val = r_m.group(1).strip()
-                if val and not val.startswith("#"):
-                    line = tpl_offset + tpl_body[: r_m.start()].count("\n") + 1
-                    routes.append(val)
-                    ui_strings.append(
-                        ExtractedString(line=line, kind="route", key="vue_link", text=val[:300])
-                    )
+                for child in node.children:
+                    if child.type in _TEXT_NODES:
+                        run_parts.append(child)
+                    else:
+                        flush_run()
+                        visit(child)
+                flush_run()
 
-            for h_m in _HEADING_RE.finditer(tpl_body):
-                val = " ".join(_TAG_STRIP_RE.sub(" ", h_m.group(1)).split())
-                if len(val) >= 3:
-                    line = tpl_offset + tpl_body[: h_m.start()].count("\n") + 1
-                    labels.append(val)
-                    ui_strings.append(
-                        ExtractedString(line=line, kind="label", key="heading", text=val[:300])
-                    )
-
-            for t_m in _TEXT_NODE_RE.finditer(tpl_body):
-                val = " ".join(t_m.group(1).split())
-                if len(val) >= 4 and not (val.startswith("{{") and val.endswith("}}")):
-                    line = tpl_offset + tpl_body[: t_m.start()].count("\n") + 1
-                    if len(labels) < 25:
-                        labels.append(val)
-                    ui_strings.append(
-                        ExtractedString(line=line, kind="label", key="ui", text=val[:300])
-                    )
+            visit(tpl_tree.root_node)
+            ui_strings.extend(tpl_routes)
+            ui_strings.extend(tpl_headings)
+            ui_strings.extend(tpl_texts)
+            routes.extend(r.text for r in tpl_routes)
 
         unique_imports = sorted(set(imports))
         comp_body = (
