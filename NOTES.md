@@ -185,8 +185,11 @@ Lancer : `uv run --with pytest -- pytest -q` ; lint : `.venv/bin/ruff check src 
   `rust_extractor.py` (grammaire `tree-sitter-rust` réutilisée), intégrations
   aval, tests `TestRustExtractor`, README/SCHEMA (27 valeurs `symbol_type`),
   intégrations resync 4/4. Validé live sur fixture `/tmp/opencode/rust_fixture`.
-- [ ] **Chantier « migration tree-sitter généralisée »** (validé par
+- [x] **Chantier « migration tree-sitter généralisée »** (validé par
   l'utilisateur 2026-12-14, un commit par extracteur, tests = spécification) :
+  **terminé** — 5 commits signés en attente de validation push :
+  `6846cd1` JS/TS, `967eef3` HTML, `b70b27c` Vue, `60d8bf9` SQL,
+  `9e922bd` Markdown. 189/189 tests + ruff + intégrations 4/4 à chaque commit.
   - Audit PyPI fait : `tree-sitter-javascript` 0.25.0 / `tree-sitter-typescript`
     0.23.2 / `tree-sitter-html` 0.23.2 / `tree-sitter-sql` 0.3.13 /
     `tree-sitter-markdown` 0.5.4 / `tree-sitter-toml` 0.7.0 / `tree-sitter-yaml`
@@ -198,8 +201,11 @@ Lancer : `uv run --with pytest -- pytest -q` ; lint : `.venv/bin/ruff check src 
     properties conservés en regex (aucune grammaire) ; Vue = migration
     partielle (`<script>` → ts-javascript, `<template>` → ts-html) ;
     SQL = **hybride** (tree-sitter-sql + repli regex pour PL/SQL Oracle non
-    couvert, zéro régression) ; text = markdown/toml/yaml/sh/make migrés,
-    `.txt` conservé.
+    couvert, zéro régression) ; text = **markdown migré** ; `.txt`,
+    toml/yaml/sh/make **conservés tels quels** (extracteur purement générique :
+    un symbole `config_file` + preview, aucune regex — rien à migrer ;
+    enrichir avec extraction sémantique shell/Makefile/toml serait une
+    fonctionnalité, pas une migration, à valider séparément).
   - Ordre : JS/TS → HTML → Vue → SQL → text. Scribejava 100 % Java →
     benchmark officiel non affecté (pas de re-run A/B sauf si code partagé).
   - **[JS/TS fait]** `js_extractor.py` réécrit sur `tree_sitter_typescript`
