@@ -204,6 +204,7 @@ def classify_file_role(rel_path: str) -> str:
             ".tsx",
             ".vue",
             ".py",
+            ".rs",
         )
     ):
         return "code"

@@ -35,7 +35,7 @@ hand-query them.
 
 - **`symbol_type` is extractor-dependent.** Probe before filtering:
   `SELECT DISTINCT symbol_type FROM symbols`. A Python/JS base only contains the
-  subset its own files produce — not all 21 documented values.
+  subset its own files produce — not all 27 documented values.
 - **Class fields are NOT rows in `symbols`.** No extractor emits `symbol_type =
   'field'`. Fields live in `files.class_skeleton`; their types appear in
   `type_relations` (`uses_type`).

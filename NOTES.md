@@ -9,9 +9,9 @@ Améliorer iacorrect (indexation, recherche, qualité) à partir des REX réels
 (benchmarks + usage bureau Windows/Eclipse) et maintenir repo, docs et
 intégrations OpenCode/Antigravity synchronisés.
 
-**État : roadmap épuisée, tout est poussé.** Dernier chantier livré :
-messages de commit générés par LLM quand le VCS est muet (schéma v6, commit
-`f4eab95`, poussé). HEAD = origin/main, arbre propre, **184/184 tests**, ruff OK.
+**État : support Rust livré** (chantier du 2026-12-14, voir « Prochaines étapes »).
+Dernier chantier précédent : messages de commit générés par LLM quand le VCS est
+muet (schéma v6, commit `f4eab95`, poussé). **189/189 tests**, ruff OK.
 
 ## Décisions prises & contraintes
 
@@ -137,9 +137,20 @@ messages de commit générés par LLM quand le VCS est muet (schéma v6, commit
   `source_method`+`line_start` premier site), js/ts (CommonJS, `_OBJECT_ARROW_RE`
   propriétés-flèches à bloc, routes Express → `ui_strings` kind=`route`, JSDoc
   capturé `_find_leading_jsdoc`, `content_hash = body+"\x00"+doc`), python
-  (décorateurs), jsp, sql, vue, xml, html, text (markdown/docs).
+  (décorateurs), **rust** (`rust_extractor.py`, grammaire PyPI
+  `tree-sitter-rust>=0.24` — aucune réimplémentation ; symboles `rs_struct/
+  rs_enum/rs_trait/rs_union/rs_function/rs_macro`, `impl Trait for X` →
+  `implements`, supertraits `trait_bounds` → `extends`, `calls` bornés premier
+  segment majuscule avec denylist `Ok/Err/Some`, **pas de FQN** (`target_fqn`
+  vide), doc comments `///`/`//!` uniquement (nœud `doc_comment`), squelette,
+  `method_chunk`, `EXCLUDED_DIRS={"target"}` + `EXCLUDED_EXTENSIONS={".lock"}`,
+  `OUTPUT_VERSIONS={"rust": 2}`), jsp, sql, vue, xml, html, text (markdown/docs).
+- Aval Rust : `retriever.py` (type-map inclut `rs_struct/rs_enum/rs_trait/
+  rs_union` ; `get_best_symbol` classe `rs_function` comme `method`),
+  `analyzer.py` (CASE d'ordre `rs_function`), `base.py` (`classify_file_role`
+  : `.rs` → code), `pyproject.toml` (+`tree-sitter-rust`).
 
-### Tests (184)
+### Tests (189)
 `tests/` — dont `test_commit_message_generation.py` (7), `test_schema_migrations.py`
 (v2→v6), `test_extractor_versions.py`, `test_freshness_gate.py`,
 `test_retrieval_and_security.py` (scope, leave-one-out, `calls`), `test_vcs.py`,
@@ -170,6 +181,13 @@ Lancer : `uv run --with pytest -- pytest -q` ; lint : `.venv/bin/ruff check src 
 ## Prochaines étapes
 
 - [x] Chantier « messages de commit LLM » (v6) livré, testé live, poussé (`f4eab95`).
+- [x] Chantier « support Rust » livré : extracteur `rust_extractor.py` (grammaire
+  `tree-sitter-rust` réutilisée, pas de réimplémentation), intégrations aval
+  (retriever/analyzer/base), tests (`TestRustExtractor`, 5 cas), README/SCHEMA
+  (27 valeurs `symbol_type`), intégrations resync + `check_integrations.sh --check`
+  4/4. Validé live : fixture `/tmp/opencode/rust_fixture` (4 `.rs`, index →
+  15 symboles / 11 `type_relations`, search « revoke a token » → `revoke` 1er).
+  Scribejava 100 % Java : benchmark non affecté (pas de re-run nécessaire).
 - [x] Mesure temps d'indexation sans phase LLM (voir « Configuration LLM locale »).
 - Pistes reportées (rien de bloquant, valider chacune par A/B avant merge) :
   - **Morphologie FR dans `sanitize_fts_query`** (préfixes verbes `-er`, ex.

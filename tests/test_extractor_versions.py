@@ -93,6 +93,7 @@ class TestLanguageVersionsRegistry(unittest.TestCase):
             "javascript",
             "typescript",
             "python",
+            "rust",
             "sql",
             "html",
             "jsp",

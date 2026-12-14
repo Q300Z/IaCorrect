@@ -22,6 +22,7 @@ from iacorrect.extractors.java_extractor import JavaExtractor
 from iacorrect.extractors.js_extractor import JsExtractor
 from iacorrect.extractors.jsp_extractor import JspExtractor
 from iacorrect.extractors.python_extractor import PythonExtractor
+from iacorrect.extractors.rust_extractor import RustExtractor
 from iacorrect.extractors.sql_extractor import SqlExtractor
 from iacorrect.extractors.text_extractors import (
     MarkdownExtractor,
@@ -40,6 +41,7 @@ _EXTRACTORS: tuple[FileExtractor, ...] = (
     JsExtractor(),
     VueExtractor(),
     PythonExtractor(),
+    RustExtractor(),
     MarkdownExtractor(),
     PropertiesExtractor(),
     TextConfigExtractor(),

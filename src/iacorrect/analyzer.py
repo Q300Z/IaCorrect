@@ -129,7 +129,7 @@ class _SingleProjectBackend:
             FROM symbols
             WHERE file_path = ? AND symbol_type != 'method_chunk'
             ORDER BY
-                CASE WHEN symbol_type IN ('method', 'sql_object', 'xml_query', 'jsp_scriptlet', 'js_function') THEN 0 ELSE 1 END,
+                CASE WHEN symbol_type IN ('method', 'sql_object', 'xml_query', 'jsp_scriptlet', 'js_function', 'rs_function') THEN 0 ELSE 1 END,
                 CASE WHEN name LIKE 'get%' OR name LIKE 'set%' THEN 1 ELSE 0 END,
                 LENGTH(body_preview) DESC
             LIMIT 1

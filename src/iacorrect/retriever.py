@@ -93,7 +93,7 @@ class HybridRetriever:
             SELECT s.file_path, s.name, f.package_name
             FROM symbols s
             JOIN files f ON f.path = s.file_path
-            WHERE s.symbol_type IN ('class', 'vue_component', 'js_class', 'py_class')
+            WHERE s.symbol_type IN ('class', 'vue_component', 'js_class', 'py_class', 'rs_struct', 'rs_enum', 'rs_trait', 'rs_union')
             """
         ):
             fp = r["file_path"]
@@ -501,7 +501,7 @@ class HybridRetriever:
             seed_classes = [
                 r["name"]
                 for r in self.conn.execute(
-                    "SELECT name FROM symbols WHERE file_path = ? AND symbol_type = 'class'",
+                    "SELECT name FROM symbols WHERE file_path = ? AND symbol_type IN ('class', 'rs_struct', 'rs_enum', 'rs_trait', 'rs_union')",
                     (seed_fp,),
                 )
             ]
@@ -843,7 +843,7 @@ class HybridRetriever:
                     FROM symbols
                     WHERE file_path = ? AND symbol_type != 'method_chunk'
                     ORDER BY
-                        CASE WHEN symbol_type IN ('method', 'sql_object', 'xml_query', 'jsp_scriptlet', 'js_function') THEN 0 ELSE 1 END,
+                        CASE WHEN symbol_type IN ('method', 'sql_object', 'xml_query', 'jsp_scriptlet', 'js_function', 'rs_function') THEN 0 ELSE 1 END,
                         CASE WHEN name LIKE 'get%' OR name LIKE 'set%' OR name LIKE 'is%' THEN 1 ELSE 0 END,
                         LENGTH(body_preview) DESC
                     LIMIT 1

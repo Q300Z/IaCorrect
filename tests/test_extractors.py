@@ -18,6 +18,7 @@ from iacorrect.extractors.java_extractor import JavaExtractor
 from iacorrect.extractors.js_extractor import JsExtractor
 from iacorrect.extractors.jsp_extractor import JspExtractor
 from iacorrect.extractors.python_extractor import PythonExtractor
+from iacorrect.extractors.rust_extractor import RustExtractor
 from iacorrect.extractors.sql_extractor import SqlExtractor
 from iacorrect.extractors.text_extractors import (
     MarkdownExtractor,
@@ -810,6 +811,137 @@ def helper_fn(x: int) -> int:
             assert ext_mk is not None
             self.assertEqual(ext_mk.language, "shell")
             self.assertEqual(ext_mk.file_role, "config")
+
+
+class TestRustExtractor(unittest.TestCase):
+    def test_symbols_relations_and_skeleton(self) -> None:
+        code = """
+//! Crate-level docs.
+use std::collections::HashMap;
+use crate::util::helper as gh;
+
+/// A user account.
+#[derive(Debug)]
+pub struct User {
+    /// Login name.
+    pub name: String,
+    pub tags: Vec<Tag>,
+}
+
+pub enum Tag {
+    Admin(u32),
+    Guest,
+}
+
+pub trait Store {
+    fn get(&self, id: u32) -> Option<User>;
+}
+
+pub trait Cache: Store {}
+
+pub struct Repo {
+    users: HashMap<u32, User>,
+}
+
+impl Store for Repo {
+    fn get(&self, id: u32) -> Option<User> {
+        helper(id);
+        gh::other();
+        User::default()
+    }
+}
+
+impl Repo {
+    /// Count users.
+    pub async fn count(&self) -> usize {
+        self.users.len()
+    }
+}
+
+mod auth {
+    /// Hash a password.
+    pub fn hash_password(pw: &str) -> Result<String, Error> {
+        panic!("failed to hash: {}", pw);
+        Ok(String::new())
+    }
+}
+
+pub const MAX: usize = 10;
+"""
+        ext = RustExtractor().extract("src/models/user.rs", code, sha256_text(code))
+        self.assertEqual(ext.language, "rust")
+        self.assertEqual(ext.file_role, "code")
+        self.assertEqual(ext.package_name, "")
+        self.assertIn("std::collections::HashMap", ext.imports)
+
+        by_name = {s.name: s for s in ext.symbols if s.symbol_type != "method_chunk"}
+        gets = [s for s in ext.symbols if s.name == "get" and s.symbol_type == "rs_function"]
+        self.assertEqual({s.parent_name for s in gets}, {"Store", "Repo"})
+        self.assertEqual(by_name["User"].symbol_type, "rs_struct")
+        self.assertEqual(by_name["Tag"].symbol_type, "rs_enum")
+        self.assertEqual(by_name["Store"].symbol_type, "rs_trait")
+        self.assertEqual(by_name["Repo"].symbol_type, "rs_struct")
+        self.assertEqual(by_name["count"].parent_name, "Repo")
+        self.assertEqual(by_name["hash_password"].parent_name, "auth")
+
+        # `impl Store for Repo` -> implements ; `trait Cache: Store` -> extends
+        rel_set = {(r.source_class, r.relation, r.target_type) for r in ext.relations}
+        self.assertIn(("Repo", "implements", "Store"), rel_set)
+        self.assertIn(("Cache", "extends", "Store"), rel_set)
+        # Field/param/return type usages (Vec/HashMap/Option filtered as std noise)
+        self.assertIn(("User", "uses_type", "Tag"), rel_set)
+        self.assertIn(("Store", "uses_type", "User"), rel_set)
+        # `User::default()` recorded as bounded call ; helpers/self ignored
+        self.assertIn(("Repo", "calls", "User"), rel_set)
+        self.assertNotIn(("Repo", "calls", "helper"), rel_set)
+        self.assertNotIn(("Repo", "calls", "gh"), rel_set)
+        # `Ok(...)`/`Some(...)` constructors filtered from calls
+        self.assertNotIn(("auth", "calls", "Ok"), rel_set)
+
+        # Doc comments: /// only, not // or block comments
+        self.assertIn("A user account.", by_name["User"].doc)
+        self.assertNotIn("Crate-level docs", by_name["User"].doc)
+        self.assertIn("Count users.", by_name["count"].doc)
+
+        self.assertIn("pub struct User {", ext.class_skeleton)
+        self.assertIn("pub async fn count(&self) -> usize", ext.class_skeleton)
+        self.assertIn("mod auth {", ext.class_skeleton)
+
+    def test_error_macros_and_urls_become_ui_strings(self) -> None:
+        code = '''
+pub fn go() {
+    let url = "https://api.example.com/v1/users";
+    panic!("failed to fetch user data: {}", id);
+}
+'''
+        ext = RustExtractor().extract("src/go.rs", code, sha256_text(code))
+        kinds = {(u.kind, u.text) for u in ext.ui_strings}
+        self.assertIn(("route", "https://api.example.com/v1/users"), kinds)
+        self.assertTrue(any(k == "error" and "failed to fetch" in t for k, t in kinds))
+
+    def test_method_chunking_for_long_functions(self) -> None:
+        body = "\n".join(f"    let v{i} = {i};" for i in range(150))
+        code = f"pub fn big() {{\n{body}\n}}\n"
+        ext = RustExtractor().extract("src/big.rs", code, sha256_text(code))
+        chunks = [s for s in ext.symbols if s.symbol_type == "method_chunk"]
+        self.assertTrue(chunks)
+        for ch in chunks:
+            self.assertLessEqual(ch.start_line, ch.end_line)
+            self.assertGreaterEqual(len(ch.body_preview), 1)
+
+    def test_broken_and_empty_files_do_not_raise(self) -> None:
+        for name, code in [("empty", ""), ("broken", "pub struct { oops"), ("trunc", "fn")]:
+            ext = RustExtractor().extract(f"src/{name}.rs", code, sha256_text(code))
+            self.assertEqual(ext.language, "rust")
+
+    def test_rust_registered_in_registry(self) -> None:
+        self.assertIn(".rs", supported_extensions())
+        self.assertEqual(classify_file_role("src/lib.rs"), "code")
+        from iacorrect.extractors import _EXTRACTORS
+
+        self.assertIn(
+            "RustExtractor", {type(e).__name__ for e in _EXTRACTORS}
+        )
 
 
 if __name__ == "__main__":

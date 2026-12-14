@@ -157,6 +157,7 @@ Manuellement, sinon :
   - `js_extractor.py` : `.js` / `.mjs` / `.cjs` / `.ts` / `.jsx` / `.tsx` (classes, fonctions, imports, routes AJAX, exports CommonJS `exports.X` / `module.exports`, propriétés fléchées de littéraux d'objets `name: (args) => {}`, routes Express serveur `router.get`/`.route()`/JSDoc)
   - `vue_extractor.py` : `.vue` (blocs `<script>` et `<template>`, props/slots)
   - `python_extractor.py` : `.py` (AST : classes, fonctions, méthodes, imports, relations de base)
+  - `rust_extractor.py` : `.rs` (Tree-sitter `tree-sitter-rust` : structs/enums/trats/traits unies, fonctions et signatures de traits, macros `macro_rules!`, `impl Trait for X` → `implements`, supertraits → `extends`, appels associés `Foo::bar()` bornés, doc comments `///`, squelettes, découpage des fonctions longues)
   - `text_extractors.py` : `.md` (code-fence safe), `.properties` (gestion `:` et `\`) et `TextConfigExtractor` (`.toml` / `.yaml` / `.yml` / `.sh` / `.gradle` / `.kts` / `.txt` / `Makefile` / `GNUmakefile`, rôle `doc`/`config`)
 - **Abstraction VCS** ([src/iacorrect/vcs.py](src/iacorrect/vcs.py)) : support **Git** (`-c core.quotePath=false`, working tree non commité inclus) et **SVN** (`--non-interactive`, `relative-url`, streaming XML `--limit 5000`, purge récursive de dossiers).
 - **Stockage SQLite** ([src/iacorrect/db.py](src/iacorrect/db.py)) : WAL + `busy_timeout=10000`, FTS5 (`fts_symbols`, `fts_files`, `fts_ui` avec découpage acronymes/CamelCase) et tables vectorielles séparées **`vec_symbols`** + **`vec_summaries`** (`sqlite-vec`, cosinus 768 dims).
@@ -192,7 +193,7 @@ Manuellement, sinon :
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 
-# Suite de tests unitaires et E2E (184 tests)
+# Suite de tests unitaires et E2E (189 tests)
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
