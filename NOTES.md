@@ -187,9 +187,10 @@ Lancer : `uv run --with pytest -- pytest -q` ; lint : `.venv/bin/ruff check src 
   intégrations resync 4/4. Validé live sur fixture `/tmp/opencode/rust_fixture`.
 - [x] **Chantier « migration tree-sitter généralisée »** (validé par
   l'utilisateur 2026-12-14, un commit par extracteur, tests = spécification) :
-  **terminé** — 5 commits signés en attente de validation push :
+  **terminé et poussé** (`7d6895e..f4b032f`, 6 commits signés) :
   `6846cd1` JS/TS, `967eef3` HTML, `b70b27c` Vue, `60d8bf9` SQL,
-  `9e922bd` Markdown. 189/189 tests + ruff + intégrations 4/4 à chaque commit.
+  `9e922bd` Markdown, `f4b032f` docs. 189/189 tests + ruff +
+  intégrations 4/4 à chaque commit.
   - Audit PyPI fait : `tree-sitter-javascript` 0.25.0 / `tree-sitter-typescript`
     0.23.2 / `tree-sitter-html` 0.23.2 / `tree-sitter-sql` 0.3.13 /
     `tree-sitter-markdown` 0.5.4 / `tree-sitter-toml` 0.7.0 / `tree-sitter-yaml`
