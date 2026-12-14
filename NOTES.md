@@ -233,6 +233,14 @@ Lancer : `uv run --with pytest -- pytest -q` ; lint : `.venv/bin/ruff check src 
     (délègue à `extract_js_blocks`, déjà tree-sitter). Différentiel
     ancien/nouveau strictement identique sur le SFC de test. OUTPUT_VERSIONS
     vue 2→3.
+  - **[SQL fait]** `sql_extractor.py` hybride — DDL standard (CREATE TABLE/
+    VIEW/INDEX/PROCEDURE/FUNCTION/TRIGGER/SEQUENCE, ALTER TABLE) harvesté via
+    `tree_sitter_sql` uniquement si le statement est sans erreur ; sinon repli
+    regex (PACKAGE/PACKAGE BODY Oracle, MERGE, VARCHAR2...). Bornes de snippet
+    via `_find_statement_end` partagé → différentiel ancien/nouveau
+    strictement identique (schema.sql, oracle.pkb, sans newline final, vide).
+    Libellé historique `TABLE` conservé pour ALTER TABLE. OUTPUT_VERSIONS
+    sql 2→3, dépendance `tree-sitter-sql>=0.3.0`.
 - [x] Mesure temps d'indexation sans phase LLM (voir « Configuration LLM locale »).
 - Pistes reportées (rien de bloquant, valider chacune par A/B avant merge) :
   - **Morphologie FR dans `sanitize_fts_query`** (préfixes verbes `-er`, ex.
