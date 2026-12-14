@@ -181,13 +181,40 @@ Lancer : `uv run --with pytest -- pytest -q` ; lint : `.venv/bin/ruff check src 
 ## Prochaines étapes
 
 - [x] Chantier « messages de commit LLM » (v6) livré, testé live, poussé (`f4eab95`).
-- [x] Chantier « support Rust » livré : extracteur `rust_extractor.py` (grammaire
-  `tree-sitter-rust` réutilisée, pas de réimplémentation), intégrations aval
-  (retriever/analyzer/base), tests (`TestRustExtractor`, 5 cas), README/SCHEMA
-  (27 valeurs `symbol_type`), intégrations resync + `check_integrations.sh --check`
-  4/4. Validé live : fixture `/tmp/opencode/rust_fixture` (4 `.rs`, index →
-  15 symboles / 11 `type_relations`, search « revoke a token » → `revoke` 1er).
-  Scribejava 100 % Java : benchmark non affecté (pas de re-run nécessaire).
+- [x] Chantier « support Rust » livré (`7d6895e`, poussé) : extracteur
+  `rust_extractor.py` (grammaire `tree-sitter-rust` réutilisée), intégrations
+  aval, tests `TestRustExtractor`, README/SCHEMA (27 valeurs `symbol_type`),
+  intégrations resync 4/4. Validé live sur fixture `/tmp/opencode/rust_fixture`.
+- [ ] **Chantier « migration tree-sitter généralisée »** (validé par
+  l'utilisateur 2026-12-14, un commit par extracteur, tests = spécification) :
+  - Audit PyPI fait : `tree-sitter-javascript` 0.25.0 / `tree-sitter-typescript`
+    0.23.2 / `tree-sitter-html` 0.23.2 / `tree-sitter-sql` 0.3.13 /
+    `tree-sitter-markdown` 0.5.4 / `tree-sitter-toml` 0.7.0 / `tree-sitter-yaml`
+    0.7.2 / `tree-sitter-bash` 0.25.1 / `tree-sitter-make` 1.1.1 /
+    `tree-sitter-groovy` 0.1.2 / `tree-sitter-kotlin` 1.1.0 **existent**.
+    **Nexistent pas** : vue, jsp, gradle, properties, ini.
+  - Décisions actées : Python (`ast`) et XML (`ElementTree`) **conservés**
+    (vrais parsers sémantiques, tree-sitter serait un recul) ; JSP et
+    properties conservés en regex (aucune grammaire) ; Vue = migration
+    partielle (`<script>` → ts-javascript, `<template>` → ts-html) ;
+    SQL = **hybride** (tree-sitter-sql + repli regex pour PL/SQL Oracle non
+    couvert, zéro régression) ; text = markdown/toml/yaml/sh/make migrés,
+    `.txt` conservé.
+  - Ordre : JS/TS → HTML → Vue → SQL → text. Scribejava 100 % Java →
+    benchmark officiel non affecté (pas de re-run A/B sauf si code partagé).
+  - **[JS/TS fait]** `js_extractor.py` réécrit sur `tree_sitter_typescript`
+    (grammaire TS = superset JS ; variante `language_tsx` pour `.tsx/.jsx` ;
+    une seule grammaire couvre aussi le TS des `.vue`). Imports/JSDoc/routes
+    gardent leurs regex (fiables, testées). Symbole = nœud d'arbre (portée
+    exacte, plus de `_strip_js_noise`/`_find_block_end_line`). Signatures
+    reconstruites depuis les offsets bruts (préfixes `export`/`const`/`static`
+    préservés). Comportements historiques vérifiés : dédup `seen_starts` par
+    ligne, JSDoc collé (gap whitespace-only), flèches à expression exclues en
+    propriété d'objet, interfaces/types TS exclus, `module.exports = {...}`
+    non symbole, arrow d'assignation non-exports ignoré. `extract_js_blocks`
+    signature intacte (consommé par `vue_extractor`). OUTPUT_VERSIONS
+    javascript/typescript 4→5. Dépendance `tree-sitter-typescript>=0.23.0`.
+    189/189 tests + ruff OK.
 - [x] Mesure temps d'indexation sans phase LLM (voir « Configuration LLM locale »).
 - Pistes reportées (rien de bloquant, valider chacune par A/B avant merge) :
   - **Morphologie FR dans `sanitize_fts_query`** (préfixes verbes `-er`, ex.

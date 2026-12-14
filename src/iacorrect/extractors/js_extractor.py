@@ -1,10 +1,20 @@
-"""JavaScript / TypeScript extractor for classes, functions, imports, and API routes."""
+"""JavaScript / TypeScript extractor for classes, functions, imports, and API routes.
+
+Structural extraction (classes, functions, exports, assignments) is driven by
+tree-sitter grammars (``tree_sitter_typescript``, a superset of JavaScript that
+also parses JSX variants); imports, JSDoc blocks and route strings keep their
+battle-tested regex harvesters.
+"""
 
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from pathlib import Path
 from typing import ClassVar
+
+import tree_sitter_typescript
+from tree_sitter import Language, Node, Parser
 
 from iacorrect.extractors.base import (
     ExtractedString,
@@ -14,76 +24,10 @@ from iacorrect.extractors.base import (
     sha256_text,
 )
 
+_JS_LANGUAGE = Language(tree_sitter_typescript.language_typescript())
+_TSX_LANGUAGE = Language(tree_sitter_typescript.language_tsx())
+
 _IMPORT_RE = re.compile(r"""(?:import\s+.*?\s+from\s+|require\s*\(\s*)["']([^"']+)["']""")
-_CLASS_RE = re.compile(r"^[ \t]*(?:export\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)", re.M)
-_FUNC_RE = re.compile(
-    r"^[ \t]*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\(([^)]*)\)",
-    re.M,
-)
-_ARROW_RE = re.compile(
-    r"^[ \t]*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s+)?\(([^)]*)\)(?::\s*[^=\n]+?)?\s*=>",
-    re.M,
-)
-_VAR_FUNC_RE = re.compile(
-    r"^[ \t]*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s+)?function\s*\(([^)]*)\)",
-    re.M,
-)
-_PROTO_FUNC_RE = re.compile(
-    r"^[ \t]*[A-Za-z_$][A-Za-z0-9_$.]*\.([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s+)?function\s*\(([^)]*)\)",
-    re.M,
-)
-# CommonJS export assignment (exports.foo = fn / module.exports.foo = fn), the
-# dominant pattern in Node.js controllers. The `function` form is already
-# caught by _PROTO_FUNC_RE; this adds the arrow form (and TS return types).
-# `module.exports = {...}` (object literal) is deliberately NOT matched.
-_EXPORTS_ASSIGN_RE = re.compile(
-    r"^[ \t]*(?:module\.exports|exports)\.([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s+)?(?:function\b|\([^)\n]*\)\s*(?::\s*[^=\n]+?)?\s*=>)",
-    re.M,
-)
-# Main CommonJS export as a bare function/arrow (module.exports = (req, res) => ...):
-# anonymous, so it is indexed under the file stem like an ESM default export.
-# Object-literal assignments (module.exports = {...}) are deliberately excluded.
-_CJS_DEFAULT_RE = re.compile(
-    r"^[ \t]*module\.exports\s*=\s*(?:async\s+)?(?:function\b|\([^)\n]*\)\s*(?::\s*[^=\n]+?)?\s*=>)",
-    re.M,
-)
-_PROP_FUNC_RE = re.compile(
-    r"^[ \t]*([A-Za-z_$][A-Za-z0-9_$]*)\s*:\s*(?:async\s+)?function\s*\(([^)]*)\)",
-    re.M,
-)
-# Object-literal properties holding an arrow function with a block body
-# (``installPlugins: async (k) => {``), the dominant shape of plugin-style
-# Node.js modules (nginx-proxy-manager: 131 occurrences / 19 files). The
-# block-body requirement excludes single-expression arrows and TypeScript
-# type members (``onClick: (e: Event) => void;``) that would pollute the
-# symbol table with non-function entries.
-_OBJECT_ARROW_RE = re.compile(
-    r"^[ \t]*([A-Za-z_$][A-Za-z0-9_$]*)\s*:\s*(?:async\s+)?\([^)\n]*\)\s*(?::\s*[^=\n]+?)?\s*=>\s*\{",
-    re.M,
-)
-# Signature on a single line only: the parameter list must not cross a newline,
-# otherwise a multi-line call such as watchDebounced(\n ...) is mistaken for a
-# method definition (false-positive symbols pollute FTS/vector search).
-_METHOD_RE = re.compile(
-    r"^[ \t]+(?:(?:async|static|get|set|public|private|protected)[ \t]+)*([A-Za-z_$][A-Za-z0-9_$]*)[ \t]*\([^\n)]*\)[ \t]*(?::[ \t]*[^{\n]+)?[ \t]*\{",
-    re.M,
-)
-_JS_CONTROL_KEYWORDS = frozenset(
-    {
-        "if",
-        "for",
-        "while",
-        "switch",
-        "catch",
-        "with",
-        "else",
-        "return",
-        "throw",
-        "typeof",
-        "delete",
-        "new",
-    }
-)
 _ROUTE_RE = re.compile(
     r"""(?:\$\.(?:ajax|post|get)|(?:\$?fetch|useFetch|useLazyFetch|useAsyncData)|axios\.(?:get|post|put|delete))\s*\(\s*["'`]([^"'`]+)["'`]""",
     re.I,
@@ -99,121 +43,42 @@ _EXPRESS_ROUTE_RE = re.compile(
 _ROUTE_CHAIN_RE = re.compile(r"\.route\s*\(\s*[\"'`]([^\"'`]+)[\"'`]")
 _JSDOC_BLOCK_RE = re.compile(r"/\*\*(.*?)\*/", re.S)
 _JSDOC_ROUTE_HEAD_RE = re.compile(r"\b(GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD)\s+(/\S*)")
-_EXPORT_DEFAULT_RE = re.compile(r"^[ \t]*export\s+default\b", re.M)
-_EXPORT_CONST_CALL_RE = re.compile(
-    r"^[ \t]*export\s+(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=",
-    re.M,
-)
+
+#: Right-hand-side node types that denote a function definition when they sit
+#: in a declaration position (declarator, pair, assignment target).
+_FUNCTION_NODE_TYPES = frozenset({"function_expression", "arrow_function"})
 
 
-# Max lines scanned per block when locating its closing brace. Beyond this the
-# span stops at the window end (was an arbitrary +40 fallback: a 300-line
-# function used to be reported as 40 lines).
-_BLOCK_SCAN_WINDOW = 1000
+def _language_for(rel_path: str) -> Language:
+    """Grammar selection: TSX parses JSX+TS, the base TS grammar is a JS superset."""
+    return _TSX_LANGUAGE if Path(rel_path).suffix.lower() in (".tsx", ".jsx") else _JS_LANGUAGE
 
 
-def _strip_js_noise(text: str) -> str:
-    """Blank comments and string/template contents, preserving line structure.
-
-    Returns a string of the same length as ``text`` where the characters of
-    comments and literals are replaced with spaces (newlines preserved), so
-    brace counting on the result ignores braces appearing inside literals
-    (e.g. ``// TODO { fix`` or ``"{ open"``). Template-literal ``${...}``
-    interpolations keep their inner code (balanced braces). Limitation:
-    regex literals (``/.../``) are not tokenized — an unbalanced brace inside
-    a regex would still count (rare; usually balanced, e.g. ``\\d{2,3}``).
-    """
-    out = list(text)
-    n = len(text)
-    i = 0
-    state = "code"  # code | sq | dq | tpl | line | block
-    interp = 0  # ${} nesting depth inside template literals
-    while i < n:
-        c = text[i]
-        nxt = text[i + 1] if i + 1 < n else ""
-        if state == "code":
-            if c == "/" and nxt == "/":
-                out[i] = " "
-                state = "line"
-            elif c == "/" and nxt == "*":
-                out[i] = " "
-                state = "block"
-            elif c == "'":
-                state = "sq"
-            elif c == '"':
-                state = "dq"
-            elif c == "`":
-                state = "tpl"
-            elif c == "}" and interp:
-                interp -= 1
-                state = "tpl"
-                out[i] = " "
-            i += 1
-        elif state == "line":
-            if c == "\n":
-                state = "code"
-            else:
-                out[i] = " "
-            i += 1
-        elif state == "block":
-            if c == "*" and nxt == "/":
-                out[i + 1] = " "
-                i += 1
-                state = "code"
-            else:
-                if c != "\n":
-                    out[i] = " "
-            i += 1
-        else:  # sq | dq | tpl
-            if c == "\\":
-                out[i] = " "
-                if i + 1 < n and text[i + 1] != "\n":
-                    out[i + 1] = " "
-                i += 2
-                continue
-            if state == "tpl":
-                if c == "$" and nxt == "{":
-                    interp += 1
-                    state = "code"
-                    out[i] = " "
-                    out[i + 1] = " "
-                    i += 2
-                    continue
-                if c == "`":
-                    state = "code"
-                else:
-                    out[i] = " "
-            else:
-                close = "'" if state == "sq" else '"'
-                if c == close:
-                    state = "code"
-                elif c == "\n":
-                    state = "code"  # unterminated string: recover at EOL
-                else:
-                    out[i] = " "
-            i += 1
-    return "".join(out)
+def _node_text(node: Node) -> str:
+    return node.text.decode("utf-8", errors="replace")
 
 
-def _find_block_end_line(lines: list[str], start_idx: int) -> int:
-    """1-based line where the block starting at ``start_idx`` (0-based) closes.
+def _has_default_export(node: Node) -> bool:
+    return any((not child.is_named) and child.type == "default" for child in node.children)
 
-    ``lines`` must be noise-stripped (see _strip_js_noise) so braces inside
-    literals do not skew the depth counter.
-    """
-    if start_idx < len(lines) and "=>" in lines[start_idx] and "{" not in lines[start_idx]:
-        return start_idx + 1
-    depth = 0
-    opened = False
-    limit = min(len(lines), start_idx + _BLOCK_SCAN_WINDOW)
-    for idx in range(start_idx, limit):
-        line = lines[idx]
-        depth += line.count("{") - line.count("}")
-        if "{" in line:
-            opened = True
-        if opened and depth <= 0:
-            return idx + 1
-    return limit
+
+def _decl_start(node: Node) -> Node:
+    """Climb export/lexical wrappers so signatures keep their ``export const`` prefix."""
+    current = node
+    while current.parent is not None and current.parent.type in (
+        "export_statement",
+        "lexical_declaration",
+        "variable_declaration",
+    ):
+        current = current.parent
+    return current
+
+
+def _arrow_token(arrow: Node) -> Node | None:
+    for child in arrow.children:
+        if (not child.is_named) and child.type == "=>":
+            return child
+    return None
 
 
 def _find_leading_jsdoc(text: str, jsdocs: list[tuple[int, int, str]], match_start: int) -> str:
@@ -241,6 +106,254 @@ def _find_leading_jsdoc(text: str, jsdocs: list[tuple[int, int, str]], match_sta
     return "\n".join(cleaned)[:500]
 
 
+class _JsWalker:
+    """Tree-sitter walk registering declaration symbols in document order."""
+
+    def __init__(self, text: str, rel_path: str, line_offset: int, seen_starts: set[int]) -> None:
+        self.text = text
+        self.src = text.encode("utf-8")
+        self.lines = text.splitlines()
+        self.fname = Path(rel_path).name
+        self.stem = Path(rel_path).stem
+        self.line_offset = line_offset
+        self.used_starts = seen_starts
+        self.jsdocs = [(m.start(), m.end(), m.group(1)) for m in _JSDOC_BLOCK_RE.finditer(text)]
+        # Cumulative byte offset of every character: node offsets are bytes,
+        # JSDoc regex offsets are characters.
+        self._char_bytes: list[int] = []
+        total = 0
+        for ch in text:
+            self._char_bytes.append(total)
+            total += len(ch.encode("utf-8"))
+        self.symbols: list[ExtractedSymbol] = []
+
+    # -- registration ---------------------------------------------------------
+
+    def _register(
+        self,
+        *,
+        name: str,
+        symbol_type: str,
+        signature: str,
+        span: Node,
+        doc_byte: int,
+        dedup: bool = True,
+    ) -> None:
+        abs_start = self.line_offset + span.start_point.row + 1
+        if dedup and abs_start in self.used_starts:
+            return
+        self.used_starts.add(abs_start)
+        local_start = span.start_point.row + 1
+        local_end = span.end_point.row + 1
+        body = "\n".join(self.lines[local_start - 1 : local_end])
+        doc = self._jsdoc_for(doc_byte)
+        self.symbols.append(
+            ExtractedSymbol(
+                parent_name=self.fname,
+                name=name,
+                symbol_type=symbol_type,
+                signature=signature,
+                doc=doc,
+                body_preview=body[:1800],
+                start_line=self.line_offset + local_start,
+                end_line=self.line_offset + local_end,
+                content_hash=sha256_text(body + "\x00" + doc),
+            )
+        )
+
+    def _jsdoc_for(self, byte_offset: int) -> str:
+        return _find_leading_jsdoc(
+            self.text, self.jsdocs, bisect_left(self._char_bytes, byte_offset)
+        )
+
+    def _slice(self, start_byte: int, end_byte: int) -> str:
+        return self.src[start_byte:end_byte].decode("utf-8", errors="replace").strip()
+
+    # -- walk -------------------------------------------------------------------
+
+    def run(self, root: Node) -> None:
+        self._visit(root, None)
+
+    def _visit(self, node: Node, suppress: Node | None) -> None:
+        if node is suppress:
+            # Direct value of ``export default``: the default-export symbol is
+            # already registered, but nested declarations still count.
+            for child in node.children:
+                self._visit(child, None)
+            return
+        node_type = node.type
+        if node_type == "export_statement":
+            self._visit_export(node, suppress)
+            return
+        handler = getattr(self, f"_on_{node_type}", None)
+        if handler is not None:
+            handler(node)
+        for child in node.children:
+            self._visit(child, suppress)
+
+    def _visit_export(self, node: Node, suppress: Node | None) -> None:
+        if not _has_default_export(node):
+            for child in node.children:
+                self._visit(child, suppress)
+            return
+        value = next((c for c in node.children if c.is_named), None)
+        sig = self.lines[node.start_point.row].strip()[:260]
+        self._register(
+            name=self.stem,
+            symbol_type="js_default_export",
+            signature=sig,
+            span=node,
+            doc_byte=node.start_byte,
+        )
+        for child in node.children:
+            self._visit(child, value)
+
+    def _on_class_declaration(self, node: Node) -> None:
+        name_node = node.child_by_field_name("name")
+        if name_node is None:
+            return
+        decl = _decl_start(node)
+        self._register(
+            name=_node_text(name_node),
+            symbol_type="js_class",
+            signature=self._slice(decl.start_byte, name_node.end_byte),
+            span=node,
+            doc_byte=decl.start_byte,
+            dedup=False,
+        )
+
+    def _on_function_declaration(self, node: Node) -> None:
+        self._register_declaration(node)
+
+    def _on_generator_function_declaration(self, node: Node) -> None:
+        self._register_declaration(node)
+
+    def _register_declaration(self, node: Node) -> None:
+        name_node = node.child_by_field_name("name")
+        if name_node is None:
+            return
+        params = node.child_by_field_name("parameters")
+        decl = _decl_start(node)
+        end_byte = params.end_byte if params is not None else name_node.end_byte
+        self._register(
+            name=_node_text(name_node),
+            symbol_type="js_function",
+            signature=self._slice(decl.start_byte, end_byte),
+            span=node,
+            doc_byte=decl.start_byte,
+        )
+
+    def _on_variable_declarator(self, node: Node) -> None:
+        name_node = node.child_by_field_name("name")
+        value = node.child_by_field_name("value")
+        if name_node is None or name_node.type != "identifier" or value is None:
+            return
+        decl = _decl_start(node)
+        if value.type in _FUNCTION_NODE_TYPES:
+            self._register_function_value(node, value, decl.start_byte, name=_node_text(name_node))
+        ancestor = node.parent
+        while ancestor is not None and ancestor.type in (
+            "lexical_declaration",
+            "variable_declaration",
+        ):
+            ancestor = ancestor.parent
+        if (
+            ancestor is not None
+            and ancestor.type == "export_statement"
+            and not _has_default_export(ancestor)
+        ):
+            # ``export const/let/var name = <non-function>`` (literal, call, ...).
+            sig = self.lines[node.start_point.row].strip()[:260]
+            self._register(
+                name=_node_text(name_node),
+                symbol_type="js_export",
+                signature=sig,
+                span=node,
+                doc_byte=decl.start_byte,
+            )
+
+    def _register_function_value(
+        self, span: Node, value: Node, start_byte: int, *, name: str
+    ) -> None:
+        if value.type == "function_expression":
+            params = value.child_by_field_name("parameters")
+            end_byte = params.end_byte if params is not None else value.end_byte
+        else:
+            arrow = _arrow_token(value)
+            end_byte = arrow.end_byte if arrow is not None else value.end_byte
+        self._register(
+            name=name,
+            symbol_type="js_function",
+            signature=self._slice(start_byte, end_byte),
+            span=span,
+            doc_byte=start_byte,
+        )
+
+    def _on_pair(self, node: Node) -> None:
+        key = node.child_by_field_name("key")
+        value = node.child_by_field_name("value")
+        if key is None or value is None or key.type != "property_identifier":
+            return
+        if value.type not in _FUNCTION_NODE_TYPES:
+            return
+        if value.type == "arrow_function":
+            # Object-literal arrows count only with a block body: single-expression
+            # arrows and TS type members would pollute the symbol table.
+            body = value.child_by_field_name("body")
+            if body is None or body.type != "statement_block":
+                return
+        self._register_function_value(node, value, key.start_byte, name=_node_text(key))
+
+    def _on_method_definition(self, node: Node) -> None:
+        name_node = node.child_by_field_name("name")
+        if name_node is None or name_node.type != "property_identifier":
+            return
+        body = node.child_by_field_name("body")
+        end_byte = body.start_byte if body is not None else node.end_byte
+        signature = self._slice(node.start_byte, end_byte).rstrip("{").strip()
+        self._register(
+            name=_node_text(name_node),
+            symbol_type="js_function",
+            signature=signature,
+            span=node,
+            doc_byte=node.start_byte,
+        )
+
+    def _on_assignment_expression(self, node: Node) -> None:
+        left = node.child_by_field_name("left")
+        right = node.child_by_field_name("right")
+        if left is None or right is None or left.type != "member_expression":
+            return
+        prop = left.child_by_field_name("property")
+        obj = left.child_by_field_name("object")
+        if prop is None or prop.type != "property_identifier" or obj is None:
+            return
+        prop_name = _node_text(prop)
+        obj_text = _node_text(obj)
+        # ``module.exports = fn``: the assignment target itself is module.exports.
+        is_exports_target = (
+            obj.type == "identifier" and obj_text == "module" and prop_name == "exports"
+        )
+        # ``module.exports.foo = fn`` / ``exports.foo = fn``.
+        is_module_exports_obj = obj.type == "member_expression" and obj_text == "module.exports"
+        is_exports_root = obj.type == "identifier" and obj_text == "exports"
+        if right.type in _FUNCTION_NODE_TYPES:
+            if is_exports_target:
+                # ``module.exports = fn``: anonymous main export, indexed under the
+                # file stem like an ESM default export. Object literals excluded.
+                sig = self.lines[node.start_point.row].strip()[:260]
+                self._register(
+                    name=self.stem,
+                    symbol_type="js_default_export",
+                    signature=sig,
+                    span=node,
+                    doc_byte=node.start_byte,
+                )
+                return
+            if right.type == "function_expression" or is_module_exports_obj or is_exports_root:
+                self._register_function_value(node, right, node.start_byte, name=prop_name)
+
+
 def extract_js_blocks(
     rel_path: str,
     text: str,
@@ -248,149 +361,14 @@ def extract_js_blocks(
     seen_starts: set[int] | None = None,
 ) -> tuple[list[str], list[ExtractedSymbol], list[ExtractedString]]:
     """Extract JS/TS imports, classes, functions, default/const exports, and routes."""
-    lines = text.splitlines()
-    cleaned_lines = _strip_js_noise(text).splitlines()
-    fname = Path(rel_path).name
-    stem = Path(rel_path).stem
     imports = sorted(set(_IMPORT_RE.findall(text)))
-    jsdocs = [(m.start(), m.end(), m.group(1)) for m in _JSDOC_BLOCK_RE.finditer(text)]
-    symbols: list[ExtractedSymbol] = []
+    parser = Parser(_language_for(rel_path))
+    tree = parser.parse(text.encode("utf-8"))
+    walker = _JsWalker(
+        text, rel_path, line_offset, seen_starts if seen_starts is not None else set()
+    )
+    walker.run(tree.root_node)
     ui_strings: list[ExtractedString] = []
-    used_starts = seen_starts if seen_starts is not None else set()
-
-    for m in _CLASS_RE.finditer(text):
-        local_start = text[: m.start()].count("\n") + 1
-        local_end = _find_block_end_line(cleaned_lines, local_start - 1)
-        abs_start = line_offset + local_start
-        abs_end = line_offset + local_end
-        body = "\n".join(lines[local_start - 1 : local_end])
-        doc = _find_leading_jsdoc(text, jsdocs, m.start())
-        symbols.append(
-            ExtractedSymbol(
-                parent_name=fname,
-                name=m.group(1),
-                symbol_type="js_class",
-                signature=m.group(0).strip(),
-                doc=doc,
-                body_preview=body[:1800],
-                start_line=abs_start,
-                end_line=abs_end,
-                content_hash=sha256_text(body + "\x00" + doc),
-            )
-        )
-        used_starts.add(abs_start)
-
-    for regex in (
-        _FUNC_RE,
-        _ARROW_RE,
-        _VAR_FUNC_RE,
-        _EXPORTS_ASSIGN_RE,
-        _PROTO_FUNC_RE,
-        _PROP_FUNC_RE,
-        _OBJECT_ARROW_RE,
-        _METHOD_RE,
-    ):
-        for m in regex.finditer(text):
-            name = m.group(1)
-            if regex is _METHOD_RE and name in _JS_CONTROL_KEYWORDS:
-                continue
-            local_start = text[: m.start()].count("\n") + 1
-            abs_start = line_offset + local_start
-            if abs_start in used_starts:
-                continue
-            used_starts.add(abs_start)
-            local_end = _find_block_end_line(cleaned_lines, local_start - 1)
-            abs_end = line_offset + local_end
-            body = "\n".join(lines[local_start - 1 : local_end])
-            doc = _find_leading_jsdoc(text, jsdocs, m.start())
-            symbols.append(
-                ExtractedSymbol(
-                    parent_name=fname,
-                    name=name,
-                    symbol_type="js_function",
-                    signature=m.group(0).strip().rstrip("{").strip(),
-                    doc=doc,
-                    body_preview=body[:1800],
-                    start_line=abs_start,
-                    end_line=abs_end,
-                    content_hash=sha256_text(body + "\x00" + doc),
-                )
-            )
-
-    for m in _EXPORT_DEFAULT_RE.finditer(text):
-        local_start = text[: m.start()].count("\n") + 1
-        abs_start = line_offset + local_start
-        if abs_start in used_starts:
-            continue
-        used_starts.add(abs_start)
-        local_end = _find_block_end_line(cleaned_lines, local_start - 1)
-        abs_end = line_offset + local_end
-        body = "\n".join(lines[local_start - 1 : local_end])
-        sig = lines[local_start - 1].strip() if local_start - 1 < len(lines) else "export default"
-        doc = _find_leading_jsdoc(text, jsdocs, m.start())
-        symbols.append(
-            ExtractedSymbol(
-                parent_name=fname,
-                name=stem,
-                symbol_type="js_default_export",
-                signature=sig[:260],
-                doc=doc,
-                body_preview=body[:1800],
-                start_line=abs_start,
-                end_line=abs_end,
-                content_hash=sha256_text(body + "\x00" + doc),
-            )
-        )
-
-    for m in _CJS_DEFAULT_RE.finditer(text):
-        local_start = text[: m.start()].count("\n") + 1
-        abs_start = line_offset + local_start
-        if abs_start in used_starts:
-            continue
-        used_starts.add(abs_start)
-        local_end = _find_block_end_line(cleaned_lines, local_start - 1)
-        abs_end = line_offset + local_end
-        body = "\n".join(lines[local_start - 1 : local_end])
-        sig = lines[local_start - 1].strip() if local_start - 1 < len(lines) else "module.exports"
-        doc = _find_leading_jsdoc(text, jsdocs, m.start())
-        symbols.append(
-            ExtractedSymbol(
-                parent_name=fname,
-                name=stem,
-                symbol_type="js_default_export",
-                signature=sig[:260],
-                doc=doc,
-                body_preview=body[:1800],
-                start_line=abs_start,
-                end_line=abs_end,
-                content_hash=sha256_text(body + "\x00" + doc),
-            )
-        )
-
-    for m in _EXPORT_CONST_CALL_RE.finditer(text):
-        local_start = text[: m.start()].count("\n") + 1
-        abs_start = line_offset + local_start
-        if abs_start in used_starts:
-            continue
-        used_starts.add(abs_start)
-        local_end = _find_block_end_line(cleaned_lines, local_start - 1)
-        abs_end = line_offset + local_end
-        body = "\n".join(lines[local_start - 1 : local_end])
-        sig = lines[local_start - 1].strip() if local_start - 1 < len(lines) else m.group(0).strip()
-        doc = _find_leading_jsdoc(text, jsdocs, m.start())
-        symbols.append(
-            ExtractedSymbol(
-                parent_name=fname,
-                name=m.group(1),
-                symbol_type="js_export",
-                signature=sig[:260],
-                doc=doc,
-                body_preview=body[:1800],
-                start_line=abs_start,
-                end_line=abs_end,
-                content_hash=sha256_text(body + "\x00" + doc),
-            )
-        )
 
     for m in _ROUTE_RE.finditer(text):
         line = line_offset + text[: m.start()].count("\n") + 1
@@ -427,7 +405,7 @@ def extract_js_blocks(
             ExtractedString(line=line, kind="route", key=method.lower(), text=route_text[:300])
         )
 
-    return imports, symbols, ui_strings
+    return imports, walker.symbols, ui_strings
 
 
 class JsExtractor:
@@ -448,7 +426,7 @@ class JsExtractor:
     EXCLUDED_EXTENSIONS: frozenset[str] = frozenset({".min.js", ".min.css"})
     #: Current output version per produced language. Bump the entry of a
     #: language whose OUTPUT changed so only that language is re-extracted.
-    OUTPUT_VERSIONS: ClassVar[dict[str, int]] = {"javascript": 4, "typescript": 4}
+    OUTPUT_VERSIONS: ClassVar[dict[str, int]] = {"javascript": 5, "typescript": 5}
 
     def extract(self, rel_path: str, text: str, content_hash: str) -> FileExtraction:
         imports, symbols, ui_strings = extract_js_blocks(rel_path, text)
