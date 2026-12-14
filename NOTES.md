@@ -241,6 +241,16 @@ Lancer : `uv run --with pytest -- pytest -q` ; lint : `.venv/bin/ruff check src 
     strictement identique (schema.sql, oracle.pkb, sans newline final, vide).
     Libellé historique `TABLE` conservé pour ALTER TABLE. OUTPUT_VERSIONS
     sql 2→3, dépendance `tree-sitter-sql>=0.3.0`.
+  - **[Markdown fait]** `MarkdownExtractor` migré vers `tree_sitter_markdown`
+    (grammaire block-level) : titres = `atx_heading` hors blockquotes et code
+    (fenced/indented), fences et code indenté gérés par l'arbre plutôt que par
+    toggling ``` manuel. Sections = lignes brutes entre titres (préambule =
+    nom du fichier), squelette FTS inchangé. Deux faux positifs regex corrigés
+    (assumés) : `#Title` sans espace n'est plus un titre (CommonMark exige un
+    espace) et `    # x` en bloc de code indenté n'est plus un titre ; tout
+    le reste identique sur 12 cas (preamble, fences, setext, titres vides,
+    `##` fermants, fichier vide). OUTPUT_VERSIONS markdown 2→3, dépendance
+    `tree-sitter-markdown>=0.5.0`.
 - [x] Mesure temps d'indexation sans phase LLM (voir « Configuration LLM locale »).
 - Pistes reportées (rien de bloquant, valider chacune par A/B avant merge) :
   - **Morphologie FR dans `sanitize_fts_query`** (préfixes verbes `-er`, ex.

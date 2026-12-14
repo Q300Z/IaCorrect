@@ -5,12 +5,36 @@ from __future__ import annotations
 from pathlib import Path
 from typing import ClassVar
 
+import tree_sitter_markdown
+from tree_sitter import Language, Node, Parser
+
 from iacorrect.extractors.base import (
     ExtractedString,
     ExtractedSymbol,
     FileExtraction,
     sha256_text,
 )
+
+#: Block-level markdown grammar (tree-sitter-markdown 0.5.x).
+_MD_LANGUAGE = Language(tree_sitter_markdown.language())
+
+#: Subtrees that never yield a heading under the historical line-based rule
+#: (a ``>`` prefix fails ``startswith("#")``; fenced/indented code lines were
+#: only ever headings by accident — excluding them removes false positives).
+_MD_HEADING_BLOCKLIST = frozenset(
+    {"block_quote", "fenced_code_block", "indented_code_block", "inline"}
+)
+
+
+def _collect_headings(node: Node, out: list[Node]) -> None:
+    """ATX headings outside blockquotes and code blocks, in document order."""
+    if node.type in _MD_HEADING_BLOCKLIST:
+        return
+    if node.type == "atx_heading":
+        out.append(node)
+        return
+    for child in node.children:
+        _collect_headings(child, out)
 
 
 class MarkdownExtractor:
@@ -19,32 +43,37 @@ class MarkdownExtractor:
     EXCLUDED_EXTENSIONS: frozenset[str] = frozenset()
     #: Current output version per produced language. Bump the entry of a
     #: language whose OUTPUT changed so only that language is re-extracted.
-    OUTPUT_VERSIONS: ClassVar[dict[str, int]] = {"markdown": 2}
+    OUTPUT_VERSIONS: ClassVar[dict[str, int]] = {"markdown": 3}
 
     def extract(self, rel_path: str, text: str, content_hash: str) -> FileExtraction:
         lines = text.splitlines()
-        sections: list[tuple[str, int, int, list[str]]] = []
-        cur_title = Path(rel_path).name
-        cur_start = 1
-        cur_buf: list[str] = []
-        in_fence = False
+        fname = Path(rel_path).name
 
-        for idx, line in enumerate(lines, start=1):
-            stripped = line.lstrip()
-            if stripped.startswith("```"):
-                in_fence = not in_fence
-                cur_buf.append(line)
-                continue
-            if not in_fence and stripped.startswith("#"):
-                if cur_buf:
-                    sections.append((cur_title, cur_start, idx - 1, cur_buf))
-                cur_title = stripped.lstrip("#").strip() or cur_title
-                cur_start = idx
-                cur_buf = [line]
-            else:
-                cur_buf.append(line)
-        if cur_buf:
-            sections.append((cur_title, cur_start, len(lines), cur_buf))
+        heading_nodes: list[Node] = []
+        tree = Parser(_MD_LANGUAGE).parse(text.encode("utf-8"))
+        _collect_headings(tree.root_node, heading_nodes)
+
+        sections: list[tuple[str, int, int, list[str]]] = []
+        cur_title = fname
+        if not heading_nodes:
+            if lines:
+                sections.append((cur_title, 1, len(lines), lines))
+        else:
+            # Preamble before the first heading keeps the filename as title.
+            first_line = heading_nodes[0].start_point.row + 1
+            if first_line > 1:
+                sections.append((cur_title, 1, first_line - 1, lines[: first_line - 1]))
+            for idx, node in enumerate(heading_nodes):
+                start_l = node.start_point.row + 1
+                raw = node.text.decode("utf-8", "replace")
+                title = raw.lstrip().lstrip("#").strip() or cur_title
+                cur_title = title
+                end_l = (
+                    heading_nodes[idx + 1].start_point.row
+                    if idx + 1 < len(heading_nodes)
+                    else len(lines)
+                )
+                sections.append((title, start_l, end_l, lines[start_l - 1 : end_l]))
 
         symbols = []
         for title, start_l, end_l, buf in sections:
