@@ -49,6 +49,7 @@ Options globales disponibles sur `index`, `stats`, `search` et `analyze` :
 - En **SVN**, elle s'appuie sur le journal de révisions (`svn log --xml`) et l'état local du working copy.
 - **Changement de branche ou de dépôt** : l'identité du checkout (URL du dépôt et chemin relatif pour SVN, URL origin ou répertoire Git pour Git) est enregistrée dans l'index. Un `svn switch` vers une autre branche ou URL, ou l'échange du dépôt, déclenche automatiquement une reconstruction complète — même si les numéros de révision suivent.
 - **Changement de modèle d'embedding** : si la configuration courante (modèle, URL du serveur d'embeddings, dimension) diffère de celle de l'index, IaCorrect **refuse** de reconstruire silencieusement : `index` échoue avec une explication et l'index existant est préservé. Pour reconstruire explicitement, ajoutez `--force-reembed` (ou utilisez `--full`). `search` applique le même garde : des vecteurs de deux espaces différents ne sont jamais comparés.
+- **Reconstruction atomique** : un rebuild complet (`--full`, ou rebuild forcé par un garde) s'écrit dans une base temporaire (`.index.db.rebuild-<pid>.tmp` à côté de l'index) puis remplace l'index existant en un seul `os.replace`. Toute interruption (crash, OOM, Ctrl-C, erreur d'extraction) laisse donc l'index d'origine intact ; les bases temporaires résiduelles sont purgées au run suivant. Si le remplacement échoue (lecteur concurrent verrouillant l'ancien index sous Windows), la base reconstruite est conservée et la commande affiche la marche à suivre pour la basculer manuellement.
 - En **dossier simple** (sans `.git` ni `.svn`, ou dépôt Git sans commit initial), IaCorrect bascule automatiquement sur le scan incrémental par empreinte (`content_hash`) et prend en charge les projets **Python (`.py`)**, **Vue / Nuxt (`.vue`)**, JS/TS, Java, SQL, JSP, HTML, XML, Markdown, `.properties`, ainsi que les fichiers de configuration et texte (`.toml`, `.yaml`/`.yml`, `.sh`, `.gradle`, `.kts`, `.txt`, `Makefile`/`GNUmakefile`).
 - Pour automatiser la réindexation uniquement lors des commits et `git pull`, installez les hooks `post-commit` et `post-merge` : `./scripts/install_git_hooks.sh /chemin/vers/repo` (Windows : `.\scripts\install_git_hooks.ps1 -RepoDir C:\chemin\vers\repo`).
 
@@ -454,10 +455,12 @@ les modes (`--mode`) et les noms de projets de `iacorrect.toml` (`--project`).
   `query` (requêtes structurelles sur l'index) → grep (énumération brute).
 - **Windows** : stdout/stderr sont forcés en UTF-8 au démarrage (`_force_utf8_stdio`),
   y compris quand la CLI est lancée par un agent via un pipe. Les rebuilds complets
-  ne suppriment plus le fichier base mais vidient les tables **sur place**
-  (`reset_index_db`), avec retries et erreur actionnable si un autre processus
-  verrouille le fichier (WinError 32) : terminez les `iacorrect` concurrents ou
-  excluez le fichier de l'antivirus.
+  s'écrivent dans une base temporaire puis remplacent l'index par `os.replace`
+  (atomique) : le fichier n'est plus vidé sur place. Si un autre processus
+  verrouille l'ancien index (WinError 32), IaCorrect réessaie quelques secondes
+  puis conserve la base reconstruite et affiche la commande à exécuter pour la
+  basculer : terminez les `iacorrect` concurrents ou excluez le fichier de
+  l'antivirus.
 
 ### Bonnes pratiques
 

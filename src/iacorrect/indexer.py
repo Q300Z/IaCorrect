@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import itertools
 import json
@@ -12,7 +13,7 @@ import sqlite3
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -65,6 +66,165 @@ class EmbeddingModelMismatchError(RuntimeError):
             "    - reconstruire explicitement : iacorrect index --force-reembed "
             "(ou --full)."
         )
+
+
+def _index_meta_snapshot(db_path: Path) -> dict[str, str] | None:
+    """Lire la table meta en lecture seule ; None si absent ou illisible."""
+    try:
+        conn = connect(db_path, read_only=True)
+    except sqlite3.Error:
+        return None
+    try:
+        return {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM meta")}
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+
+
+def _preflight_full_rebuild(
+    settings: Settings,
+    vcs: VcsBackend,
+    head_rev: str,
+    emb_dim: int,
+    full: bool,
+    force_reembed: bool,
+) -> bool:
+    """Décision en lecture seule : ce run doit-il reconstruire depuis zéro ?
+
+    Miroir des gardes de :func:`_open_index_db`, sans rien toucher à l'index,
+    pour que :func:`index_repository` puisse rediriger un rebuild complet vers
+    une base temporaire (swap atomique, P0-3). Même règle :
+
+    - ``--full`` explicite -> rebuild ;
+    - meta illisible/absente -> rebuild ;
+    - changement de modèle/dimension d'embedding -> fail-fast sauf
+      ``force_reembed`` ;
+    - changement d'identité du dépôt (``svn switch``, repo échangé) -> rebuild ;
+    - historique non linéaire ou rollback -> rebuild.
+    """
+    if full:
+        return True
+    if not settings.db_path.exists():
+        return False
+    meta = _index_meta_snapshot(settings.db_path)
+    if meta is None:
+        logger.warning("Index meta illisible (%s) ; rebuild complet.", settings.db_path)
+        return True
+    prev_model = meta.get("embedding_model")
+    prev_dim = meta.get("embedding_dim")
+    current_model = effective_embedding_model(settings)
+    if (prev_model and prev_model != current_model) or (
+        prev_dim and int(prev_dim) != emb_dim
+    ):
+        if not force_reembed:
+            raise EmbeddingModelMismatchError(
+                prev_model or "?",
+                prev_dim or "?",
+                current_model,
+                emb_dim,
+            )
+        logger.warning(
+            "Embedding model changed (%s/%s -> %s/%s); --force-reembed given, full rebuild.",
+            prev_model,
+            prev_dim,
+            current_model,
+            emb_dim,
+        )
+        return True
+    prev_identity = meta.get("repo_identity")
+    identity = vcs.repository_identity()
+    if prev_identity and prev_identity != identity:
+        logger.info(
+            "Repository identity changed (%s -> %s); full rebuild.",
+            prev_identity,
+            identity,
+        )
+        return True
+    last_rev = meta.get("last_indexed_commit")
+    if last_rev and last_rev != head_rev and vcs.needs_full_rebuild(last_rev, head_rev):
+        logger.info(
+            "Non-linear history or rollback (%s -> %s); rebuilding index.", last_rev, head_rev
+        )
+        return True
+    return False
+
+
+def _sqlite_sidecars(path: Path) -> list[Path]:
+    """Fichiers SQLite d'une base : principal + WAL/SHM."""
+    return [path, *[path.with_name(path.name + s) for s in ("-wal", "-shm")]]
+
+
+def _rebuild_tmp_path(db_path: Path) -> Path:
+    """Base temporaire d'un rebuild complet (nom caché + pid, répertoire parent)."""
+    return db_path.with_name(f".{db_path.name}.rebuild-{os.getpid()}.tmp")
+
+
+def _cleanup_stale_rebuilds(db_path: Path) -> None:
+    """Supprimer les bases temporaires laissées par des rebuilds interrompus."""
+    pattern = f".{db_path.name}.rebuild-*.tmp*"
+    for stale in db_path.parent.glob(pattern):
+        for part in _sqlite_sidecars(stale):
+            with contextlib.suppress(OSError):
+                part.unlink(missing_ok=True)
+
+
+def _discard_rebuild(tmp_path: Path) -> None:
+    """Détruire une base temporaire de rebuild (main + sidecars), best-effort."""
+    for part in _sqlite_sidecars(tmp_path):
+        try:
+            part.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("Impossible de supprimer l'index temporaire %s", part)
+
+
+def _quiesce_wal(db_path: Path) -> None:
+    """Checkpoint + suppression des sidecars WAL de db_path (best-effort).
+
+    Garantit qu'après le swap, la base échangée n'est pas associée à un
+    ``-wal``/``-shm`` orphelin d'un run précédent interrompu.
+    """
+    sidecars = [db_path.with_name(db_path.name + s) for s in ("-wal", "-shm")]
+    if not any(p.exists() for p in sidecars):
+        return
+    try:
+        conn = connect(db_path)
+        try:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        pass
+    for p in sidecars:
+        with contextlib.suppress(OSError):
+            p.unlink(missing_ok=True)
+
+
+def _swap_rebuilt_db(tmp_path: Path, final_path: Path) -> None:
+    """Remplacer atomiquement final_path par tmp_path (``os.replace``).
+
+    Sous Windows, un lecteur concurrent peut bloquer le remplacement : courte
+    série de reprises, puis échec explicite avec les instructions de rattrapage
+    manuel. L'index original n'est jamais perdu : il reste en place tant que le
+    swap n'a pas réussi.
+    """
+    _quiesce_wal(final_path)
+    last_error: OSError | None = None
+    for attempt in range(5):
+        try:
+            os.replace(tmp_path, final_path)
+            _discard_rebuild(tmp_path)  # sidecars tmp résiduels, s'il en reste
+            return
+        except PermissionError as exc:
+            last_error = exc
+            time.sleep(0.3 * (attempt + 1))
+    raise RuntimeError(
+        "Rebuild complet réussi mais l'ancien index n'a pas pu être remplacé "
+        f"({last_error}).\n"
+        f"  Le nouvel index se trouve ici : {tmp_path}\n"
+        f"  Dès qu'aucun processus n'utilise l'ancien index, terminez avec :\n"
+        f"    mv -f {tmp_path} {final_path}   (Windows : Move-Item -Force)"
+    )
 
 
 def _is_git_ignored(repo_dir: Path, rel_path: str) -> bool:
@@ -673,6 +833,10 @@ def index_repository(
     _open_index_db (consistency guards / rebuild), _compute_change_set (VCS
     diff), _purge_deleted_and_stale, _index_candidate_batches (extract /
     embed / write) and _finalize_index (co-change + metadata).
+
+    P0-3: a full rebuild runs against a temporary database that is swapped in
+    atomically (``os.replace``) once every phase succeeded. The existing index
+    therefore survives any crash, interruption or error mid-rebuild.
     """
     vcs = detect_vcs(settings.repo_dir, expected=settings.expected_vcs)
     head_rev = vcs.head_revision()
@@ -684,6 +848,65 @@ def index_repository(
     )
     emb_dim = active_embedder.dim
 
+    pipeline_args = dict(
+        vcs=vcs,
+        head_rev=head_rev,
+        emb_dim=emb_dim,
+        full=full,
+        force_reembed=force_reembed,
+        active_embedder=active_embedder,
+        summarize=summarize,
+        max_summaries=max_summaries,
+        generate_commit_messages=generate_commit_messages,
+        max_generated_commit_messages=max_generated_commit_messages,
+        llm=llm,
+        memory_guard=memory_guard,
+    )
+
+    # P0-3 : préflight en lecture seule — un rebuild complet part sur une base
+    # temporaire échangée atomiquement ; l'incrémental écrit en place.
+    if _preflight_full_rebuild(settings, vcs, head_rev, emb_dim, full, force_reembed):
+        return _index_with_atomic_swap(settings, pipeline_args)
+
+    return _run_index_pipeline(settings, **pipeline_args)
+
+
+def _index_with_atomic_swap(settings: Settings, pipeline_args: dict) -> dict:
+    """Run a full rebuild on a temporary DB, then swap it in atomically (P0-3).
+
+    Any failure (extraction, embedding, interruption) leaves the original
+    index untouched: the temporary database is discarded and the exception is
+    propagated. On success the swap replaces the old file in one step.
+    """
+    _cleanup_stale_rebuilds(settings.db_path)
+    tmp_path = _rebuild_tmp_path(settings.db_path)
+    tmp_settings = replace(settings, db_path=tmp_path)
+    try:
+        result = _run_index_pipeline(tmp_settings, **pipeline_args)
+    except BaseException:
+        _discard_rebuild(tmp_path)
+        raise
+    _swap_rebuilt_db(tmp_path, settings.db_path)
+    return result
+
+
+def _run_index_pipeline(
+    settings: Settings,
+    *,
+    vcs: VcsBackend,
+    head_rev: str,
+    emb_dim: int,
+    full: bool,
+    force_reembed: bool,
+    active_embedder: EmbedderProtocol,
+    summarize: bool,
+    max_summaries: int,
+    generate_commit_messages: bool,
+    max_generated_commit_messages: int,
+    llm: LLMClientProtocol | None,
+    memory_guard: MemoryGuard | None,
+) -> dict:
+    """Run every indexing phase against ``settings.db_path`` and return stats."""
     conn, last_rev, prev_dirty, full = _open_index_db(
         settings, vcs, head_rev, full, emb_dim, force_reembed
     )
