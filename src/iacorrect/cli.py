@@ -26,7 +26,7 @@ from iacorrect.config import Settings, WorkspaceConfig, effective_embedding_mode
 from iacorrect.db import IndexLockedError, connect
 from iacorrect.embeddings import make_embedder
 from iacorrect.index_lock import IndexRunBusyError, IndexRunLock
-from iacorrect.indexer import get_stats, index_repository
+from iacorrect.indexer import EmbeddingModelMismatchError, get_stats, index_repository
 from iacorrect.memory_guard import MemoryGuard, MemoryLimitExceeded
 from iacorrect.protocols import EmbedderProtocol
 from iacorrect.retriever import HybridRetriever, RetrievalHit, annotate_staleness
@@ -217,7 +217,7 @@ def _assert_index_embedding_matches(s: Settings) -> None:
             "  Les vecteurs seraient comparés entre deux espaces différents.\n"
             "  → Reconstruisez avec la même configuration d'embedding "
             "(EMBEDDING_URL / --embedding-url / --embedding-model) :\n"
-            "    iacorrect index --full"
+            "    iacorrect index --full (ou --force-reembed)."
         )
 
 
@@ -590,6 +590,12 @@ def main() -> None:
     )
     p_idx.add_argument("--full", action="store_true", help="Rebuild index from scratch")
     p_idx.add_argument(
+        "--force-reembed",
+        action="store_true",
+        help="Autoriser le rebuild complet si le modèle/dimension d'embedding a changé "
+        "(sans cette option, l'index est préservé et la commande échoue avec des explications)",
+    )
+    p_idx.add_argument(
         "--summarize",
         action="store_true",
         help="Generate business summaries for unsummarized Java classes via LLM",
@@ -785,7 +791,7 @@ def main() -> None:
         hint = _interrupt_hint(args.command)
         print(f"\n[IaCorrect] Interrompu par l'utilisateur (Ctrl+C).\n{hint}", file=sys.stderr)
         sys.exit(130)
-    except (CliError, IndexLockedError, IndexRunBusyError) as exc:
+    except (CliError, IndexLockedError, IndexRunBusyError, EmbeddingModelMismatchError) as exc:
         print(f"\n[IaCorrect] {exc}", file=sys.stderr)
         sys.exit(1)
     except sqlite3.DatabaseError as exc:
@@ -900,6 +906,7 @@ def _dispatch(
                     results[pname] = index_repository(
                         s,
                         full=args.full,
+                        force_reembed=args.force_reembed,
                         summarize=args.summarize,
                         max_summaries=args.max_summaries,
                         generate_commit_messages=args.generate_commit_messages,
@@ -919,6 +926,7 @@ def _dispatch(
                 res = index_repository(
                     s,
                     full=args.full,
+                    force_reembed=args.force_reembed,
                     summarize=args.summarize,
                     max_summaries=args.max_summaries,
                     generate_commit_messages=args.generate_commit_messages,

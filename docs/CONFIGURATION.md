@@ -175,8 +175,11 @@ Notes :
 - Arrêt : `docker rm -f iacorrect-embed-gpu`.
 - Le modèle GPU (`nomic`) et le modèle CPU (`jina`) font tous deux des vecteurs
   768 dimensions mais vivent dans **des espaces différents** : passer de l'un à
-  l'autre force un rebuild complet (l'identité `remote:<url>` est journalisée dans
-  les métadonnées de l'index — voir [docs/SCHEMA.md](SCHEMA.md)).
+  l'autre invalide les vecteurs existants (l'identité `remote:<url>` est
+  journalisée dans les métadonnées de l'index — voir [docs/SCHEMA.md](SCHEMA.md)).
+  Ce changement **n'est plus silencieux** : `iacorrect index` refuse de détruire
+  l'index et échoue avec une explication ; seul `--force-reembed` (ou `--full`)
+  autorise le rebuild complet. `search` applique le même garde fail-fast.
 
 ---
 

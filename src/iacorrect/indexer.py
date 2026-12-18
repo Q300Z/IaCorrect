@@ -34,6 +34,39 @@ from iacorrect.vcs import CommitRecord, VcsBackend, detect_vcs
 logger = logging.getLogger(__name__)
 
 
+class EmbeddingModelMismatchError(RuntimeError):
+    """Raised when the configured embedding model differs from the indexed one.
+
+    Rebuilding in that case would silently drop every existing vector, so the
+    indexer refuses to proceed unless the caller explicitly opts in with
+    ``--force-reembed`` (P0-2, post-incident 2026-12-18).
+    """
+
+    def __init__(
+        self,
+        previous_model: str,
+        previous_dim: object,
+        current_model: str,
+        current_dim: int,
+    ) -> None:
+        self.previous_model = previous_model
+        self.previous_dim = previous_dim
+        self.current_model = current_model
+        self.current_dim = current_dim
+        super().__init__(
+            f"L'index a été construit avec le modèle d'embedding "
+            f"'{previous_model}' ({previous_dim} dims), mais la configuration "
+            f"courante utilise '{current_model}' ({current_dim} dims).\n"
+            "  Un rebuild complet recalculerait TOUS les vecteurs et rendrait "
+            "l'index actuel obsolète.\n"
+            "  Options :\n"
+            "    - réaligner la configuration sur le modèle de l'index "
+            "(--embedding-url / [embeddings].base_url / EMBEDDING_MODEL) ;\n"
+            "    - reconstruire explicitement : iacorrect index --force-reembed "
+            "(ou --full)."
+        )
+
+
 def _is_git_ignored(repo_dir: Path, rel_path: str) -> bool:
     """Check whether rel_path is ignored by .gitignore (via git check-ignore or fnmatch fallback)."""
     if (repo_dir / ".git").exists():
@@ -625,6 +658,7 @@ def _sync_commit_messages(
 def index_repository(
     settings: Settings,
     full: bool = False,
+    force_reembed: bool = False,
     summarize: bool = False,
     max_summaries: int = 60,
     generate_commit_messages: bool = False,
@@ -650,7 +684,9 @@ def index_repository(
     )
     emb_dim = active_embedder.dim
 
-    conn, last_rev, prev_dirty, full = _open_index_db(settings, vcs, head_rev, full, emb_dim)
+    conn, last_rev, prev_dirty, full = _open_index_db(
+        settings, vcs, head_rev, full, emb_dim, force_reembed
+    )
 
     candidate_paths, deleted_paths, current_dirty = _compute_change_set(
         conn, settings, vcs, last_rev, head_rev, prev_dirty
@@ -724,12 +760,15 @@ def _open_index_db(
     head_rev: str,
     full: bool,
     emb_dim: int,
+    force_reembed: bool = False,
 ) -> tuple[sqlite3.Connection, str | None, set[str], bool]:
     """Open the index DB, applying every consistency guard that forces a rebuild.
 
-    Guards: unreadable meta -> rebuild; embedding model/dim change -> rebuild;
-    repository identity change (``svn switch``, repo swap) -> rebuild; non-linear
-    history or rollback -> rebuild. Returns (conn, last_rev, prev_dirty, full).
+    Guards: unreadable meta -> rebuild; embedding model/dim change -> fail-fast
+    unless ``force_reembed`` (explicit ``--force-reembed``) authorises the
+    rebuild; repository identity change (``svn switch``, repo swap) -> rebuild;
+    non-linear history or rollback -> rebuild.
+    Returns (conn, last_rev, prev_dirty, full).
     """
     meta: dict[str, str] = {}
     # Guard against missing/corrupt meta or embedding model/dim mismatch
@@ -747,8 +786,17 @@ def _open_index_db(
         if (prev_model and prev_model != current_model) or (
             prev_dim and int(prev_dim) != emb_dim
         ):
-            logger.info(
-                "Embedding model changed (%s/%s -> %s/%s); forcing full rebuild.",
+            if not force_reembed:
+                # P0-2 : ne jamais détruire l'index silencieusement. Le rebuild
+                # n'a lieu que sur opt-in explicite (--force-reembed).
+                raise EmbeddingModelMismatchError(
+                    prev_model or "?",
+                    prev_dim or "?",
+                    current_model,
+                    emb_dim,
+                )
+            logger.warning(
+                "Embedding model changed (%s/%s -> %s/%s); --force-reembed given, full rebuild.",
                 prev_model,
                 prev_dim,
                 current_model,
