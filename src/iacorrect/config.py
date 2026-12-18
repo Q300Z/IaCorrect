@@ -147,20 +147,33 @@ class Settings:
         self.cache_dir = Path(self.cache_dir).expanduser().resolve()
 
     @classmethod
-    def from_toml(cls, toml_path: Path | None = None) -> Settings:
-        """Load unified Settings from .env + iacorrect.toml (if present)."""
+    def from_toml(cls, toml_path: Path | None = None, repo_hint: Path | None = None) -> Settings:
+        """Load unified Settings from .env + iacorrect.toml (if present).
+
+        Toml resolution order (first existing file wins) :
+        1. ``toml_path`` (CLI ``--config``),
+        2. ``IACORRECT_CONFIG`` environment variable,
+        3. ``repo_hint/iacorrect.toml`` — the toml living next to the target
+           repository (CLI ``--repo``) : this is what makes ``iacorrect
+           search --repo /path/to/other-repo`` honour that repo's config
+           (embeddings GPU, projects, …) instead of silently falling back to
+           CWD defaults,
+        4. ``root/iacorrect.toml`` (CWD or ``IACORRECT_ROOT``).
+        """
         root = _default_project_root()
-        load_dotenv(root / ".env")
-        candidate = toml_path or (
-            Path(os.getenv("IACORRECT_CONFIG"))
-            if os.getenv("IACORRECT_CONFIG")
-            else root / "iacorrect.toml"
-        )
+        load_dotenv((repo_hint if repo_hint is not None else root) / ".env")
+        candidate = toml_path
+        if candidate is None and os.getenv("IACORRECT_CONFIG"):
+            candidate = Path(os.getenv("IACORRECT_CONFIG"))
+        if candidate is None and repo_hint is not None:
+            candidate = repo_hint / "iacorrect.toml"
+        if candidate is None:
+            candidate = root / "iacorrect.toml"
         if candidate.is_file():
             ws = WorkspaceConfig.from_toml(candidate)
             if len(ws.projects) == 1:
                 only_proj = next(iter(ws.projects.values()))
-                if only_proj.path.resolve() == root.resolve():
+                if only_proj.path.resolve() == ws.root_dir.resolve():
                     return ws.settings_for_project(only_proj.name)
             return cls(
                 project_root=ws.root_dir,

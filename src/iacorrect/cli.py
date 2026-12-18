@@ -332,12 +332,21 @@ def _validate_target_paths(args: argparse.Namespace) -> None:
             )
 
 
-def _load_workspace(config_path: Path | None, need_ws: bool) -> WorkspaceConfig | None:
+def _load_workspace(
+    config_path: Path | None, need_ws: bool, repo: Path | None = None
+) -> WorkspaceConfig | None:
     if config_path is not None:
         return WorkspaceConfig.from_toml(config_path)
-    default_toml = Path.cwd() / "iacorrect.toml"
-    if need_ws and default_toml.is_file():
-        return WorkspaceConfig.from_toml(default_toml)
+    # Le toml vivant à côté du dépôt cible (--repo) prime sur celui du CWD :
+    # permet de cibler un autre projet sans restart ni flag --config.
+    candidates: list[Path] = []
+    if repo is not None:
+        candidates.append(repo / "iacorrect.toml")
+    candidates.append(Path.cwd() / "iacorrect.toml")
+    if need_ws:
+        for toml in candidates:
+            if toml.is_file():
+                return WorkspaceConfig.from_toml(toml)
     return None
 
 
@@ -358,7 +367,9 @@ def _resolve_settings(
                 "  Vérifiez [projects.*] dans iacorrect.toml (ou utilisez --all)."
             ) from None
     else:
-        settings = Settings.from_toml()
+        # repo_hint : un iacorrect.toml à côté du dépôt cible (--repo) est
+        # chargé même quand le CWD pointe ailleurs (plugin OpenCode, CI…).
+        settings = Settings.from_toml(repo_hint=repo)
     if repo is not None:
         settings.repo_dir = repo.expanduser().resolve()
     if db is not None:
@@ -748,7 +759,9 @@ def main() -> None:
         _validate_target_paths(args)
         if args.command in ("index", "stats", "search", "analyze", "query"):
             need_ws = bool(args.project or args.all_projects or args.with_deps)
-            ws = _load_workspace(args.config, need_ws=need_ws)
+            ws = _load_workspace(
+                args.config, need_ws=need_ws, repo=getattr(args, "repo", None)
+            )
         else:
             ws = None
         _dispatch(parser, args, ws)

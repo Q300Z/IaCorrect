@@ -109,6 +109,14 @@ Variables principales dans `.env` (centralisables aussi dans `iacorrect.toml` vi
 - `EMBEDDING_URL=http://localhost:8090/v1` : **optionnel** — active un serveur d'embeddings OpenAI-compatible (GPU) à la place de `fastembed` CPU. surchargeable par `--embedding-url` (CLI) ; équivalent toml : `[embeddings].base_url` (priorité toml > env, comme pour `LLM_BASE_URL`). Voir « Serveur d'embeddings GPU » ci-dessous.
 - `SUMMARY_LLM_BASE_URL` / `SUMMARY_LLM_MODEL` / `SUMMARY_WORKERS` : modèle léger et nombre de workers parallèles pour `index --summarize`
 - `IACORRECT_CONFIG=./iacorrect.toml` (pour le mode multi-projets)
+- **Ordre de résolution de `iacorrect.toml`** (premier fichier existant gagne) :
+  `--config` (CLI) > `IACORRECT_CONFIG` (env) > `iacorrect.toml` à côté du dépôt
+  cible (`--repo`) > `iacorrect.toml` du répertoire courant / `IACORRECT_ROOT`.
+  La résolution par rapport à `--repo` permet de cibler un autre projet
+  (`iacorrect search --repo /chemin/autre-repo`) sans rechargement de config ni
+  flag `--config` : le dépôt cible apporte sa propre configuration (embeddings
+  GPU, projets…). C'est le comportement attendu quand un outil externe
+  (plugin OpenCode, CI) lance la CLI hors du dépôt analysé.
 - `IACORRECT_ROOT` : racine du projet pour la recherche automatique de `.env` et `iacorrect.toml` (par défaut le répertoire courant `.`). Le plugin OpenCode (`iacorrect_*`) l'honore aussi comme racine explicite de secours lorsque le contexte de session est absent (usage headless / Code Mode)
 - `IACORRECT_REPO_DIR` et `IACORRECT_DB_PATH` (surcharges utiles en projet unique ; par défaut le répertoire courant `.` et `.iacorrect/index.db`). **Priorité pour `IACORRECT_DB_PATH`** : option `--db` (CLI) > variable d'environnement > `db_path` des `[projects.*]` dans `iacorrect.toml` > défaut `.iacorrect/index.db`. La variable d'environnement **écrase** donc `db_path` du toml (pratique pour CI/automatisation) ; en mode multi-projet (`--all` / `--with-deps`) elle est ignorée avec un avertissement explicite, une seule variable ne pouvant pas désigner plusieurs index.
 - `IACORRECT_CACHE_DIR` (par défaut `~/.cache/iacorrect/fastembed` afin de ne pas polluer le dépôt analysé)
