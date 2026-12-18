@@ -86,7 +86,7 @@ item**). Avancement :
   et propagé aux 8 appelants ; régression dans `test_config_resolution.py`.
   12 tests (`tests/test_config_show.py`, hermétiques) + 1 régression. Docs :
   USAGE, CONFIGURATION, README.
-- **P2-9 ✅** (commit signé, hash backfillé au commit suivant) — plugin
+- **P2-9 ✅** `3a5451d` — plugin
   OpenCode robuste (incident GoodFood), 7 correctifs dans
   `integrations/opencode/.opencode/` :
   1. bootstrap sans-déps : index dans `<repo_path>/.iacorrect/` (plus jamais
@@ -104,9 +104,22 @@ item**). Avancement :
   Resync copie globale `setup_integrations.sh --opencode-only` (note.md intact,
   drift `--check` OK) ; `check_integrations.sh` 4/4. Aucun test JS dans le
   dépôt (validation = smoke runner du script de check).
-- **Prochain** : P2-10 (spec d'arguments partagée), D-11 (E2E OpenCode automatisé).
-- État : **336/336 tests** (skipped=1), ruff OK, intégrations 4/4. Commits
-  P0-1→P2-9 **non poussés** (push sur demande utilisateur).
+- **P2-10 ✅** (commit signé, hash backfillé au commit suivant) — spec
+  d'arguments partagée `integrations/opencode/.opencode/tool-spec.json`
+  (source de vérité unique des 6 outils) :
+  1. plugin : schémas d'input + clés acceptées (`rejectUnknownKeys`) générés
+     via `buildInputSchema`/`acceptedKeys` depuis la spec (aucune liste
+     dupliquée dans `iacorrect.ts`) ;
+  2. CLI : `build_parser()` extrait de `main()` dans `cli.py` (construction
+     pure, sans effet de bord) → introspectable par les tests ;
+  3. `tests/test_tool_spec.py` (10 tests) : structure de la spec, cohérence
+     flags/positionnels/required ↔ argparse, outils + paramètres documentés
+     dans `references/parameters.md`, plugin consomme bien la spec ;
+  4. hook CI : `scripts/check_integrations.sh` gagne une étape 5 (éxécution de
+     `test_tool_spec.py`), en-tête renumérotée 5 étapes.
+- **Prochain** : D-11 (E2E OpenCode automatisé via `opencode run`).
+- État : **346/346 tests** (skipped=1), ruff OK, intégrations 5/5. Commits
+  P0-1→P2-10 **non poussés** (push sur demande utilisateur).
 
 ## Décisions prises & contraintes
 

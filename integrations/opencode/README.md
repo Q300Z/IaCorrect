@@ -5,6 +5,7 @@ Portable OpenCode plugin, slash commands, and skill for [`iacorrect`](https://gi
 ## Contents
 
 - `.opencode/plugins/iacorrect.ts` — OpenCode v2 plugin (`@opencode/plugin`) : enregistre les 6 outils `iacorrect_bootstrap`, `iacorrect_search`, `iacorrect_analyze`, `iacorrect_index`, `iacorrect_stats` et `iacorrect_query`, et injecte automatiquement les règles IaCorrect « Auto-Bootstrap & Search First » dans les agents OpenCode.
+- `.opencode/tool-spec.json` — **Single source of truth** for the 6 tools' arguments (P2-10) : the plugin builds every input schema and allowed-key list from this file; `tests/test_tool_spec.py` (run by `scripts/check_integrations.sh`, step 5) verifies it stays consistent with the CLI parser (`iacorrect.cli.build_parser`) and `references/parameters.md`.
 - `.opencode/lib/iacorrect-runner.ts` — Shared CLI binary and workspace scope resolver (Windows : `.venv/Scripts/iacorrect.exe`).
 - `.opencode/commands/iacorrect-search.md` — `/iacorrect-search` command.
 - `.opencode/commands/iacorrect-analyze.md` — `/iacorrect-analyze` command.

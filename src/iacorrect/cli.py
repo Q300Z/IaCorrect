@@ -1102,15 +1102,10 @@ def _cmd_doctor(args: argparse.Namespace, ws: WorkspaceConfig | None) -> None:
         sys.exit(1)
 
 
-def main() -> None:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(levelname)s %(name)s: %(message)s",
-        stream=sys.stderr,
-    )
-    _install_signal_handlers()
-    _force_utf8_stdio()
-
+def build_parser() -> argparse.ArgumentParser:
+    """Parser argparse complet — extrait de `main()` pour inspection par les
+    tests (spec d'arguments partagée, P2-10 : `tests/test_tool_spec.py`).
+    Aucun effet de bord : construction pure."""
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument(
         "--config", type=Path, default=None, help="Path to iacorrect.toml (ex. : ./iacorrect.toml)"
@@ -1369,6 +1364,19 @@ def main() -> None:
     )
     p_comp.add_argument("shell", choices=SHELLS, help="Target shell")
 
+    return parser
+
+
+def main() -> None:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(levelname)s %(name)s: %(message)s",
+        stream=sys.stderr,
+    )
+    _install_signal_handlers()
+    _force_utf8_stdio()
+
+    parser = build_parser()
     args = parser.parse_args()
 
     try:

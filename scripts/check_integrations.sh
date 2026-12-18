@@ -4,6 +4,7 @@
 #   2. Plugin OpenCode : syntaxe TypeScript + smoke fonctionnel du runner
 #   3. Validation stricte du plugin Antigravity (agy, si présent)
 #   4. Dérive de la schema-map vs l'index réel (.iacorrect/index.db)
+#   5. Spécification d'arguments partagée (tool-spec.json ↔ CLI ↔ docs ↔ plugin)
 # Usage: scripts/check_integrations.sh
 set -uo pipefail
 
@@ -16,7 +17,7 @@ ok()   { printf '  OK   %s\n' "$1"; }
 ko()   { printf '  KO   %s\n' "$1" >&2; FAIL=1; }
 
 # --- 1. Syntaxe bash --------------------------------------------------------
-step "1/4 Syntaxe bash (scripts + hooks)"
+step "1/5 Syntaxe bash (scripts + hooks)"
 while IFS= read -r -d '' f; do
   if bash -n "$f" 2>/dev/null; then
     ok "${f#"${REPO_ROOT}/"}"
@@ -26,7 +27,7 @@ while IFS= read -r -d '' f; do
 done < <(find "${REPO_ROOT}/integrations" "${REPO_ROOT}/scripts" -name '*.sh' -type f -print0 | sort -z)
 
 # --- 2. Plugin OpenCode (TypeScript) ----------------------------------------
-step "2/4 Plugin OpenCode (TypeScript)"
+step "2/5 Plugin OpenCode (TypeScript)"
 PLUGIN_TS="${REPO_ROOT}/integrations/opencode/.opencode/plugins/iacorrect.ts"
 RUNNER_TS="${REPO_ROOT}/integrations/opencode/.opencode/lib/iacorrect-runner.ts"
 
@@ -71,7 +72,7 @@ else
 fi
 
 # --- 3. Plugin Antigravity (validation stricte) ------------------------------
-step "3/4 Plugin Antigravity (validation stricte)"
+step "3/5 Plugin Antigravity (validation stricte)"
 if command -v agy >/dev/null 2>&1; then
   if agy plugin validate --strict "${REPO_ROOT}/integrations/antigravity/iacorrect" >/dev/null 2>&1; then
     ok "agy plugin validate --strict"
@@ -84,7 +85,7 @@ else
 fi
 
 # --- 4. Dérive schema-map vs index réel --------------------------------------
-step "4/4 Dérive schema-map vs index réel"
+step "4/5 Dérive schema-map vs index réel"
 DB_PATH="${REPO_ROOT}/.iacorrect/index.db"
 if [[ ! -f "${DB_PATH}" ]]; then
   echo "  SKIP index absent (${DB_PATH})"
@@ -126,6 +127,19 @@ PYEOF
   else
     ko "contrôle de dérive schema-map"
   fi
+fi
+
+# --- 5. Spécification d'arguments partagée (P2-10) ----------------------------
+step "5/5 Spécification d'arguments (tool-spec.json ↔ CLI ↔ docs ↔ plugin)"
+if [[ -x "${REPO_ROOT}/.venv/bin/python" ]]; then
+  if "${REPO_ROOT}/.venv/bin/python" -m unittest discover -s "${REPO_ROOT}/tests" -p "test_tool_spec.py" >/dev/null 2>&1; then
+    ok "tests/test_tool_spec.py (10 tests)"
+  else
+    ko "tests/test_tool_spec.py"
+    "${REPO_ROOT}/.venv/bin/python" -m unittest discover -s "${REPO_ROOT}/tests" -p "test_tool_spec.py" 2>&1 | tail -8 >&2
+  fi
+else
+  echo "  SKIP .venv absent (spec d'arguments non vérifiée)"
 fi
 
 # --- Verdict -----------------------------------------------------------------

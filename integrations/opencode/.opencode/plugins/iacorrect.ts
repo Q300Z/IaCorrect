@@ -2,7 +2,74 @@ import { Plugin } from "@opencode/plugin";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { defaultScopeArgs, missingIndexHint, runIaCorrect } from "../lib/iacorrect-runner.js";
+
+/**
+ * P2-10 : `../tool-spec.json` est la source de vérité unique des arguments des
+ * outils — schémas d'input ET listes de clés acceptées (rejectUnknownKeys) sont
+ * générés depuis ce fichier, jamais dupliqués dans le code. La même spec est
+ * vérifiée contre le parser CLI et `references/parameters.md` par
+ * `tests/test_tool_spec.py` (exécuté par `scripts/check_integrations.sh`).
+ */
+interface ToolParamSpec {
+  type: string;
+  description?: string;
+  required?: boolean;
+  enum?: string[];
+  minLength?: number;
+  minimum?: number;
+  maximum?: number;
+  items?: Record<string, unknown>;
+  /** Flag CLI émis pour ce paramètre (absent pour les paramètres sans équivalent CLI direct). */
+  flag?: string;
+  /** Vrai si le paramètre est un argument positionnel du CLI. */
+  positional?: boolean;
+}
+
+interface ToolSpec {
+  name: string;
+  cli_command: string;
+  description: string;
+  params: Record<string, ToolParamSpec>;
+}
+
+const TOOL_SPEC_PATH = path.join(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "tool-spec.json",
+);
+
+const TOOL_SPECS: ToolSpec[] = (
+  JSON.parse(readFileSync(TOOL_SPEC_PATH, "utf-8")) as { version: number; tools: ToolSpec[] }
+).tools;
+
+const SPECS_BY_NAME = new Map(TOOL_SPECS.map((spec) => [spec.name, spec]));
+
+/** Construit le schéma JSON d'input OpenCode depuis la spec (clé → contrainte). */
+function buildInputSchema(spec: ToolSpec): Record<string, unknown> {
+  const properties: Record<string, unknown> = {};
+  const required: string[] = [];
+  for (const [name, param] of Object.entries(spec.params)) {
+    const prop: Record<string, unknown> = { type: param.type };
+    if (param.description) prop.description = param.description;
+    if (param.enum) prop.enum = param.enum;
+    if (param.minLength !== undefined) prop.minLength = param.minLength;
+    if (param.minimum !== undefined) prop.minimum = param.minimum;
+    if (param.maximum !== undefined) prop.maximum = param.maximum;
+    if (param.items) prop.items = param.items;
+    properties[name] = prop;
+    if (param.required) required.push(name);
+  }
+  // Schéma volontairement OUVERT (cf. rejectUnknownKeys) : les clés inconnues
+  // survivent aux couches OpenCode pour atteindre le garde explicit.
+  return { type: "object", properties, required };
+}
+
+/** Clés acceptées par un outil, dérivées de la spec. */
+function acceptedKeys(spec: ToolSpec): string[] {
+  return Object.keys(spec.params);
+}
 
 const IACORRECT_RULES = [
   "# IaCorrect Workspace Rules",
@@ -157,34 +224,14 @@ export default Plugin.define({
     // `rejectUnknownKeys` above. Closing them makes the runtime strip unknown
     // keys silently instead of surfacing them here.
     ctx.tool.transform((editor) => {
+      const bootstrapSpec = SPECS_BY_NAME.get("iacorrect_bootstrap")!;
       editor.add({
-        name: "iacorrect_bootstrap",
-        description:
-          "Automatically configure and initialize IaCorrect on any greenfield or legacy (Git/SVN/plain) project without manual user setup.",
-        input: {
-          type: "object",
-          properties: {
-            repo_path: { type: "string", description: "Repository path (default '.')" },
-            project_name: { type: "string", description: "Optional project name" },
-            deps: {
-              type: "array",
-              items: {
-                type: "object",
-                properties: { name: { type: "string" }, path: { type: "string" } },
-                required: ["name", "path"],
-              },
-              description: "Optional linked dependency projects (e.g. common-lib or backend)",
-            },
-          },
-          required: [],
-        },
+        name: bootstrapSpec.name,
+        description: bootstrapSpec.description,
+        input: buildInputSchema(bootstrapSpec),
         async execute(input, context) {
           const args = input as AnyArgs;
-          const rejected = rejectUnknownKeys(args, "bootstrap", [
-            "repo_path",
-            "project_name",
-            "deps",
-          ]);
+          const rejected = rejectUnknownKeys(args, "bootstrap", acceptedKeys(bootstrapSpec));
           if (rejected) return { content: rejected };
           const root = resolveRoot(context);
           const repoPath = (args.repo_path as string | undefined) ?? ".";
@@ -253,51 +300,14 @@ export default Plugin.define({
         },
       });
 
+      const searchSpec = SPECS_BY_NAME.get("iacorrect_search")!;
       editor.add({
-        name: "iacorrect_search",
-        description:
-          "Run IaCorrect hybrid code search (FTS5 + sqlite-vec + type/co-change graph) to locate relevant files and symbols.",
-        input: {
-          type: "object",
-          properties: {
-            query: { type: "string", minLength: 1, description: "Natural language or symbol search query" },
-            project: { type: "string", description: "Project name from iacorrect.toml" },
-            mode: { type: "string", enum: ["fts", "vector", "hybrid_rrf", "hybrid_graph", "intent"] },
-            top: { type: "integer", minimum: 1, maximum: 50 },
-            with_deps: { type: "boolean" },
-            include_tests: { type: "boolean" },
-            min_sim: {
-              type: "number",
-              minimum: 0,
-              maximum: 1,
-              description:
-                "Drop hits without lexical (FTS) evidence whose vector similarity is below this threshold (e.g. 0.45) to avoid false positives on out-of-scope queries",
-            },
-            repo: { type: "string", description: "Repository path override (--repo; relative paths resolve against the project root)" },
-            db: { type: "string", description: "SQLite index path override (--db; relative paths resolve against the project root)" },
-            scope: {
-              type: "array",
-              items: { type: "string", minLength: 1 },
-              description:
-                "Folder prefixes to hard-restrict results to (e.g. [\"src/main/java\", \"src/test\"]); falls back to the global index automatically when fewer than 3 results match the scope",
-            },
-          },
-          required: ["query"],
-        },
+        name: searchSpec.name,
+        description: searchSpec.description,
+        input: buildInputSchema(searchSpec),
         async execute(input, context) {
           const args = input as AnyArgs;
-          const rejected = rejectUnknownKeys(args, "search", [
-            "query",
-            "project",
-            "mode",
-            "top",
-            "with_deps",
-            "include_tests",
-            "min_sim",
-            "repo",
-            "db",
-            "scope",
-          ]);
+          const rejected = rejectUnknownKeys(args, "search", acceptedKeys(searchSpec));
           if (rejected) return { content: rejected };
           const root = resolveRoot(context);
           if (!args.repo && !args.db) {
@@ -324,25 +334,14 @@ export default Plugin.define({
         },
       });
 
+      const analyzeSpec = SPECS_BY_NAME.get("iacorrect_analyze")!;
       editor.add({
-        name: "iacorrect_analyze",
-        description:
-          "Analyze a bug ticket or architecture question end-to-end using IaCorrect 2-pass retrieval and bounded LLM tools.",
-        input: {
-          type: "object",
-          properties: {
-            issue: { type: "string", minLength: 1, description: "Bug ticket or architecture question" },
-            project: { type: "string", description: "Project name from iacorrect.toml" },
-            top: { type: "integer", minimum: 1, maximum: 30 },
-            with_deps: { type: "boolean" },
-            repo: { type: "string", description: "Repository path override (--repo; relative paths resolve against the project root)" },
-            db: { type: "string", description: "SQLite index path override (--db; relative paths resolve against the project root)" },
-          },
-          required: ["issue"],
-        },
+        name: analyzeSpec.name,
+        description: analyzeSpec.description,
+        input: buildInputSchema(analyzeSpec),
         async execute(input, context) {
           const args = input as AnyArgs;
-          const rejected = rejectUnknownKeys(args, "analyze", ["issue", "project", "top", "with_deps", "repo", "db"]);
+          const rejected = rejectUnknownKeys(args, "analyze", acceptedKeys(analyzeSpec));
           if (rejected) return { content: rejected };
           const root = resolveRoot(context);
           if (!args.repo && !args.db) {
@@ -358,49 +357,14 @@ export default Plugin.define({
         },
       });
 
+      const indexSpec = SPECS_BY_NAME.get("iacorrect_index")!;
       editor.add({
-        name: "iacorrect_index",
-        description:
-          "Build or incrementally update the IaCorrect SQLite index (Git, SVN, or plain directory).",
-        input: {
-          type: "object",
-          properties: {
-            project: { type: "string", description: "Project name from iacorrect.toml" },
-            all: { type: "boolean" },
-            with_deps: { type: "boolean" },
-            full: { type: "boolean" },
-            summarize: { type: "boolean" },
-            max_summaries: { type: "integer", minimum: 1, maximum: 500 },
-            generate_commit_messages: {
-              type: "boolean",
-              description:
-                "LLM-draft subjects for commits whose VCS message is empty (from indexed file context only; stored with source='llm')",
-            },
-            max_commit_messages: {
-              type: "integer",
-              minimum: 0,
-              maximum: 100000,
-              description: "Cap on drafted empty-message commits (0 = all; default 100)",
-            },
-            repo: { type: "string", description: "Repository path override (--repo; relative paths resolve against the project root)" },
-            db: { type: "string", description: "SQLite index path override (--db; relative paths resolve against the project root)" },
-          },
-          required: [],
-        },
+        name: indexSpec.name,
+        description: indexSpec.description,
+        input: buildInputSchema(indexSpec),
         async execute(input, context) {
           const args = input as AnyArgs;
-          const rejected = rejectUnknownKeys(args, "index", [
-            "project",
-            "all",
-            "with_deps",
-            "full",
-            "summarize",
-            "max_summaries",
-            "generate_commit_messages",
-            "max_commit_messages",
-            "repo",
-            "db",
-          ]);
+          const rejected = rejectUnknownKeys(args, "index", acceptedKeys(indexSpec));
           if (rejected) return { content: rejected };
           const root = resolveRoot(context);
           const cmd = ["index", ...(args.repo || args.db ? [] : defaultScopeArgs(root, args.project as string | undefined))];
@@ -422,29 +386,14 @@ export default Plugin.define({
         },
       });
 
+      const querySpec = SPECS_BY_NAME.get("iacorrect_query")!;
       editor.add({
-        name: "iacorrect_query",
-        description:
-          "Run a read-only SQL query against the IaCorrect index for structural/enumeration questions (e.g. fields of a type, classes extending X, schema exploration via PRAGMA table_info). For locating patterns prefer iacorrect_search.",
-        input: {
-          type: "object",
-          properties: {
-            sql: {
-              type: "string",
-              minLength: 1,
-              description: "Read-only SQL statement (SELECT/WITH/PRAGMA/EXPLAIN only)",
-            },
-            project: { type: "string", description: "Project name from iacorrect.toml" },
-            json: { type: "boolean", description: "Return {columns, rows, truncated} as JSON" },
-            max_rows: { type: "integer", minimum: 0, description: "Max rows to display (0 = unlimited, default 100)" },
-            repo: { type: "string", description: "Repository path override (--repo; relative paths resolve against the project root)" },
-            db: { type: "string", description: "SQLite index path override (--db; relative paths resolve against the project root)" },
-          },
-          required: ["sql"],
-        },
+        name: querySpec.name,
+        description: querySpec.description,
+        input: buildInputSchema(querySpec),
         async execute(input, context) {
           const args = input as AnyArgs;
-          const rejected = rejectUnknownKeys(args, "query", ["sql", "project", "json", "max_rows", "repo", "db"]);
+          const rejected = rejectUnknownKeys(args, "query", acceptedKeys(querySpec));
           if (rejected) return { content: rejected };
           const root = resolveRoot(context);
           if (!args.repo && !args.db) {
@@ -461,21 +410,14 @@ export default Plugin.define({
         },
       });
 
+      const statsSpec = SPECS_BY_NAME.get("iacorrect_stats")!;
       editor.add({
-        name: "iacorrect_stats",
-        description: "Inspect IaCorrect SQLite index statistics.",
-        input: {
-          type: "object",
-          properties: {
-            project: { type: "string", description: "Project name from iacorrect.toml" },
-            repo: { type: "string", description: "Repository path override (--repo; relative paths resolve against the project root)" },
-            db: { type: "string", description: "SQLite index path override (--db; relative paths resolve against the project root)" },
-          },
-          required: [],
-        },
+        name: statsSpec.name,
+        description: statsSpec.description,
+        input: buildInputSchema(statsSpec),
         async execute(input, context) {
           const args = input as AnyArgs;
-          const rejected = rejectUnknownKeys(args, "stats", ["project", "repo", "db"]);
+          const rejected = rejectUnknownKeys(args, "stats", acceptedKeys(statsSpec));
           if (rejected) return { content: rejected };
           const root = resolveRoot(context);
           if (!args.repo && !args.db) {
