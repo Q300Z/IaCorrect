@@ -222,14 +222,12 @@ Lancer : `uv run --with pytest -- pytest -q` ; lint : `.venv/bin/ruff check src 
 
 ## Prochaines étapes
 
-- [ ] **Chantier « embeddings GPU »** (en cours, 2026-12-18) : code + tests
-  (`tests/test_remote_embedder.py`, 16 tests) + docs (README/USAGE/CONFIG/SCHEMA)
-  + intégrations OpenCode (parameters.md, schema-map.md, README env) faits ;
-  resync `~/.config/opencode` et `~/.gemini/config/plugins/iacorrect` faits ;
-  `setup_integrations.sh` + `check_integrations.sh --check` OK. Baseline CPU
-  complète relancée avec le code final puis **arrêtée à la demande de
-  l'utilisateur** (~2,4–2,5 sym/s confirmés) ; comparatif GPU/CPU ≈ 5–6× retenu
-  dans la doc. Reste : commit GPG signé + push.
+- [x] **Chantier « embeddings GPU »** livré (`f3d39e4`, poussé, signé) :
+  `RemoteEmbedder` + `make_embedder`, `EMBEDDING_URL` / `[embeddings].base_url`
+  (toml > env, comme `LLM_BASE_URL`) / `--embedding-url` (CLI), identité
+  `remote:<url>` + garde query-time. 205/205 tests, ruff OK, docs + intégrations
+  resync, setup/check intégrations OK. Comparatif GPU/CPU ≈ 5× retenu dans la doc
+  (baseline CPU complète arrêtée à la demande de l'utilisateur, ~2,4 sym/s confirmés).
 - [x] Chantier « messages de commit LLM » (v6) livré, testé live, poussé (`f4eab95`).
 - [x] Chantier « support Rust » livré (`7d6895e`, poussé) : extracteur
   `rust_extractor.py` (grammaire `tree-sitter-rust` réutilisée), intégrations
