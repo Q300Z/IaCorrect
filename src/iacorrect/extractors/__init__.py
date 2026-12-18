@@ -18,6 +18,7 @@ from iacorrect.extractors.base import (
     sha256_text,
 )
 from iacorrect.extractors.csharp_extractor import CSharpExtractor
+from iacorrect.extractors.elixir_extractor import ElixirExtractor
 from iacorrect.extractors.go_extractor import GoExtractor
 from iacorrect.extractors.html_extractor import HtmlExtractor
 from iacorrect.extractors.java_extractor import JavaExtractor
@@ -46,6 +47,7 @@ _EXTRACTORS: tuple[FileExtractor, ...] = (
     RustExtractor(),
     GoExtractor(),
     CSharpExtractor(),
+    ElixirExtractor(),
     MarkdownExtractor(),
     PropertiesExtractor(),
     TextConfigExtractor(),

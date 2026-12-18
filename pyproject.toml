@@ -18,6 +18,7 @@ dependencies = [
     "tree-sitter-markdown>=0.5.0",
     "tree-sitter-go>=0.23.0",
     "tree-sitter-c-sharp>=0.23.0",
+    "tree-sitter-elixir>=0.3.0",
 ]
 
 [project.scripts]

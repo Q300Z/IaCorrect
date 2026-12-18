@@ -14,6 +14,7 @@ from iacorrect.extractors import (
     supported_extensions,
 )
 from iacorrect.extractors.csharp_extractor import CSharpExtractor
+from iacorrect.extractors.elixir_extractor import ElixirExtractor
 from iacorrect.extractors.go_extractor import GoExtractor
 from iacorrect.extractors.html_extractor import HtmlExtractor
 from iacorrect.extractors.java_extractor import JavaExtractor
@@ -1335,6 +1336,165 @@ class Wrap<T>
         ]:
             ext = CSharpExtractor().extract(f"src/{name}.cs", code, sha256_text(code))
             self.assertEqual(ext.language, "csharp")
+
+
+class TestElixirExtractor(unittest.TestCase):
+    EX_FIXTURE = """defmodule Acme.Auth.Token do
+  @moduledoc \"\"\"
+  Token service documentation.
+  \"\"\"
+
+  use GenServer
+  alias Acme.Auth.Clock
+  import Kernel, only: [min: 2]
+
+  @type t :: %__MODULE__{token: binary()}
+
+  @doc \"\"\"
+  Starts the token service.
+  \"\"\"
+  @spec start_link(keyword()) :: GenServer.on_start()
+  def start_link(opts) do
+    GenServer.start_link(__MODULE__, opts)
+  end
+
+  @doc "Validates a token."
+  def validate(token) when is_binary(token) do
+    case Clock.now() do
+      nil -> raise ArgumentError, "token not found or expired"
+      _ -> :ok
+    end
+  end
+
+  defp double(x), do: x * 2
+
+  defstruct [:token, :expires_at]
+end
+
+defmodule Acme.Auth do
+  defmodule Inner do
+    def go, do: :ok
+  end
+
+  def route do
+    get("/api/v1/token")
+  end
+end
+"""
+
+    def test_symbols_relations_and_skeleton(self) -> None:
+        code = self.EX_FIXTURE
+        ext = ElixirExtractor().extract("lib/acme/auth/token.ex", code, sha256_text(code))
+        self.assertEqual(ext.language, "elixir")
+        self.assertEqual(ext.file_role, "code")
+        # First top-level module wins as package_name (dotted path).
+        self.assertEqual(ext.package_name, "Acme.Auth.Token")
+        # alias/import/require feed imports; `use` is a behaviour, not an import.
+        self.assertEqual(ext.imports, ["Acme.Auth.Clock", "Kernel"])
+
+        by_name = {s.name: s for s in ext.symbols if s.symbol_type != "method_chunk"}
+        self.assertEqual(by_name["Token"].symbol_type, "ex_module")
+        self.assertEqual(by_name["Auth"].symbol_type, "ex_module")
+        self.assertEqual(by_name["Inner"].symbol_type, "ex_module")
+        self.assertEqual(by_name["start_link"].symbol_type, "ex_function")
+        self.assertEqual(by_name["validate"].symbol_type, "ex_function")
+        self.assertEqual(by_name["double"].symbol_type, "ex_function")
+        self.assertEqual(by_name["go"].symbol_type, "ex_function")
+        self.assertEqual(by_name["route"].symbol_type, "ex_function")
+        # Module docs come from @moduledoc; function docs from @doc.
+        self.assertIn("Token service documentation.", by_name["Token"].doc)
+        self.assertIn("Starts the token service.", by_name["start_link"].doc)
+        self.assertEqual(by_name["validate"].doc, "Validates a token.")
+        # Nested module: dotted ancestor path, outermost package.
+        self.assertEqual(by_name["Inner"].parent_name, "Acme.Auth")
+        self.assertEqual(by_name["go"].parent_name, "Acme.Auth.Inner")
+
+        rel_set = {(r.source_class, r.relation, r.target_type) for r in ext.relations}
+        # `use` is the closest relation Elixir offers (no inheritance syntax).
+        self.assertIn(("Acme.Auth.Token", "uses_type", "GenServer"), rel_set)
+        # Qualified calls with an uppercase module segment (bounded heuristic).
+        self.assertIn(("Acme.Auth.Token", "calls", "GenServer"), rel_set)
+        self.assertIn(("Acme.Auth.Token", "calls", "Clock"), rel_set)
+        # Bare local calls stay out.
+        self.assertNotIn(("Acme.Auth", "calls", "get"), rel_set)
+
+        skeleton = ext.class_skeleton
+        self.assertIn("defmodule Acme.Auth.Token do", skeleton)
+        self.assertIn("  def start_link(opts) do", skeleton)
+        self.assertIn("  def validate(token) when is_binary(token) do", skeleton)
+        self.assertIn("  defp double(x), do: x * 2", skeleton)
+        self.assertIn("  defstruct [:token, :expires_at]", skeleton)
+        self.assertIn("    def go, do: :ok", skeleton)
+        self.assertIn("  def route do", skeleton)
+
+    def test_ui_strings_classification(self) -> None:
+        ext = ElixirExtractor().extract(
+            "lib/acme/auth/token.ex", self.EX_FIXTURE, sha256_text(self.EX_FIXTURE)
+        )
+        by_text = {u.text: u for u in ext.ui_strings}
+        self.assertEqual(by_text["token not found or expired"].kind, "error")
+        self.assertEqual(by_text["/api/v1/token"].kind, "route")
+        # key = enclosing module for module-level relations.
+        self.assertEqual(by_text["token not found or expired"].key, "Acme.Auth.Token")
+        self.assertEqual(by_text["/api/v1/token"].key, "Acme.Auth")
+
+    def test_macro_and_defdelegate_are_typed(self) -> None:
+        code = """defmacro unless_present(do: block) do
+  quote do
+    unquote(block)
+  end
+end
+
+defmodule Dele do
+  defdelegate to_json(term), to: Poison
+
+  defguardp positive(x) when x > 0
+end
+"""
+        ext = ElixirExtractor().extract("lib/dele.ex", code, sha256_text(code))
+        by_name = {s.name: s for s in ext.symbols if s.symbol_type != "method_chunk"}
+        self.assertEqual(by_name["unless_present"].symbol_type, "ex_macro")
+        self.assertEqual(by_name["to_json"].symbol_type, "ex_function")
+        self.assertEqual(by_name["positive"].symbol_type, "ex_function")
+
+    def test_method_chunk_for_long_function(self) -> None:
+        body = "\n".join(f"    y{i} = x + {i}" for i in range(200))
+        code = f"""defmodule Big do
+  def huge(x) do
+{body}
+    y199
+  end
+end
+"""
+        ext = ElixirExtractor().extract("lib/big.ex", code, sha256_text(code))
+        chunks = [s for s in ext.symbols if s.symbol_type == "method_chunk"]
+        self.assertTrue(chunks)
+        # First 35 lines are skipped, like the Java/Rust/Go/C# chunking.
+        fn = next(s for s in ext.symbols if s.symbol_type == "ex_function")
+        self.assertGreaterEqual(chunks[0].start_line, fn.start_line + 35)
+        for ch in chunks:
+            self.assertLessEqual(ch.start_line, ch.end_line)
+            self.assertGreaterEqual(len(ch.body_preview), 1)
+
+    def test_elixir_registered_in_registry(self) -> None:
+        self.assertIn(".ex", supported_extensions())
+        self.assertIn(".exs", supported_extensions())
+        self.assertEqual(classify_file_role("lib/acme/auth/token.ex"), "code")
+        self.assertEqual(classify_file_role("mix.exs"), "code")
+        self.assertEqual(classify_file_role("test/acme/auth/token_test.exs"), "test")
+        from iacorrect.extractors import _EXTRACTORS
+
+        self.assertIn("ElixirExtractor", {type(e).__name__ for e in _EXTRACTORS})
+
+    def test_broken_and_empty_files_do_not_raise(self) -> None:
+        for name, code in [
+            ("empty", ""),
+            ("broken", "defmodule Foo do\n  def ("),
+            ("trunc", "defmodule"),
+            ("noparens", "def run do"),
+        ]:
+            ext = ElixirExtractor().extract(f"lib/{name}.ex", code, sha256_text(code))
+            self.assertEqual(ext.language, "elixir")
 
 
 if __name__ == "__main__":

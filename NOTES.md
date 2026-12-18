@@ -10,8 +10,8 @@ Améliorer iacorrect (indexation, recherche, qualité) à partir des REX réels
 intégrations OpenCode/Antigravity synchronisés.
 
 **État : chantier « 5 langages supplémentaires » en cours** (voir
-« Prochaines étapes ») : Go livré (extracteur + tests + docs, commit en cours
-de signature), puis C#, Elixir, C++, Prisma. **211/211 tests**, ruff OK.
+« Prochaines étapes ») : Go, C# et Elixir livrés (extracteur + tests + docs,
+signés + poussés), puis C++ et Prisma. **223/223 tests**, ruff OK.
 Chantiers précédents livrés : embeddings GPU (`f3d39e4`, `8f7131a`),
 support Rust (`7d6895e`), migration tree-sitter généralisée (`7d6895e..f4b032f`).
 
@@ -104,6 +104,9 @@ support Rust (`7d6895e`), migration tree-sitter généralisée (`7d6895e..f4b032
   `test_system_and_process_memory_readers` : causes racine trouvées, à
   confirmer sur le bureau Windows ; retirer cette note si confirmé.
 - `repos/IaCorrect` (copie bureau) supprimée ; archive `repos/IaCorrect.7z`.
+- `search` parse `--embedding-url`/`--embedding-model` (args communs) mais ne
+  les applique pas aux settings (seuls `index`/`analyze` le font) → utiliser la
+  variable d'env `EMBEDDING_URL` pour search/analyze avec un serveur remote.
 
 ## Fichiers modifiés / clés
 
@@ -152,7 +155,7 @@ support Rust (`7d6895e`), migration tree-sitter généralisée (`7d6895e..f4b032
   `analyzer.py` (CASE d'ordre `rs_function`), `base.py` (`classify_file_role`
   : `.rs` → code), `pyproject.toml` (+`tree-sitter-rust`).
 
-### Tests (189)
+### Tests (223)
 `tests/` — dont `test_commit_message_generation.py` (7), `test_schema_migrations.py`
 (v2→v6), `test_extractor_versions.py`, `test_freshness_gate.py`,
 `test_retrieval_and_security.py` (scope, leave-one-out, `calls`), `test_vcs.py`,
@@ -258,7 +261,26 @@ Lancer : `uv run --with pytest -- pytest -q` ; lint : `.venv/bin/ruff check src 
     = test. 217/217 tests, ruff OK, intégrations 4/4, validé live (index +
     search sur fixture `/tmp/opencode/cs_live`, embeddings GPU `remote:`).
     SCHEMA : 38 valeurs `symbol_type` (+7 `cs_*`). Commit signé + poussé.
-  - En cours : **Elixir** (`tree-sitter-elixir` 0.3.5), puis C++, Prisma.
+  - **Elixir livré** : `elixir_extractor.py` (`tree-sitter-elixir` 0.3.5) :
+    modules avec imbrication (`ex_module`, `parent_name` = chemin pointillé des
+    ancêtres, `package_name` = nom pointillé du premier module top-level),
+    `def`/`defp`/`defdelegate`/`defguard`/`defguardp` → `ex_function`,
+    `defmacro`/`defmacrop` → `ex_macro`, `defstruct` → ligne de squelette
+    seule, `use X` → `uses_type` (pas d'héritage en Elixir), `alias`/`import`/
+    `require` → imports, `@spec`/`@type` ignorés (pas des symboles), docs
+    `@moduledoc`/`@doc` + commentaires `#` adjacents (ligne blanche = rupture,
+    `@spec`/`@type` ne rompent pas la chaîne ; zone de docs de module = run
+    tête du `do_block`), appels bornés `Module.func()` (premier segment
+    alphanumérique majuscule, sans FQN, appels locaux nus ignorés), defs sans
+    args gérés (`def run, do: :ok`), squelettes (` do` sur les defs avec
+    `do_block` direct, one-liners tels quels, cap 4200), `_build`/`deps`
+    exclus. Aval : retriever ×2 + analyzer ×1. `_test.exs` = test, `.ex`/`.exs`
+    = code. 223/223 tests, ruff OK, intégrations 4/4, validé live (index +
+    search sur fixture `/tmp/opencode/ex_live`, embeddings GPU
+    `remote:http://localhost:8090/v1`). SCHEMA : 41 valeurs `symbol_type`
+    (+3 `ex_*`). Commit signé + poussé.
+  - En cours : **C++** (`tree-sitter-cpp` 0.23.4 + `tree-sitter-c` 0.24.2),
+    puis Prisma.
 - [x] **Chantier « embeddings GPU »** livré (`f3d39e4`, poussé, signé) :
   `RemoteEmbedder` + `make_embedder`, `EMBEDDING_URL` / `[embeddings].base_url`
   (toml > env, comme `LLM_BASE_URL`) / `--embedding-url` (CLI), identité

@@ -183,6 +183,7 @@ def classify_file_role(rel_path: str) -> str:
                 ".spec.jsx",
                 ".test.tsx",
                 ".spec.tsx",
+                "_test.exs",
             )
         )
     ):
@@ -211,6 +212,8 @@ def classify_file_role(rel_path: str) -> str:
             ".rs",
             ".go",
             ".cs",
+            ".ex",
+            ".exs",
         )
     ):
         return "code"

@@ -160,6 +160,7 @@ Manuellement, sinon :
   - `rust_extractor.py` : `.rs` (Tree-sitter `tree-sitter-rust` : structs/enums/trats/traits unies, fonctions et signatures de traits, macros `macro_rules!`, `impl Trait for X` → `implements`, supertraits → `extends`, appels associés `Foo::bar()` bornés, doc comments `///`, squelettes, découpage des fonctions longues)
   - `go_extractor.py` : `.go` (Tree-sitter `tree-sitter-go` : structs/interfaces/alias et types définis, fonctions et méthodes avec receiver, interfaces embarquées → `extends` — **pas de `implements`** : les interfaces Go sont implicites, types utilisés (champs, signatures, littéraux composés), appels bornés `Foo.Bar()` en majuscules, doc comments `//` adjacents, `vendor/` exclu, squelettes, découpage des fonctions longues)
   - `csharp_extractor.py` : `.cs` (Tree-sitter `tree-sitter-c-sharp` : classes/interfaces/structs/records/enums, méthodes et constructeurs, `base_list` → `extends`/`implements` via l'heuristique `I`+majuscule, attributs `[Serializable]` → `uses_type`, appels bornés `Foo.Bar()`, doc comments `///`/`//` adjacents, `obj/` exclu, squelettes, découpage des fonctions longues)
+  - `elixir_extractor.py` : `.ex`/`.exs` (Tree-sitter `tree-sitter-elixir` : modules avec imbrication (`parent_name` pointillé), fonctions privé/protectées/déléguées/guards (`ex_function`), macros (`ex_macro`), `use X` → `uses_type` (pas d'héritage en Elixir), `alias`/`import`/`require` → imports, `@moduledoc`/`@doc` + commentaires `#` adjacents, appels bornés `Module.func()`, `_build`/`deps` exclus, squelettes, découpage des fonctions longues)
   - `text_extractors.py` : `.md` (code-fence safe), `.properties` (gestion `:` et `\`) et `TextConfigExtractor` (`.toml` / `.yaml` / `.yml` / `.sh` / `.gradle` / `.kts` / `.txt` / `Makefile` / `GNUmakefile`, rôle `doc`/`config`)
 - **Abstraction VCS** ([src/iacorrect/vcs.py](src/iacorrect/vcs.py)) : support **Git** (`-c core.quotePath=false`, working tree non commité inclus) et **SVN** (`--non-interactive`, `relative-url`, streaming XML `--limit 5000`, purge récursive de dossiers).
 - **Stockage SQLite** ([src/iacorrect/db.py](src/iacorrect/db.py)) : WAL + `busy_timeout=10000`, FTS5 (`fts_symbols`, `fts_files`, `fts_ui` avec découpage acronymes/CamelCase) et tables vectorielles séparées **`vec_symbols`** + **`vec_summaries`** (`sqlite-vec`, cosinus 768 dims).
@@ -195,7 +196,7 @@ Manuellement, sinon :
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 
-# Suite de tests unitaires et E2E (217 tests)
+# Suite de tests unitaires et E2E (223 tests)
 .venv/bin/python -m unittest discover -s tests -v
 ```
 

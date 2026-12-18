@@ -103,7 +103,7 @@ Clés écrites par l'indexeur (fin d'indexation) :
 | `file_path` | TEXT NOT NULL | fichier parent (index `idx_symbols_file`) |
 | `parent_name` | TEXT | classe/élément englobant (ex. classe d'une méthode) |
 | `name` | TEXT NOT NULL | nom du symbole |
-| `symbol_type` | TEXT NOT NULL | `class`, `py_method`, `js_function`, … (38 valeurs, voir [énumérations](#valeurs-énumérées-de-référence)) |
+| `symbol_type` | TEXT NOT NULL | `class`, `py_method`, `js_function`, … (41 valeurs, voir [énumérations](#valeurs-énumérées-de-référence)) |
 | `signature` | TEXT | signature normalisée |
 | `doc` | TEXT | docstring/commentaire associé |
 | `body_preview` | TEXT | extrait du corps (travaux de recherche) |
@@ -263,12 +263,13 @@ existants seraient incompatibles).
 | `doc` | documentation (`.md`, titres de sections) |
 | `config` | fichiers de configuration |
 
-### `symbols.symbol_type` (38 valeurs, selon l'extracteur)
+### `symbols.symbol_type` (41 valeurs, selon l'extracteur)
 
 - **Python** : `py_class`, `py_function`, `py_method`
 - **Rust** : `rs_struct`, `rs_enum`, `rs_trait`, `rs_union`, `rs_function`, `rs_macro`
 - **Go** : `go_struct`, `go_interface`, `go_type`, `go_function`, `method_chunk`
 - **C#** : `cs_class`, `cs_interface`, `cs_struct`, `cs_record`, `cs_enum`, `cs_method`, `cs_constructor`, `method_chunk`
+- **Elixir** : `ex_module`, `ex_function`, `ex_macro`, `method_chunk`
 - **Java** : `class`, `method_chunk`
 - **JavaScript/TypeScript** : `js_class`, `js_function`, `js_export`, `js_default_export`
 - **Vue** : `vue_component`, `vue_slot`
@@ -284,7 +285,7 @@ Notes :
   (lignes de squelette) et, pour leurs types, dans `type_relations` (`uses_type`).
   Pour « lister les champs d'une classe », interrogez `class_skeleton` — pas `symbols`.
 - **Une base ne contient que le sous-ensemble produit par ses propres fichiers** :
-  les 38 valeurs ci-dessus sont l'union de tous les extracteurs ; une base Python/JS
+  les 41 valeurs ci-dessus sont l'union de tous les extracteurs ; une base Python/JS
   n'en contiendra qu'une poignée (vérifié : 7 valeurs distinctes sur l'index d'IaCorrect
   lui-même). Sondez avec `SELECT DISTINCT symbol_type FROM symbols` avant d'écrire
   une requête.
@@ -293,10 +294,10 @@ Notes :
 
 | Valeur | Producteurs typiques |
 | --- | --- |
-| `extends` | Java (`superclass`, interfaces d'une interface), Python (classes de base), Rust (supertraits `trait B: Clone`), Go (interfaces embarquées `type A interface { io.Closer }`), C# (`base_list` non-interface : classe de base, ou interfaces d'une interface — le C# ne distingue pas syntaxiquement classe et interface, d'où l'heuristique `I`+majuscule) |
+| `extends` | Java (`superclass`, interfaces d'une interface), Python (classes de base), Rust (supertraits `trait B: Clone`), Go (interfaces embarquées `type A interface { io.Closer }`), C# (`base_list` non-interface : classe de base, ou interfaces d'une interface — le C# ne distingue pas syntaxiquement classe et interface, d'où l'heuristique `I`+majuscule). **Elixir n'en émet pas** : pas de mot-clé d'héritage (les comportements passent par `use` → `uses_type`) |
 | `implements` | Java (`implements` d'une classe), Rust (`impl Trait for Type`), C# (`base_list` dont l'entrée suit la convention `I`+majuscule — heuristique de nommage Microsoft, sans résolution de types). **Go n'en émet pas** : les interfaces y sont satisfaites implicitement, sans clause syntaxique |
-| `uses_type` | champs Java, annotations/références XML, composants Vue, champs/paramètres/retours Rust, champs Go, paramètres/types de retour et littéraux composés `T{}` ; C# : champs, propriétés, paramètres, types de retour, contraintes de génériques (`where T : IComparable`), types de `base_list`, créations d'objets `new T()` et **attributs** (`[Serializable]` → `uses_type`, extension documentée : Java ignore les annotations) |
-| `calls` | Java : appel statique/de type `Foo.bar()` dans un corps de méthode (heuristique bornée, récepteur identifiant simple en majuscule) ; la cible est résolue en `target_fqn` (import explicite > import statique > même paquet). Rust : appels associés `Foo::bar()` (même heuristique bornée, `Ok`/`Err`/`Some` filtrés) ; **pas de résolution FQN** (`target_fqn` vide), le canal graphe retombe sur le nom simple. Go : appels `Foo.Bar()` (premier segment en majuscule, même heuristique bornée) ; **pas de résolution FQN**, `source_method` = fonction ou méthode enclosing (receiver pour les méthodes). C# : appels `Foo.Bar()` / `Helper<T>.M()` (premier segment en majuscule, même heuristique bornée ; `obj.M()` ignoré) ; **pas de résolution FQN**, `source_method` = méthode/constructeur enclosing |
+| `uses_type` | champs Java, annotations/références XML, composants Vue, champs/paramètres/retours Rust, champs Go, paramètres/types de retour et littéraux composés `T{}` ; C# : champs, propriétés, paramètres, types de retour, contraintes de génériques (`where T : IComparable`), types de `base_list`, créations d'objets `new T()` et **attributs** (`[Serializable]` → `uses_type`, extension documentée : Java ignore les annotations) ; Elixir : `use X` (comportement/mixins — la relation la plus proche de l'héritage qu'offre Elixir) |
+| `calls` | Java : appel statique/de type `Foo.bar()` dans un corps de méthode (heuristique bornée, récepteur identifiant simple en majuscule) ; la cible est résolue en `target_fqn` (import explicite > import statique > même paquet). Rust : appels associés `Foo::bar()` (même heuristique bornée, `Ok`/`Err`/`Some` filtrés) ; **pas de résolution FQN** (`target_fqn` vide), le canal graphe retombe sur le nom simple. Go : appels `Foo.Bar()` (premier segment en majuscule, même heuristique bornée) ; **pas de résolution FQN**, `source_method` = fonction ou méthode enclosing (receiver pour les méthodes). C# : appels `Foo.Bar()` / `Helper<T>.M()` (premier segment en majuscule, même heuristique bornée ; `obj.M()` ignoré) ; **pas de résolution FQN**, `source_method` = méthode/constructeur enclosing. Elixir : appels `Module.func()` (nœud `dot` dont le premier segment est alphanumérique majuscule ; appels locaux nus ignorés) ; **pas de résolution FQN**, `source_method` = fonction ou macro enclosing |
 
 ### `vec_item_map.item_type`
 
