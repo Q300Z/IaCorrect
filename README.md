@@ -4,7 +4,7 @@
 
 Outil modulaire d’intelligence de codebase : indexation incrémentale multi-langages (**Git & SVN**), recherche hybride (**SQLite FTS5 + `sqlite-vec` + graphe de types**), analyse d’issues en 2 passes avec outils bornés, et mesure de **Recall@K / Precision@K** sans fuite sur `co_changes`.
 
-Conçu pour fonctionner 100 % en local avec **Ollama** (ou `llama-server`) et des embeddings CPU (`fastembed`) — ou, optionnellement, via un **serveur d'embeddings GPU** (llama.cpp Vulkan, `EMBEDDING_URL`) pour une vectorisation ~5× plus rapide.
+Conçu pour fonctionner 100 % en local avec **Ollama** (ou `llama-server`) et des embeddings CPU (`fastembed`) — ou, optionnellement, via un **serveur d'embeddings GPU** (llama.cpp Vulkan : détecté automatiquement s'il tourne, ou sidecar lancé par IaCorrect lui-même via Docker) pour une vectorisation ~5× plus rapide.
 
 ---
 
@@ -201,7 +201,7 @@ Manuellement, sinon :
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 
-# Suite de tests unitaires et E2E (308 tests)
+# Suite de tests unitaires et E2E (323 tests)
 .venv/bin/python -m unittest discover -s tests -v
 ```
 

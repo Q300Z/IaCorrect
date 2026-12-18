@@ -7,8 +7,10 @@ réussirait et changerait l'identité vectorielle des tests unitaires
 (``remote:http://localhost:8090/v1`` au lieu du nom du modèle), ce qui
 casse les gardes de cohérence (P0-2) testées ici.
 
-Toute la suite doit donc désactiver la détection automatique, sauf les
-tests qui l'exercent volontairement (``tests/test_gpu_autodetect.py``).
+Toute la suite doit donc désactiver la détection automatique ET le lancement
+automatique du sidecar GPU (P1-7, ``IACORRECT_GPU_SIDECAR=off``), sauf les
+tests qui l'exercent volontairement (``tests/test_gpu_autodetect.py``,
+``tests/test_gpu_sidecar.py``).
 Le module est importable par nom simple : ``unittest discover -s tests``
 place ce répertoire sur ``sys.path``.
 """
@@ -26,7 +28,10 @@ from iacorrect.embeddings import reset_gpu_detection_cache
 def no_gpu_autodetect():
     """Désactive la détection auto GPU pour la durée du bloc ``with``."""
     reset_gpu_detection_cache()
-    with patch.dict(os.environ, {"IACORRECT_EMBEDDING_AUTO_URL": ""}):
+    with patch.dict(
+        os.environ,
+        {"IACORRECT_EMBEDDING_AUTO_URL": "", "IACORRECT_GPU_SIDECAR": "off"},
+    ):
         try:
             yield
         finally:
@@ -45,7 +50,10 @@ class HermeticEmbeddingsMixin:
     def setUp(self) -> None:
         super().setUp()
         reset_gpu_detection_cache()
-        patcher = patch.dict(os.environ, {"IACORRECT_EMBEDDING_AUTO_URL": ""})
+        patcher = patch.dict(
+            os.environ,
+            {"IACORRECT_EMBEDDING_AUTO_URL": "", "IACORRECT_GPU_SIDECAR": "off"},
+        )
         patcher.start()
         self.addCleanup(patcher.stop)
         self.addCleanup(reset_gpu_detection_cache)

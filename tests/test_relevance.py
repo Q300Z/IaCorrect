@@ -25,6 +25,7 @@ def _run(argv: list[str], stdin: str = "n\n") -> tuple[int, str, str]:
     out, err = io.StringIO(), io.StringIO()
     with (
         mock.patch.object(sys, "argv", ["iacorrect", *argv]),
+        mock.patch.dict(os.environ, {"IACORRECT_GPU_SIDECAR": "off"}),  # P1-7
         mock.patch("builtins.input", mock.MagicMock(return_value=stdin.strip() or "n")),
         redirect_stdout(out),
         redirect_stderr(err),

@@ -197,6 +197,43 @@ Notes :
   l'index et échoue avec une explication ; seul `--force-reembed` (ou `--full`)
   autorise le rebuild complet. `search` applique le même garde fail-fast.
 
+### Sidecar GPU lancé automatiquement (P1-7)
+
+Sans aucune installation manuelle, IaCorrect peut **lancer lui-même** le serveur
+d'embeddings GPU : si `index`, `search` ou `analyze` ne trouve aucun serveur
+joignable (détection P1-4) et qu'aucune URL n'est configurée explicitement, il
+lance le conteneur `iacorrect-embed-gpu` (llama.cpp Vulkan, mêmes flags que la
+commande manuelle ci-dessus), attend qu'il réponde, puis indexe/recherche sur
+GPU. Le conteneur est détaché (`docker run -d`) : il survit au processus CLI et
+les commandes suivantes le retrouvent via la détection automatique.
+
+Conditions (toutes requises, sinon repli CPU silencieux) :
+
+- CLI `docker` disponible et daemon joignable ;
+- image `ghcr.io/ggml-org/llama.cpp:server-vulkan` **déjà présente localement**
+  (pas de pull automatique : un premier pull peut durer plusieurs minutes —
+  `docker pull ghcr.io/ggml-org/llama.cpp:server-vulkan` une seule fois) ;
+- modèle GGUF dans `~/.cache/iacorrect/models/` (téléchargé automatiquement via
+  `curl` s'il manque, ~146 Mo).
+
+Contrôles :
+
+- `IACORRECT_GPU_SIDECAR=off` : désactive tout lancement automatique ;
+- `IACORRECT_GPU_SIDECAR_IMAGE` / `IACORRECT_GPU_SIDECAR_MODEL` : image et
+  fichier GGUF personnalisés ;
+- `IACORRECT_EMBEDDING_AUTO_URL` (partagé avec la détection P1-4) : chaîne vide
+  = détection **et** sidecar désactivés ;
+- configuration explicite (`--embedding-url`, `EMBEDDING_URL`,
+  `[embeddings].base_url`) : le sidecar ne fait jamais rien si une URL est déjà
+  configurée ;
+- `iacorrect doctor` ne lance **jamais** le sidecar (diagnostic pur) — il se
+  contente d'afficher un indice INFO quand Docker est détecté.
+
+Le conteneur relancé par le sidecar remplace toute instance précédente
+(`docker rm -f` préalable, idempotent). Arrêt : `docker rm -f iacorrect-embed-gpu`.
+Sous Windows, le flag `--device /dev/dri/...` n'est ajouté que si le nœud
+existe (Linux) ; Docker Desktop gère l'accès GPU autrement.
+
 ---
 
 ## 3. Configuration d'un projet unique (SVN legacy ou Git)

@@ -458,6 +458,27 @@ def _apply_cli_overrides(s: Settings, args: argparse.Namespace) -> Settings:
     return _apply_memory_overrides(s, args)
 
 
+def _maybe_start_gpu_sidecar(s: Settings) -> None:
+    """P1-7 : lance le sidecar GPU d'embeddings si aucun serveur n'est joignable.
+
+    No-op si une URL d'embeddings est configurée explicitement, si le mode
+    ``IACORRECT_GPU_SIDECAR=off`` est actif, ou si le conteneur tourne déjà.
+    Jamais bloquant : un échec de lancement retombe silencieusement sur CPU.
+    Appelée avant toute résolution d'identité vectorielle (P0-2) pour que la
+    détection (P1-4) voie le serveur fraîchement lancé.
+    """
+    if s.embedding_url:
+        return  # config explicite : le sidecar ne touche à rien
+    try:
+        from iacorrect.gpu_sidecar import ensure_gpu_sidecar
+
+        ensure_gpu_sidecar()
+    except Exception:  # le sidecar ne doit jamais bloquer une commande
+        logging.getLogger(__name__).debug(
+            "Lancement automatique du sidecar GPU impossible", exc_info=True
+        )
+
+
 def _confirm_summarize_parallel(model: str, base_url: str, workers: int) -> bool:
     """Prompt user to confirm Ollama parallelization setup before running --summarize."""
     print(
@@ -808,6 +829,17 @@ def _cmd_doctor(args: argparse.Namespace, ws: WorkspaceConfig | None) -> None:
         add("Backends", "INFO", "Embeddings", f"{backend_desc} — sonde ignorée (--no-probe)")
     else:
         add("Backends", "OK", "Embeddings", backend_desc)
+        if probe:
+            from iacorrect.gpu_sidecar import docker_cli_present, sidecar_mode
+
+            if sidecar_mode() != "off" and docker_cli_present():
+                add(
+                    "Backends",
+                    "INFO",
+                    "Sidecar GPU",
+                    "Docker détecté : le sidecar GPU sera lancé automatiquement au prochain "
+                    "index/search (IACORRECT_GPU_SIDECAR=off pour désactiver).",
+                )
 
     # LLM : pures dépendances optionnelles (analyze, --summarize) → jamais FAIL.
     for label, url in (
@@ -1243,6 +1275,7 @@ def _dispatch(
                 if ws.projects
                 else Settings.from_toml()
             )
+            _maybe_start_gpu_sidecar(guard_settings)
             with (
                 IndexRunLock(repo_hint=f"multi-projet : {ws.root_dir}"),
                 MemoryGuard.from_settings(guard_settings, hard_kill=True) as guard,
@@ -1276,6 +1309,7 @@ def _dispatch(
             )
             if ws is None:
                 _ensure_default_toml(s)
+            _maybe_start_gpu_sidecar(s)
             with (
                 IndexRunLock(repo_hint=str(s.repo_dir)),
                 MemoryGuard.from_settings(s, hard_kill=True) as guard,
@@ -1394,6 +1428,7 @@ def _dispatch(
             _require_index(s)
             _warn_index_repo_mismatch(s)
         with MemoryGuard.from_settings(s, hard_kill=True) as guard:
+            _maybe_start_gpu_sidecar(s)
             embedder = make_embedder(s.embedding_model, s.cache_dir, s.embedding_url)
             # Freshness gate: re-index changed files before searching so returned
             # line spans match the current on-disk state (skip on --no-reindex and
@@ -1556,6 +1591,7 @@ def _dispatch(
         if not (ws is not None and args.project and args.with_deps):
             _require_index(s)
             _warn_index_repo_mismatch(s)
+            _maybe_start_gpu_sidecar(s)
             _assert_index_embedding_matches(s)
         with MemoryGuard.from_settings(s, hard_kill=True) as guard:
             if ws is not None and args.project and args.with_deps:

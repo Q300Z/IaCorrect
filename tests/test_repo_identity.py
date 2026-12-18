@@ -91,6 +91,7 @@ def _run(argv: list[str]) -> tuple[int, str, str]:
     """Run cli.main() with patched argv/env; return (exit_code, stdout, stderr)."""
     out, err = io.StringIO(), io.StringIO()
     env = {k: v for k, v in os.environ.items() if k not in _ENV_KEYS}
+    env["IACORRECT_GPU_SIDECAR"] = "off"  # P1-7 : aucun sidecar lancé pendant les tests
     with (
         mock.patch.object(sys, "argv", ["iacorrect", *argv]),
         mock.patch.dict(os.environ, env, clear=True),

@@ -36,7 +36,7 @@ item**). Avancement :
   exit 1 s'il y a ≥1 FAIL ; flags `--json` (intégrations/E2E) et `--no-probe`.
   9 tests hermétiques (`tests/test_doctor.py`, LLM sur port fermé). Smoke
   GoodFood réel : 0 échec, 2 WARN LLM légitimes (ollama 11434 down).
-- **P1-6 ✅** (hash à backfiller) — unification des URLs d'inférence :
+- **P1-6 ✅** `e56ba6c` — unification des URLs d'inférence :
   helper partagé `_apply_cli_overrides` (cli.py) appliqué par `index`,
   `search`, `analyze` et `doctor` (l'ancien `_apply_overrides` imbriqué dans
   `index` supprimé ; les 4 lignes manuelles de `analyze` supprimées).
@@ -49,9 +49,31 @@ item**). Avancement :
   (`tests/test_cli_overrides.py` : sémantique du helper + câblage réel par
   search/analyze/doctor via la garde d'identité `remote:<url>` — hermétiques,
   0 réseau). Harnais `test_doctor._run_doctor` renommé `_run_cli` (partagé).
-- **Prochain** : P1-7 sidecar llama.cpp ⭐, puis P2-8/9/10, D-11.
-- État : **308/308 tests** (skipped=1), ruff OK, intégrations 4/4. Commits
-  P0-1→P1-6 **non poussés** (push sur demande utilisateur).
+- **P1-7 ✅** (commit en cours) — sidecar GPU auto-lancé (option B) :
+  nouveau `src/iacorrect/gpu_sidecar.py`, `ensure_gpu_sidecar(timeout=30)` ne
+  lève **jamais** (repli CPU). Mode `IACORRECT_GPU_SIDECAR=off` → None ;
+  cible = `IACORRECT_EMBEDDING_AUTO_URL` sinon `DEFAULT_GPU_EMBEDDING_URL`
+  (chaîne vide = désactivé, miroir P1-4) ; serveur déjà joignable → URL sans
+  docker ; sinon docker absent/image absente → None (jamais de pull
+  silencieux, warning actionnable) ; modèle manquant → download curl ;
+  `docker rm -f` puis `docker run -d` (args du lanceur `iacorrect-gpu-server`,
+  `--device renderD128` seulement si le nœud existe — compat Windows) ;
+  health-poll `/v1/models`. Intégration cli.py : helper
+  `_maybe_start_gpu_sidecar(s)` (no-op si `s.embedding_url` explicite) appelé
+  avant tout detect/effective_embedding_model dans index (mono + --all),
+  search, analyze ; doctor n'appelle **jamais** ensure (indice INFO dans la
+  branche CPU si docker présent). Hermeticité : `IACORRECT_GPU_SIDECAR=off`
+  dans `no_gpu_autodetect` + `HermeticEmbeddingsMixin` ; env builders de
+  test_index_lock/test_freshness_gate/test_repo_identity + patch.dict dans
+  test_relevance. 15 tests (`tests/test_gpu_sidecar.py`, faux runner docker,
+  0 réseau). Smoke live : repo jetable → conteneur lancé par `index` seul,
+  identité `remote:...8090/v1` 768d, search via `vector` ; doctor ne lance
+  rien. Docs : CONFIGURATION (section « Sidecar GPU lancé automatiquement »),
+  USAGE, `.env.example`, README 308→323.
+- **Prochain** : P2-8 (`config show`), P2-9 (plugin OpenCode robuste),
+  P2-10 (spec d'arguments partagée), D-11 (E2E OpenCode automatisé).
+- État : **323/323 tests** (skipped=1), ruff OK, intégrations 4/4. Commits
+  P0-1→P1-7 **non poussés** (push sur demande utilisateur).
 
 ## Décisions prises & contraintes
 
@@ -94,6 +116,13 @@ item**). Avancement :
   Q8_0 ; modèle dans `~/.cache/iacorrect/models/` ; lanceur `iacorrect-gpu-server`).
   `search` honore désormais `--embedding-url`/`--llm-url` (P1-6) ; l'env
   `EMBEDDING_URL` reste équivalent. GPU/CPU ≈ 5×.
+- Sidecar GPU (P1-7) : `gpu_sidecar.ensure_gpu_sidecar` lance le conteneur tout
+  seul depuis index/search/analyze si aucun serveur n'est joignable et qu'aucune
+  URL n'est explicite (Docker + image locale + modèle requis, sinon repli CPU
+  silencieux). Overrides : `IACORRECT_GPU_SIDECAR=off`,
+  `IACORRECT_GPU_SIDECAR_IMAGE`, `IACORRECT_GPU_SIDECAR_MODEL`. Doctor ne le
+  déclenche jamais. La suite de tests neutralise le sidecar (hermeticity +
+  env builders des 4 harnais CLI).
 
 ### Pièges connus
 - Scripts bench : toujours `cd` hors de la racine iacorrect (le `iacorrect.toml`
@@ -158,6 +187,7 @@ item**). Avancement :
 - Bugs/améliorations identifiés (P0) : (1) résoudre le toml par rapport à `--repo` (pas seulement CWD),
   plugin doit passer `--config`/`IACORRECT_CONFIG` ; (2) rebuild sur changement de modèle : fail-fast
   + `--force-reembed` explicite, ou rebuild atomique (DB temporaire + swap) + checkpoint des vecteurs.
-- P1 validés utilisateur : sidecar llama.cpp auto-lancé (option B) avec fallback fastembed CPU ;
-  épingler `nomic-embed-text-v1.5` Q8_0/768d (identité modèle = contrat de l'index) ; `iacorrect doctor` ;
+- P1 validés utilisateur : sidecar llama.cpp auto-lancé (option B) ✅ P1-7 avec
+  repli fastembed CPU ; épingler `nomic-embed-text-v1.5` Q8_0/768d (identité modèle =
+  contrat de l'index) ✅ ; `iacorrect doctor` ✅ P1-5 ;
   unification des URLs d'inférence ✅ (P1-6 : `_apply_cli_overrides` partout).
