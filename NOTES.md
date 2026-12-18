@@ -117,7 +117,7 @@ item**). Avancement :
      dans `references/parameters.md`, plugin consomme bien la spec ;
   4. hook CI : `scripts/check_integrations.sh` gagne une étape 5 (éxécution de
      `test_tool_spec.py`), en-tête renumérotée 5 étapes.
-- **D-11 ✅** (commit signé, hash backfillé au commit suivant) — E2E
+- **D-11 ✅** `d3199a2` — E2E
   headless OpenCode automatisé, `scripts/e2e_opencode.sh` :
   1. dépôt jetable (`/tmp/opencode/iacorrect_e2e/repo`, 2 fichiers Python) +
      indexation hermetic **CPU hors-ligne** (`IACORRECT_EMBEDDING_AUTO_URL=""`,
