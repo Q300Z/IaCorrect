@@ -33,7 +33,7 @@ uv sync
 > Windows (documenté dans les notes du workspace de production) ; voir la
 > section dépannage de ce guide.
 
-> Les embeddings (`jinaai/jina-embeddings-v2-base-code`, 768 dimensions, 8 192 tokens de contexte) tournent **100 % sur CPU** via `fastembed` : aucune VRAM n'est consommée pour la vectorisation. Un **serveur d'embeddings GPU** (llama.cpp Vulkan, voir la section « Serveur d'embeddings GPU » plus bas) peut être branché à la place via `EMBEDDING_URL` — même modèle de sortie côté index, vectorisation ~5× plus rapide.
+> Les embeddings (`jinaai/jina-embeddings-v2-base-code`, 768 dimensions, 8 192 tokens de contexte) tournent **100 % sur CPU** via `fastembed` : aucune VRAM n'est consommée pour la vectorisation. Un **serveur d'embeddings GPU** (llama.cpp Vulkan, voir la section « Serveur d'embeddings GPU » plus bas) est **détecté automatiquement** s'il tourne sur `localhost:8090` — vectorisation ~5× plus rapide ; sinon `EMBEDDING_URL` permet de le brancher explicitement (même modèle de sortie côté index).
 
 ---
 
@@ -106,7 +106,8 @@ Variables principales dans `.env` (centralisables aussi dans `iacorrect.toml` vi
 - `LLM_BASE_URL=http://localhost:11434/v1` (ou `http://localhost:8080/v1` pour `llama-server`)
 - `LLM_MODEL=qwen4:32b`
 - `EMBEDDING_MODEL=jinaai/jina-embeddings-v2-base-code`
-- `EMBEDDING_URL=http://localhost:8090/v1` : **optionnel** — active un serveur d'embeddings OpenAI-compatible (GPU) à la place de `fastembed` CPU. surchargeable par `--embedding-url` (CLI) ; équivalent toml : `[embeddings].base_url` (priorité toml > env, comme pour `LLM_BASE_URL`). Voir « Serveur d'embeddings GPU » ci-dessous.
+- `EMBEDDING_URL=http://localhost:8090/v1` : **optionnel** — active un serveur d'embeddings OpenAI-compatible (GPU) à la place de `fastembed` CPU. surchargeable par `--embedding-url` (CLI) ; équivalent toml : `[embeddings].base_url` (priorité toml > env, comme pour `LLM_BASE_URL`). **S'il n'est pas défini, le serveur GPU est désormais détecté automatiquement** (sonde de `http://localhost:8090/v1` ; repli CPU sinon — voir « Serveur d'embeddings GPU » ci-dessous).
+- `IACORRECT_EMBEDDING_AUTO_URL` : cible de la détection automatique du serveur d'embeddings GPU (défaut `http://localhost:8090/v1`). Définie à une chaîne vide (`""`) elle **désactive** la détection (repli CPU garanti).
 - `SUMMARY_LLM_BASE_URL` / `SUMMARY_LLM_MODEL` / `SUMMARY_WORKERS` : modèle léger et nombre de workers parallèles pour `index --summarize`
 - `IACORRECT_CONFIG=./iacorrect.toml` (pour le mode multi-projets)
 - **Ordre de résolution de `iacorrect.toml`** (premier fichier existant gagne) :
@@ -161,7 +162,9 @@ conteneur, attente de disponibilité).
 curl -s http://localhost:8090/v1/embeddings -H 'Content-Type: application/json' \
   -d '{"input": ["ping"]}' | head -c 120
 
-# 3. Pointer IaCorrect dessus (priorité décroissante : CLI > toml > env)
+# 3. Utiliser le serveur : la détection automatique suffit tant qu'il tourne
+#    (sonde GET /v1/models sur http://localhost:8090/v1, une fois par processus).
+#    Priorité décroissante — configuration explicite > détection :
 iacorrect index --embedding-url http://localhost:8090/v1
 # ou dans iacorrect.toml : [embeddings].base_url = "http://localhost:8090/v1"
 # ou par variable d'environnement :
@@ -170,6 +173,13 @@ EMBEDDING_URL=http://localhost:8090/v1 iacorrect index
 
 Notes :
 
+- **Détection automatique (P1-4)** : sans configuration explicite, IaCorrect
+  sonde `http://localhost:8090/v1/models` (timeout 2 s, une seule fois par
+  processus) et utilise le serveur GPU s'il répond ; sinon il replie sur CPU
+  (`fastembed`). Cible modifiable via `IACORRECT_EMBEDDING_AUTO_URL`, chaîne
+  vide = détection désactivée. L'identité vectorielle journalisée dans l'index
+  (`remote:<url>` vs nom du modèle) suit la détection : si le conteneur passe
+  entre deux exécutions, le garde de cohérence s'applique (voir ci-dessous).
 - Le port **8090** est réservé aux embeddings dans le workspace de production (le LLM
   local occupe d'autres ports) ; adaptez si nécessaire.
 - Arrêt : `docker rm -f iacorrect-embed-gpu`.

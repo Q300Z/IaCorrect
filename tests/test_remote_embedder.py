@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import httpx
+from hermeticity import no_gpu_autodetect
 
 from iacorrect.config import Settings, effective_embedding_model
 from iacorrect.embeddings import (
@@ -161,7 +162,9 @@ class TestMakeEmbedder(unittest.TestCase):
 
     def test_returns_local_fastembed_by_default(self) -> None:
         # Embedder is lazy: construction must not download or load any model.
-        with tempfile.TemporaryDirectory() as td:
+        # Détection auto désactivée : on teste ici le repli CPU pur (P1-4 est
+        # couvert par tests/test_gpu_autodetect.py).
+        with no_gpu_autodetect(), tempfile.TemporaryDirectory() as td:
             emb = make_embedder("jinaai/jina-embeddings-v2-base-code", Path(td))
         self.assertIsInstance(emb, Embedder)
         self.assertEqual(emb.model_name, "jinaai/jina-embeddings-v2-base-code")
@@ -169,8 +172,9 @@ class TestMakeEmbedder(unittest.TestCase):
 
 class TestEffectiveEmbeddingModel(unittest.TestCase):
     def test_local_identity_is_model_name(self) -> None:
-        s = Settings()
-        self.assertEqual(effective_embedding_model(s), s.embedding_model)
+        with no_gpu_autodetect():
+            s = Settings()
+            self.assertEqual(effective_embedding_model(s), s.embedding_model)
 
     def test_remote_identity_is_url_and_overrides_model(self) -> None:
         s = Settings(embedding_url="http://h/v1/")
@@ -183,13 +187,18 @@ class TestEffectiveEmbeddingModel(unittest.TestCase):
     def test_remote_and_local_identities_differ_even_at_same_dim(self) -> None:
         # jina (CPU) and nomic (GPU) are both 768-dim: dimension alone cannot
         # detect the switch, the identity must encode the backend.
-        local = Settings(embedding_model="jinaai/jina-embeddings-v2-base-code", embedding_dim=768)
-        remote = Settings(
-            embedding_model="jinaai/jina-embeddings-v2-base-code",
-            embedding_dim=768,
-            embedding_url="http://gpu:8090/v1",
-        )
-        self.assertNotEqual(effective_embedding_model(local), effective_embedding_model(remote))
+        with no_gpu_autodetect():
+            local = Settings(
+                embedding_model="jinaai/jina-embeddings-v2-base-code", embedding_dim=768
+            )
+            remote = Settings(
+                embedding_model="jinaai/jina-embeddings-v2-base-code",
+                embedding_dim=768,
+                embedding_url="http://gpu:8090/v1",
+            )
+            self.assertNotEqual(
+                effective_embedding_model(local), effective_embedding_model(remote)
+            )
 
 
 if __name__ == "__main__":

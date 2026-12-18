@@ -16,6 +16,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from hermeticity import HermeticEmbeddingsMixin
+
 from iacorrect.config import Settings
 from iacorrect.db import connect
 from iacorrect.indexer import (
@@ -96,8 +98,9 @@ def _rebuild_tmps(db: Path) -> list[Path]:
     return sorted(db.parent.glob(f".{db.name}.rebuild-*"))
 
 
-class TestAtomicRebuild(unittest.TestCase):
+class TestAtomicRebuild(HermeticEmbeddingsMixin, unittest.TestCase):
     def setUp(self) -> None:
+        super().setUp()  # HermeticEmbeddingsMixin : détection auto GPU désactivée
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)

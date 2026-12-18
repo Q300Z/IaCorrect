@@ -5,10 +5,31 @@
 
 ## Objectif en cours
 
-Chantier « 5 langages supplémentaires » : **un extracteur = un commit signé +
-tests + docs = un push**. **Terminé** : Go (`ce569e2`), C# (`eb1e0fc`),
-Elixir (`66376b7`), C++ (`0afb35a`), Prisma (dernier commit — voir `git log` ;
-`prisma_extractor.py`). État : **257/257 tests**, ruff OK, intégrations 4/4.
+Programme d'évolutions validé (ordre P0 → P1 → P2 → D, **un commit signé par
+item**). Avancement :
+- **P0-1 ✅** `8144879` — résolution toml `--config` > `IACORRECT_CONFIG` >
+  `<repo>/iacorrect.toml` (repo_hint) > CWD/`IACORRECT_ROOT`.
+- **P0-2 ✅** `c6a8f60` — fail-fast sur changement de modèle d'embedding
+  (`EmbeddingModelMismatchError`), flag `--force-reembed`, garde `search`
+  réconciliée (exit 1 propre).
+- **P0-3 ✅** `047b6cb` — rebuild atomique : base temporaire
+  `.index.db.rebuild-<pid>.tmp` + `os.replace`, préflight en lecture seule
+  (`_preflight_full_rebuild`), purge des temporaires, message actionnable si
+  swap bloqué (Windows).
+- **P1-4 ✅** (commit « auto-detect GPU embeddings server » — hash à backfiller
+  au prochain commit) — détection auto CPU/GPU : sonde `GET /v1/models` sur
+  `http://localhost:8090/v1` (une fois par processus, timeout 2 s), repli CPU
+  sinon ; cible surchargeable `IACORRECT_EMBEDDING_AUTO_URL` (chaîne vide =
+  désactivée). Point de convergence `resolve_embedding_url` utilisé par
+  `make_embedder` ET `effective_embedding_model` (sinon les gardes P0-2
+  compareraient des identités divergentes). Hermeticité tests :
+  `tests/hermeticity.py` (`HermeticEmbeddingsMixin` + `no_gpu_autodetect`) —
+  la suite ne dépend plus de l'état du conteneur GPU ; 12 tests dédiés dans
+  `tests/test_gpu_autodetect.py`.
+- **Prochain** : P1-5 `iacorrect doctor`, puis P1-6 unification URLs, P1-7
+  sidecar llama.cpp ⭐, P2-8/9/10, D-11.
+- État : **290/290 tests** (skipped=1), ruff OK, intégrations 4/4. Commits
+  P0-1→P1-4 **non poussés** (push sur demande utilisateur).
 
 ## Décisions prises & contraintes
 
@@ -101,3 +122,18 @@ Elixir (`66376b7`), C++ (`0afb35a`), Prisma (dernier commit — voir `git log` ;
 - Pistes reportées (valider chacune par A/B avant merge) : morphologie FR dans
   `sanitize_fts_query` ; budget summaries élargi ; reranking cross-encoder ;
   confirmation bureau Windows (fix `memory_guard`).
+
+## GoodFood (projet indexé externe) — 2026-12-18
+- Index GoodFood complet : repo `/home/tboutin/Documents/CESI/COLLABORATIF/BLOC 3/GoodFood-Final-Version/`,
+  config `iacorrect.toml` à la racine du repo (projet `goodfood`, GPU 8090 via `[embeddings].base_url`),
+  DB `.iacorrect/index.db`. CLI sans flags depuis le répertoire du repo.
+- Incident plugin OpenCode : `search` lancé via le tool plugin depuis le CWD IaCorrect → toml introuvable
+  → modèle CPU par défaut → « Embedding model changed → full rebuild » destructif ; coupe à 25 % →
+  index amputé (504 symboles, 0 commits). Restauré par `iacorrect index` depuis le repo (GPU) :
+  368 fichiers, 2774 symboles, 2774 vecteurs, 103 commits. Recherche validée après restauration.
+- Bugs/améliorations identifiés (P0) : (1) résoudre le toml par rapport à `--repo` (pas seulement CWD),
+  plugin doit passer `--config`/`IACORRECT_CONFIG` ; (2) rebuild sur changement de modèle : fail-fast
+  + `--force-reembed` explicite, ou rebuild atomique (DB temporaire + swap) + checkpoint des vecteurs.
+- P1 validés utilisateur : sidecar llama.cpp auto-lancé (option B) avec fallback fastembed CPU ;
+  épingler `nomic-embed-text-v1.5` Q8_0/768d (identité modèle = contrat de l'index) ; `iacorrect doctor` ;
+  unification des URLs d'inférence. `search` ignore `--embedding-url` en CLI → env `EMBEDDING_URL`.

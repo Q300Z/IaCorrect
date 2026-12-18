@@ -204,9 +204,18 @@ def effective_embedding_model(settings: Settings) -> str:
     local and a remote backend (or between servers) forces a full rebuild
     instead of silently mixing vector spaces of the same dimension (e.g. jina
     and nomic are both 768-dim).
+
+    P1-4 : the auto-detected GPU server (see
+    :func:`iacorrect.embeddings.detect_gpu_embedding_url`) counts as a
+    configured URL — the identity must match what :func:`make_embedder`
+    actually used, otherwise the coherence guards would compare divergent
+    identities. Imported lazily to keep this module import-light.
     """
-    if settings.embedding_url:
-        return f"remote:{settings.embedding_url.rstrip('/')}"
+    from iacorrect.embeddings import resolve_embedding_url
+
+    url = resolve_embedding_url(settings.embedding_url)
+    if url:
+        return f"remote:{url.rstrip('/')}"
     return settings.embedding_model
 
 

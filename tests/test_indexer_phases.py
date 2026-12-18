@@ -11,6 +11,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from hermeticity import HermeticEmbeddingsMixin
+
 from iacorrect.config import Settings
 from iacorrect.db import connect, init_schema
 from iacorrect.extractors import EXTRACTOR_VERSION
@@ -56,7 +58,7 @@ def _settings(root: Path) -> Settings:
     return Settings(project_root=root, db_path=root / ".iacorrect" / "index.db")
 
 
-class TestOpenIndexDbGuards(unittest.TestCase):
+class TestOpenIndexDbGuards(HermeticEmbeddingsMixin, unittest.TestCase):
     def _seed_db(self, settings: Settings, **meta: str) -> None:
         settings.db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = connect(settings.db_path)

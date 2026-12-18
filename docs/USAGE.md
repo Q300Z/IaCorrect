@@ -141,8 +141,14 @@ Par défaut la vectorisation tourne sur CPU via `fastembed`. Pour l'accélérer 
 facteur ~5 (mesuré sur dépôt réel : indexation complète ~5× plus rapide), vous pouvez
 pointer IaCorrect vers un **serveur OpenAI-compatible** `/v1/embeddings` — typiquement
 `llama.cpp` compilé avec Vulkan (iGPU AMD/NVIDIA) servant un modèle GGUF comme
-`nomic-embed-text-v1.5` Q8_0. Activation, dans l'ordre de priorité (le plus prioritaire
-en premier) :
+`nomic-embed-text-v1.5` Q8_0.
+
+**Détection automatique** : si le serveur tourne sur `http://localhost:8090/v1`
+(conteneur `iacorrect-embed-gpu`), IaCorrect le détecte tout seul (sonde `GET
+/models`, une seule fois par processus) et l'utilise sans aucune configuration ;
+sinon il replie sur CPU. Cible modifiable via `IACORRECT_EMBEDDING_AUTO_URL`
+(chaîne vide = détection désactivée). Vous pouvez aussi l'activer explicitement,
+dans l'ordre de priorité (le plus prioritaire en premier) :
 
 ```bash
 iacorrect index --embedding-url http://localhost:8090/v1   # surcharge CLI

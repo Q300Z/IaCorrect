@@ -21,6 +21,8 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+from hermeticity import HermeticEmbeddingsMixin
+
 from iacorrect import cli
 from iacorrect.config import Settings
 from iacorrect.db import connect
@@ -106,8 +108,9 @@ def _symbol_count(db: Path) -> int:
         conn.close()
 
 
-class TestForceReembedGuard(unittest.TestCase):
+class TestForceReembedGuard(HermeticEmbeddingsMixin, unittest.TestCase):
     def setUp(self) -> None:
+        super().setUp()  # HermeticEmbeddingsMixin : détection auto GPU désactivée
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
@@ -179,7 +182,7 @@ class TestForceReembedGuard(unittest.TestCase):
         self.assertGreaterEqual(res["upserted_files"], 1)
 
 
-class TestForceReembedCli(unittest.TestCase):
+class TestForceReembedCli(HermeticEmbeddingsMixin, unittest.TestCase):
     """bout-en-bout CLI : index refuse le désalignement, search ne casse pas."""
 
     def _run(self, argv: list[str], env_extra: dict[str, str]) -> tuple[int, str, str]:

@@ -206,14 +206,88 @@ class RemoteEmbedder:
         return self._post([text])[0]
 
 
+# --- P1-4 : détection automatique du serveur d'embeddings GPU ---
+
+#: URL du serveur d'embeddings GPU par défaut (conteneur ``iacorrect-embed-gpu``,
+#: voir docs/CONFIGURATION.md). Surchageable via IACORRECT_EMBEDDING_AUTO_URL.
+DEFAULT_GPU_EMBEDDING_URL = "http://localhost:8090/v1"
+
+_gpu_url_cache: str | None = None
+_gpu_url_probed = False
+
+
+def probe_embedding_server(base_url: str, timeout: float = 2.0) -> bool:
+    """True si un serveur OpenAI-compatible répond sur ``{base_url}/models``.
+
+    Sonde légère (GET, timeout court) utilisée pour décider si les embeddings
+    GPU sont disponibles sans tenter un premier appel d'embeddings complet.
+    """
+    url = base_url.rstrip("/") + "/models"
+    try:
+        resp = httpx.get(url, timeout=timeout)
+    except httpx.HTTPError:
+        return False
+    return resp.status_code == 200
+
+
+def detect_gpu_embedding_url() -> str | None:
+    """URL du serveur GPU auto-détecté, ou None (memoïsé par processus).
+
+    Cible : :data:`DEFAULT_GPU_EMBEDDING_URL`, surchargeable via
+    ``IACORRECT_EMBEDDING_AUTO_URL`` (chaîne vide = désactive la détection).
+    La détection n'est effectuée qu'une fois par processus : le coût du sonde
+    n'est pas répété à chaque appel.
+    """
+    global _gpu_url_cache, _gpu_url_probed
+    if not _gpu_url_probed:
+        override = os.getenv("IACORRECT_EMBEDDING_AUTO_URL")
+        target = DEFAULT_GPU_EMBEDDING_URL if override is None else override.strip()
+        if target and probe_embedding_server(target):
+            _gpu_url_cache = target
+            logger.info(
+                "Serveur d'embeddings GPU détecté (%s) — embeddings GPU automatiques.", target
+            )
+        else:
+            _gpu_url_cache = None
+            logger.info("Aucun serveur d'embeddings GPU détecté — embeddings CPU.")
+        _gpu_url_probed = True
+    return _gpu_url_cache
+
+
+def reset_gpu_detection_cache() -> None:
+    """Réinitialise la détection mémoïsée (tests)."""
+    global _gpu_url_cache, _gpu_url_probed
+    _gpu_url_cache = None
+    _gpu_url_probed = False
+
+
+def resolve_embedding_url(explicit_url: str | None) -> str | None:
+    """URL effective du serveur d'embeddings : config explicite > auto-détection.
+
+    Point de convergence unique entre :func:`make_embedder` (choix du backend)
+    et :func:`iacorrect.config.effective_embedding_model` (identité vectorielle
+    journalisée dans l'index) : les deux doivent voir le même serveur, sinon
+    les gardes de cohérence (P0-2) compareraient deux identités divergentes.
+    """
+    if explicit_url:
+        return explicit_url
+    return detect_gpu_embedding_url()
+
+
 def make_embedder(
     model_name: str,
     cache_dir: Path,
     embedding_url: str | None = None,
     threads: int | None = None,
 ) -> Embedder | RemoteEmbedder:
-    """Build the embedder for a settings pair: remote HTTP server when a URL is set,
-    otherwise local fastembed on CPU."""
-    if embedding_url:
-        return RemoteEmbedder(embedding_url)
+    """Build the embedder for a settings pair.
+
+    Backend selection (P1-4) : an explicitly configured URL (``EMBEDDING_URL``
+    or ``[embeddings].base_url``) always wins; otherwise the well-known GPU
+    embedding server is auto-detected (see :func:`detect_gpu_embedding_url`)
+    and used when reachable, with a local fastembed CPU fallback.
+    """
+    url = resolve_embedding_url(embedding_url)
+    if url:
+        return RemoteEmbedder(url)
     return Embedder(model_name, cache_dir, threads=threads)
