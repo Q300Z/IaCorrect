@@ -10,7 +10,7 @@ from pathlib import Path
 
 from iacorrect.config import Settings, WorkspaceConfig
 from iacorrect.db import build_fts_query, connect
-from iacorrect.embeddings import Embedder
+from iacorrect.embeddings import make_embedder
 from iacorrect.fs_tools import read_source_slice, safe_resolve
 from iacorrect.llm import LLMClient, UsageAccumulator
 from iacorrect.memory_guard import MemoryGuard
@@ -312,7 +312,9 @@ def analyze_issue(
         memory_guard.check_now("analyze start")
 
     active_embedder: EmbedderProtocol = (
-        embedder if embedder is not None else Embedder(settings.embedding_model, settings.cache_dir)
+        embedder
+        if embedder is not None
+        else make_embedder(settings.embedding_model, settings.cache_dir, settings.embedding_url)
     )
     own_llm: LLMClient | None = None
     active_llm: LLMClientProtocol

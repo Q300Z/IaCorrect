@@ -27,7 +27,7 @@ Options globales disponibles sur `index`, `stats`, `search` et `analyze` :
 - `--config <chemin>` : chemin explicite vers `iacorrect.toml` (sinon `./iacorrect.toml` est détecté automatiquement avec `--project`, `--all` ou `--with-deps`).
 - `--repo <chemin>` : surcharge ponctuelle du répertoire du dépôt.
 - `--db <chemin>` : surcharge ponctuelle du fichier SQLite.
-- `--llm-url <url>` / `--llm-model <modèle>` / `--embedding-model <modèle>` : surcharge ponctuelle du LLM principal et du modèle d'embedding.
+- `--llm-url <url>` / `--llm-model <modèle>` / `--embedding-model <modèle>` / `--embedding-url <url>` : surcharge ponctuelle du LLM principal, du modèle d'embedding et de l'URL d'un serveur d'embeddings distant (GPU).
 - `--summary-url <url>` / `--summary-model <modèle>` / `--workers <N>` : surcharge du modèle léger et du parallélisme pour `--summarize`.
 - `--max-ram-mb <MiB>` / `--min-free-ram-mb <MiB>` : plafonds RAM du watchdog `MemoryGuard` (tue le processus avant qu'il sature la mémoire du PC).
 
@@ -132,6 +132,35 @@ hors IaCorrect.
 | `hybrid_rrf` | Fusion *Reciprocal Rank Fusion* combinant `fts` et `vector` | Bon équilibre général lexical + sémantique |
 | `hybrid_graph` *(défaut)* | Fusion hybride enrichie par le graphe (`type_relations`, `co_changes`) **et** par l'intention des commits (4ᵉ canal : messages de commit proches de la requête → fichiers touchés) | Meilleur rappel global sur les tickets et évolutions |
 | `intent` | Canal dédié « intent de changement » : KNN sur les **messages de commit** (`vec_commits`), expansion par `commit_files` → les fichiers que des changements passés au message proche ont touchés | « Qu'a-t-on modifié pour un besoin similaire ? » — explorations par intention, impact de changements antérieurs |
+
+### Vectorisation via un serveur d'embeddings (GPU, optionnel)
+
+Par défaut la vectorisation tourne sur CPU via `fastembed`. Pour l'accélérer d'un
+facteur ~5 (mesuré sur dépôt réel : indexation complète ~5× plus rapide), vous pouvez
+pointer IaCorrect vers un **serveur OpenAI-compatible** `/v1/embeddings` — typiquement
+`llama.cpp` compilé avec Vulkan (iGPU AMD/NVIDIA) servant un modèle GGUF comme
+`nomic-embed-text-v1.5` Q8_0. Activation, dans l'ordre de priorité (le plus prioritaire
+en premier) :
+
+```bash
+iacorrect index --embedding-url http://localhost:8090/v1   # surcharge CLI
+```
+
+```toml
+[embeddings]
+base_url = "http://localhost:8090/v1"   # dans iacorrect.toml
+```
+
+```bash
+EMBEDDING_URL=http://localhost:8090/v1 iacorrect index     # variable d'environnement
+```
+
+L'URL d'un serveur distant devient l'**identité du modèle d'embedding** (`remote:<url>`)
+stockée dans les métadonnées de l'index : changer de backend (ou de serveur) force un
+rebuild complet, et `search` refuse un index construit dans un autre espace vectoriel
+(les dimensions identiques ne suffisent pas — jina et nomic font tous deux 768 dims).
+Le montage complet du serveur (conteneur, modèle, flags) est décrit dans
+[docs/CONFIGURATION.md](CONFIGURATION.md), section « Serveur d'embeddings GPU ».
 
 ### Options utiles
 

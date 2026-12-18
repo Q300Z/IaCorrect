@@ -9,9 +9,13 @@ Améliorer iacorrect (indexation, recherche, qualité) à partir des REX réels
 (benchmarks + usage bureau Windows/Eclipse) et maintenir repo, docs et
 intégrations OpenCode/Antigravity synchronisés.
 
-**État : support Rust livré** (chantier du 2026-12-14, voir « Prochaines étapes »).
-Dernier chantier précédent : messages de commit générés par LLM quand le VCS est
-muet (schéma v6, commit `f4eab95`, poussé). **189/189 tests**, ruff OK.
+**État : chantier « embeddings GPU » en cours de finalisation** (voir
+« Prochaines étapes ») : `RemoteEmbedder`/`make_embedder`, `EMBEDDING_URL`,
+garde `remote:<url>`, docs + intégrations à jour, **205/205 tests**, ruff OK ;
+baseline CPU complète relancée avec le code final puis arrêtée à la demande
+de l'utilisateur ; comparatif GPU/CPU ≈ 5–6× retenu dans la doc.
+Dernier chantier livré : support Rust (`7d6895e`) + migration tree-sitter
+généralisée (`7d6895e..f4b032f`), messages de commit LLM (`f4eab95`).
 
 ## Décisions prises & contraintes
 
@@ -178,8 +182,54 @@ Lancer : `uv run --with pytest -- pytest -q` ; lint : `.venv/bin/ruff check src 
   commits non-merge, **0 commit sans message**).
 - `.iacorrect/index.db` = index du repo lui-même (14 commits, v6).
 
+### Bench embedder GPU (llama.cpp Vulkan, 2026-12-18)
+- Objectif : mesurer l'indexation avec embeddings sur GPU (iGPU AMD RADV
+  RENOIR, pas de CUDA/ROCm userland) vs CPU (fastembed ONNX, baseline
+  ~7 sym/s sur l'ancien repo bench).
+- Serveur : `docker run ghcr.io/ggml-org/llama.cpp:server-vulkan` avec
+  `--device /dev/dri/renderD128`, modèle `nomic-ai/nomic-embed-text-v1.5`
+  Q8_0 (146 Mo, dim 768) dans `/tmp/opencode/iacorrect_bench/gpu_test/models`,
+  flags `-ngl 99 -c 2048 -b 2048 -ub 2048 --embeddings`, port hôte 8090.
+  **Piège** : sans `-ub` ≥ longueur max d'un texte, erreur 400 « input too
+  large… increase the physical batch size (current batch size: 512) » — c'est
+  l'ubatch size physique (défaut 512), pas `-b`.
+- Runner : `/tmp/opencode/iacorrect_bench/gpu_test/run_index_bench.py`
+  (classe `GpuEmbedder` implémentant `EmbedderProtocol`, heartbeat sym/s ;
+  `index_repository(settings, full=True, embedder=...)`). Repo de test :
+  `/home/tboutin/Documents/poc_lib_oidc/scribejava` (473 fichiers, 670
+  symboles, 1 545 commits).
+- Microbench serveur : ~48 symboles/s, `gpu_busy_percent` moyen 74 % (max 91).
+- Run GPU complet : **231 s** (2 985 symboles + 1 283 vecteurs commits),
+  ~14–16 sym/s dans le pipeline réel. Baseline CPU (même repo) : ~2,6 sym/s
+  mesurés sur 40 % du run (processus tué par SIGTERM à 200/473 fichiers,
+  cause non élucidée, mémoire OK) → écart GPU/CPU ≈ 5–6×. Re-run CPU complet
+  avec le code final lancé puis **arrêté à la demande de l'utilisateur**
+  (~2,4–2,5 sym/s confirmés pendant le run, cohérent avec la mesure partielle).
+- **Setup pérenne (réutilisable pour tout repo)** :
+  - Modèle : `~/.cache/iacorrect/models/nomic-embed-text-v1.5.Q8_0.gguf`.
+  - Démarre le serveur GPU : `iacorrect-gpu-server` (`~/.local/bin/`, idempotent,
+    télécharge le modèle si absent, attend que l'endpoint réponde). Stop :
+    `docker rm -f iacorrect-embed-gpu`.
+  - Runner : `~/.cache/iacorrect/run_index_bench.py {gpu|cpu} <db> [repo]`
+    (à lancer depuis `~/Documents/IaCorrect` via `uv run` pour l'env) ; un DB
+    par projet. Copie du bench d'origine :
+    `/tmp/opencode/iacorrect_bench/gpu_test/run_index_bench.py`.
+   - **Fait (chantier embeddings GPU)** : `RemoteEmbedder` + `make_embedder`
+     (`embeddings.py`), `EMBEDDING_URL` / `[embeddings].base_url` /
+     `--embedding-url`, identité `remote:<url>` dans la méta (garde anti-mélange
+     des espaces vectoriels, y compris query-time via
+     `_assert_index_embedding_matches`). Validé live contre le serveur GPU.
+
 ## Prochaines étapes
 
+- [ ] **Chantier « embeddings GPU »** (en cours, 2026-12-18) : code + tests
+  (`tests/test_remote_embedder.py`, 16 tests) + docs (README/USAGE/CONFIG/SCHEMA)
+  + intégrations OpenCode (parameters.md, schema-map.md, README env) faits ;
+  resync `~/.config/opencode` et `~/.gemini/config/plugins/iacorrect` faits ;
+  `setup_integrations.sh` + `check_integrations.sh --check` OK. Baseline CPU
+  complète relancée avec le code final puis **arrêtée à la demande de
+  l'utilisateur** (~2,4–2,5 sym/s confirmés) ; comparatif GPU/CPU ≈ 5–6× retenu
+  dans la doc. Reste : commit GPG signé + push.
 - [x] Chantier « messages de commit LLM » (v6) livré, testé live, poussé (`f4eab95`).
 - [x] Chantier « support Rust » livré (`7d6895e`, poussé) : extracteur
   `rust_extractor.py` (grammaire `tree-sitter-rust` réutilisée), intégrations

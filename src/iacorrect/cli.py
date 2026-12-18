@@ -22,11 +22,12 @@ from iacorrect.analyzer import analyze_issue
 from iacorrect.benchmark import run_benchmark
 from iacorrect.compare import run_comparison
 from iacorrect.completion import SHELLS, render_completion
-from iacorrect.config import Settings, WorkspaceConfig
+from iacorrect.config import Settings, WorkspaceConfig, effective_embedding_model
 from iacorrect.db import IndexLockedError, connect
-from iacorrect.embeddings import Embedder
+from iacorrect.embeddings import make_embedder
 from iacorrect.indexer import get_stats, index_repository
 from iacorrect.memory_guard import MemoryGuard, MemoryLimitExceeded
+from iacorrect.protocols import EmbedderProtocol
 from iacorrect.retriever import HybridRetriever, RetrievalHit, annotate_staleness
 from iacorrect.workspace import WorkspaceRetriever
 
@@ -187,7 +188,41 @@ def _warn_index_repo_mismatch(s: Settings) -> None:
         )
 
 
-def _refresh_index_before_search(s: Settings, embedder: Embedder, guard: MemoryGuard) -> None:
+def _assert_index_embedding_matches(s: Settings) -> None:
+    """Fail fast when the index was built with a different embedding model/server.
+
+    The vector dimension is enforced by sqlite-vec at query time, but two
+    different models can share the same dimension (e.g. jina and nomic are both
+    768-dim) and would silently return meaningless cross-space results. The
+    index metadata records the effective identity (see
+    :func:`~iacorrect.config.effective_embedding_model`).
+    """
+    if not s.db_path.is_file():
+        return
+    try:
+        conn = connect(s.db_path, read_only=True)
+        try:
+            meta = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM meta")}
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return  # unreadable meta: the indexer guard will handle it on next write
+    prev_model = meta.get("embedding_model")
+    expected = effective_embedding_model(s)
+    if prev_model and prev_model != expected:
+        raise CliError(
+            f"Index construit avec un autre modèle d'embedding ({prev_model}) "
+            f"que celui actuellement configuré ({expected}).\n"
+            "  Les vecteurs seraient comparés entre deux espaces différents.\n"
+            "  → Reconstruisez avec la même configuration d'embedding "
+            "(EMBEDDING_URL / --embedding-url / --embedding-model) :\n"
+            "    iacorrect index --full"
+        )
+
+
+def _refresh_index_before_search(
+    s: Settings, embedder: EmbedderProtocol, guard: MemoryGuard
+) -> None:
     """Incrementally re-index the target repo so ``search`` reflects on-disk state.
 
     Best-effort freshness gate run by ``search`` before retrieving: only
@@ -328,6 +363,7 @@ def _ensure_default_toml(settings: Settings) -> Path | None:
     if toml_path.exists():
         return None
     proj_name = settings.repo_dir.name or "default"
+    emb_url_line = f'base_url = "{settings.embedding_url}"\n' if settings.embedding_url else ""
     content = (
         f"[llm]\n"
         f'base_url = "{settings.llm_base_url}"\n'
@@ -335,7 +371,9 @@ def _ensure_default_toml(settings: Settings) -> Path | None:
         f'summary_model = "{settings.summary_llm_model}"\n'
         f"summary_workers = {settings.summary_workers}\n\n"
         f"[embeddings]\n"
-        f'model = "{settings.embedding_model}"\n\n'
+        f'model = "{settings.embedding_model}"\n'
+        f"{emb_url_line}"
+        f"\n"
         f"[storage]\n"
         f'data_dir = "./.iacorrect"\n\n'
         f"[memory]\n"
@@ -498,6 +536,12 @@ def main() -> None:
         "--embedding-model",
         default=None,
         help="Override fastembed embedding model (ex. : jinaai/jina-embeddings-v2-base-code)",
+    )
+    common.add_argument(
+        "--embedding-url",
+        default=None,
+        help="OpenAI-compatible embeddings server URL for GPU embeddings "
+        "(ex. : http://localhost:8090/v1). Overrides EMBEDDING_URL env var.",
     )
     common.add_argument(
         "--max-ram-mb",
@@ -792,6 +836,8 @@ def _dispatch(
                 s.llm_model = args.llm_model
             if getattr(args, "embedding_model", None):
                 s.embedding_model = args.embedding_model
+            if getattr(args, "embedding_url", None):
+                s.embedding_url = args.embedding_url
             if getattr(args, "summary_url", None):
                 s.summary_llm_base_url = args.summary_url
             if getattr(args, "summary_model", None):
@@ -806,7 +852,7 @@ def _dispatch(
             if ws is None:
                 parser.error("--all requires --config or iacorrect.toml in current directory")
             results = {}
-            embedders: dict[tuple[str, Path], Embedder] = {}
+            embedders: dict[tuple[str, Path, str | None], EmbedderProtocol] = {}
             guard_settings = _apply_overrides(
                 ws.settings_for_project(next(iter(ws.projects)), respect_db_env=False)
                 if ws.projects
@@ -815,10 +861,12 @@ def _dispatch(
             with MemoryGuard.from_settings(guard_settings, hard_kill=True) as guard:
                 for pname in ws.projects:
                     s = _apply_overrides(ws.settings_for_project(pname, respect_db_env=False))
-                    key = (s.embedding_model, s.cache_dir)
+                    key = (s.embedding_model, s.cache_dir, s.embedding_url)
                     shared_embedder = embedders.get(key)
                     if shared_embedder is None:
-                        shared_embedder = Embedder(s.embedding_model, s.cache_dir)
+                        shared_embedder = make_embedder(
+                            s.embedding_model, s.cache_dir, s.embedding_url
+                        )
                         embedders[key] = shared_embedder
                     results[pname] = index_repository(
                         s,
@@ -944,12 +992,17 @@ def _dispatch(
             _require_index(s)
             _warn_index_repo_mismatch(s)
         with MemoryGuard.from_settings(s, hard_kill=True) as guard:
-            embedder = Embedder(s.embedding_model, s.cache_dir)
+            embedder = make_embedder(s.embedding_model, s.cache_dir, s.embedding_url)
             # Freshness gate: re-index changed files before searching so returned
             # line spans match the current on-disk state (skip on --no-reindex and
             # for multi-project workspace search, which spans several DBs).
             if not is_workspace_search and not getattr(args, "no_reindex", False):
                 _refresh_index_before_search(s, embedder, guard)
+            if not is_workspace_search:
+                # After the freshness gate: a mismatch would have forced a rebuild
+                # already; this catches --no-reindex and stale indexes instead of
+                # silently returning cross-space results.
+                _assert_index_embedding_matches(s)
             if is_workspace_search:
                 with WorkspaceRetriever(ws, args.project, embedder) as retriever:
                     hits = retriever.search_files(
@@ -1104,9 +1157,12 @@ def _dispatch(
             s.llm_model = args.llm_model
         if args.embedding_model:
             s.embedding_model = args.embedding_model
+        if args.embedding_url:
+            s.embedding_url = args.embedding_url
         if not (ws is not None and args.project and args.with_deps):
             _require_index(s)
             _warn_index_repo_mismatch(s)
+            _assert_index_embedding_matches(s)
         with MemoryGuard.from_settings(s, hard_kill=True) as guard:
             if ws is not None and args.project and args.with_deps:
                 res = analyze_issue(

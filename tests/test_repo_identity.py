@@ -51,6 +51,16 @@ class _DeterministicEmbedder:
         return self._vec(text)
 
 
+def _fake_make_embedder(
+    model_name: str,
+    cache_dir: Path,
+    embedding_url: str | None = None,
+    threads: int | None = None,
+) -> _DeterministicEmbedder:
+    """Drop-in replacement for iacorrect.embeddings.make_embedder in tests."""
+    return _DeterministicEmbedder(model_name, cache_dir)
+
+
 class _CtlFakeEmbedder:
     """Controllable 4-dim embedder for read paths: 'token' queries align with stored vectors."""
 
@@ -65,6 +75,16 @@ class _CtlFakeEmbedder:
 
     def embed_passages(self, texts: list[str], batch_size: int = 64) -> list[list[float]]:
         return [self.embed_query(t) for t in texts]
+
+
+def _ctl_make_embedder(
+    model_name: str,
+    cache_dir: Path,
+    embedding_url: str | None = None,
+    threads: int | None = None,
+) -> _CtlFakeEmbedder:
+    """Drop-in replacement for iacorrect.embeddings.make_embedder in tests."""
+    return _CtlFakeEmbedder(model_name, cache_dir)
 
 
 def _run(argv: list[str]) -> tuple[int, str, str]:
@@ -125,7 +145,7 @@ def _run_search(td: Path, db: Path, repo: Path, extra: list[str]) -> tuple[int, 
     old_cwd = os.getcwd()
     os.chdir(td)
     try:
-        with mock.patch("iacorrect.cli.Embedder", _CtlFakeEmbedder):
+        with mock.patch("iacorrect.cli.make_embedder", _ctl_make_embedder):
             return _run(argv)
     finally:
         os.chdir(old_cwd)
@@ -147,7 +167,7 @@ class TestRepoRootMetaWrite(unittest.TestCase):
                 embedding_model="fake-embedder",
                 embedding_dim=16,
             )
-            with mock.patch("iacorrect.indexer.Embedder", _DeterministicEmbedder):
+            with mock.patch("iacorrect.indexer.make_embedder", _fake_make_embedder):
                 index_repository(settings, full=True)
 
             conn = connect(db, read_only=True)

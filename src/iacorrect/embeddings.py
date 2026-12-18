@@ -1,4 +1,4 @@
-"""Local CPU ONNX embeddings via fastembed."""
+"""Text embeddings: local CPU ONNX (fastembed) or remote OpenAI-compatible HTTP server."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import struct
 import time
 from pathlib import Path
 
+import httpx
 from fastembed import TextEmbedding
 
 logger = logging.getLogger(__name__)
@@ -91,3 +92,128 @@ class Embedder:
         model = self._get_model()
         vec = next(iter(model.embed([prepared])))
         return vec.tolist()
+
+
+class RemoteEmbedderError(RuntimeError):
+    """Raised when the remote embeddings server is unreachable or returns a bad response."""
+
+
+class RemoteEmbedder:
+    """Embeddings via an OpenAI-compatible HTTP server (e.g. llama.cpp Vulkan GPU).
+
+    Same contract as :class:`Embedder` (:class:`~iacorrect.protocols.EmbedderProtocol`),
+    so it can be injected wherever an embedder is expected. The server must expose
+    ``POST {base_url}/embeddings`` accepting ``{"model": ..., "input": [str, ...]}``
+    and returning OpenAI-shaped ``{"data": [{"index": i, "embedding": [...]}, ...]}``.
+
+    ``model_name`` is the vector-space identity stored in the index metadata
+    (``embedding_model``) so switching server or backend forces a full rebuild
+    instead of silently mixing vector spaces of the same dimension.
+    """
+
+    def __init__(
+        self,
+        base_url: str,
+        model: str = "text-embedding",
+        timeout: float = 120.0,
+        max_retries: int = 3,
+    ) -> None:
+        url = base_url.rstrip("/")
+        # Identity stored in index metadata: matches config.effective_embedding_model
+        # (raw URL, without the /embeddings path suffix).
+        self.model_name = f"remote:{url}"
+        if not url.endswith("/embeddings"):
+            url = f"{url}/embeddings"
+        self.endpoint = url
+        self.model = model
+        self._client = httpx.Client(timeout=timeout)
+        self._max_retries = max_retries
+        # The heartbeat logger below is the single progress signal for remote
+        # embedding: per-request httpx INFO lines would otherwise flood stderr
+        # during long indexing runs.
+        logging.getLogger("httpx").setLevel(logging.WARNING)
+
+    @property
+    def dim(self) -> int:
+        return len(self.embed_query("dimension check"))
+
+    def _post(self, texts: list[str]) -> list[list[float]]:
+        payload = {"model": self.model, "input": texts}
+        for attempt in range(self._max_retries + 1):
+            try:
+                resp = self._client.post(self.endpoint, json=payload)
+            except httpx.TransportError as exc:
+                if attempt >= self._max_retries:
+                    raise RemoteEmbedderError(
+                        f"Serveur d'embeddings injoignable ({self.endpoint}) : {exc}"
+                    ) from exc
+                time.sleep(min(2**attempt, 8))
+                continue
+            if resp.status_code >= 500 or resp.status_code == 429:
+                if attempt >= self._max_retries:
+                    raise RemoteEmbedderError(
+                        f"Serveur d'embeddings en erreur HTTP {resp.status_code} "
+                        f"({self.endpoint}) : {resp.text[:200]}"
+                    )
+                time.sleep(min(2**attempt, 8))
+                continue
+            if resp.status_code != 200:
+                raise RemoteEmbedderError(
+                    f"Serveur d'embeddings : HTTP {resp.status_code} "
+                    f"({self.endpoint}) : {resp.text[:300]}"
+                )
+            try:
+                data = resp.json()["data"]
+            except (ValueError, KeyError, TypeError) as exc:
+                raise RemoteEmbedderError(
+                    f"Réponse d'embeddings inattendue ({self.endpoint}) : {resp.text[:200]}"
+                ) from exc
+            return [item["embedding"] for item in sorted(data, key=lambda d: d.get("index", 0))]
+        raise RemoteEmbedderError(f"POST {self.endpoint} : échec après retries")  # pragma: no cover
+
+    def embed_passages(self, texts: list[str], batch_size: int = 16) -> list[list[float]]:
+        """Embed passages over HTTP in batches, with the same heartbeat logs as Embedder."""
+        if not texts:
+            return []
+        total = len(texts)
+        out: list[list[float]] = []
+        t0 = time.perf_counter()
+        last_log = t0
+        done = 0
+        for i in range(0, total, batch_size):
+            chunk = texts[i : i + batch_size]
+            out.extend(self._post(chunk))
+            done += len(chunk)
+            now = time.perf_counter()
+            if total >= _PROGRESS_LOG_MIN_TEXTS and now - last_log >= _PROGRESS_LOG_INTERVAL_S:
+                elapsed = now - t0
+                rate = done / elapsed if elapsed > 0 else 0.0
+                eta = (total - done) / rate if rate > 0 else 0.0
+                logger.info(
+                    "Embedding progress: %d/%d texts (%.1f%%) | %.1f sym/s | elapsed=%.0fs | eta=%.0fs",
+                    done,
+                    total,
+                    100.0 * done / total,
+                    rate,
+                    elapsed,
+                    eta,
+                )
+                last_log = now
+        return out
+
+    def embed_query(self, text: str) -> list[float]:
+        """Embed a single search query over HTTP."""
+        return self._post([text])[0]
+
+
+def make_embedder(
+    model_name: str,
+    cache_dir: Path,
+    embedding_url: str | None = None,
+    threads: int | None = None,
+) -> Embedder | RemoteEmbedder:
+    """Build the embedder for a settings pair: remote HTTP server when a URL is set,
+    otherwise local fastembed on CPU."""
+    if embedding_url:
+        return RemoteEmbedder(embedding_url)
+    return Embedder(model_name, cache_dir, threads=threads)

@@ -4,7 +4,7 @@
 
 Outil modulaire d’intelligence de codebase : indexation incrémentale multi-langages (**Git & SVN**), recherche hybride (**SQLite FTS5 + `sqlite-vec` + graphe de types**), analyse d’issues en 2 passes avec outils bornés, et mesure de **Recall@K / Precision@K** sans fuite sur `co_changes`.
 
-Conçu pour fonctionner 100 % en local avec **Ollama** (ou `llama-server`) et des embeddings CPU (`fastembed`).
+Conçu pour fonctionner 100 % en local avec **Ollama** (ou `llama-server`) et des embeddings CPU (`fastembed`) — ou, optionnellement, via un **serveur d'embeddings GPU** (llama.cpp Vulkan, `EMBEDDING_URL`) pour une vectorisation ~5× plus rapide.
 
 ---
 
@@ -84,7 +84,7 @@ Consultez les guides détaillés en français :
 IaCorrect transforme un dépôt de code en base de connaissances interrogeable. Pipeline en 4 étapes :
 
 1. **Indexation (AST)** : des extracteurs par langage parsent chaque fichier et en extraient la *structure* — classes, méthodes, signatures, imports, relations de types — plutôt que le texte brut. Chaque symbole est stocké avec un extrait borné de son corps.
-2. **Vectorisation (embeddings)** : un modèle local (`jina-embeddings-v2-base-code`, 100 % CPU) convertit symboles et textes en vecteurs de 768 nombres (« embeddings »), stockés dans SQLite via `sqlite-vec`. Deux contenus sémantiquement proches ont des vecteurs proches — c'est ce qui permet de retrouver du code avec des mots qui n'y figurent pas.
+2. **Vectorisation (embeddings)** : un modèle local (`jina-embeddings-v2-base-code`, 100 % CPU — ou un serveur GPU llama.cpp Vulkan via `EMBEDDING_URL`) convertit symboles et textes en vecteurs de 768 nombres (« embeddings »), stockés dans SQLite via `sqlite-vec`. Deux contenus sémantiquement proches ont des vecteurs proches — c'est ce qui permet de retrouver du code avec des mots qui n'y figurent pas.
 3. **Résumés métier (optionnel, `--summarize`)** : un LLM local décrit chaque fichier en 2-3 phrases. Il ne lit jamais le fichier entier : seulement un squelette borné (~9 Ko : signatures + extraits des 20 symboles les plus représentatifs). Le résumé est réutilisé tant que le fichier ne change pas.
 4. **Recherche hybride** : une requête combine 4 signaux — texte intégral (FTS5), similarité vectorielle des symboles, similarité avec les résumés métier, graphe de types et co-changes git — fusionnés par RRF. Résultat : des citations `fichier:ligne` vérifiables, en ~1 s quelle que soit la taille du dépôt (mesuré : 0 hallucination sur 31 citations vérifiées en conditions réelles).
 
@@ -161,7 +161,7 @@ Manuellement, sinon :
   - `text_extractors.py` : `.md` (code-fence safe), `.properties` (gestion `:` et `\`) et `TextConfigExtractor` (`.toml` / `.yaml` / `.yml` / `.sh` / `.gradle` / `.kts` / `.txt` / `Makefile` / `GNUmakefile`, rôle `doc`/`config`)
 - **Abstraction VCS** ([src/iacorrect/vcs.py](src/iacorrect/vcs.py)) : support **Git** (`-c core.quotePath=false`, working tree non commité inclus) et **SVN** (`--non-interactive`, `relative-url`, streaming XML `--limit 5000`, purge récursive de dossiers).
 - **Stockage SQLite** ([src/iacorrect/db.py](src/iacorrect/db.py)) : WAL + `busy_timeout=10000`, FTS5 (`fts_symbols`, `fts_files`, `fts_ui` avec découpage acronymes/CamelCase) et tables vectorielles séparées **`vec_symbols`** + **`vec_summaries`** (`sqlite-vec`, cosinus 768 dims).
-- **Embeddings locaux CPU** ([src/iacorrect/embeddings.py](src/iacorrect/embeddings.py)) : `fastembed` (`jinaai/jina-embeddings-v2-base-code`, 768 dims, **8 192 tokens**, zéro VRAM).
+- **Embeddings locaux CPU ou GPU** ([src/iacorrect/embeddings.py](src/iacorrect/embeddings.py)) : `fastembed` (`jinaai/jina-embeddings-v2-base-code`, 768 dims, **8 192 tokens**, zéro VRAM) ou serveur OpenAI-compatible (`RemoteEmbedder` : llama.cpp Vulkan, retries, batching) activé par `EMBEDDING_URL` / `[embeddings].base_url` / `--embedding-url`. L'identité du backend (`remote:<url>`) est stockée dans les métadonnées de l'index : tout changement force un rebuild complet plutôt que de mélanger deux espaces vectoriels.
 - **Analyse & évaluation** ([src/iacorrect/retriever.py](src/iacorrect/retriever.py), [src/iacorrect/analyzer.py](src/iacorrect/analyzer.py), [src/iacorrect/benchmark.py](src/iacorrect/benchmark.py), [src/iacorrect/compare.py](src/iacorrect/compare.py)) : Repo Map multi-modules équilibré et Pass 2 avec outils bornés (`read_symbol`, `read_lines`, `find_implementations`, `find_references`, protégés contre le path traversal).
 
 ---
@@ -193,7 +193,7 @@ Manuellement, sinon :
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 
-# Suite de tests unitaires et E2E (189 tests)
+# Suite de tests unitaires et E2E (205 tests)
 .venv/bin/python -m unittest discover -s tests -v
 ```
 

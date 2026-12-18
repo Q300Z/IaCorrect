@@ -55,6 +55,16 @@ class _DeterministicEmbedder:
         return self._vec(text)
 
 
+def _fake_make_embedder(
+    model_name: str,
+    cache_dir: Path,
+    embedding_url: str | None = None,
+    threads: int | None = None,
+) -> _DeterministicEmbedder:
+    """Drop-in replacement for iacorrect.embeddings.make_embedder in tests."""
+    return _DeterministicEmbedder(model_name, cache_dir)
+
+
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(
         ["git", "-c", "commit.gpgsign=false", "-C", str(repo), *args],
@@ -187,7 +197,7 @@ class TestSearchFreshnessGate(unittest.TestCase):
         old_cwd = os.getcwd()
         os.chdir(td)  # hermetic: no iacorrect.toml picked up from the project repo
         try:
-            with mock.patch("iacorrect.cli.Embedder", _DeterministicEmbedder):
+            with mock.patch("iacorrect.cli.make_embedder", _fake_make_embedder):
                 return _run(argv, {"EMBEDDING_MODEL": "fake-embedder"})
         finally:
             os.chdir(old_cwd)

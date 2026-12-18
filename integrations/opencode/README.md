@@ -71,6 +71,7 @@ cd ~/.config/opencode && bun install
 | `IACORRECT_ROOT` | Fallback project root when the context provides no worktree/directory (Code Mode, subagents) | none (worktree detection) |
 | `IACORRECT_DB_PATH` | CLI-level database override, inherited by every subprocess (priority `--db` > env > toml) | none (auto-discovery) |
 | `IACORRECT_TIMEOUT_MS` | Per-invocation CLI timeout, in milliseconds | `600000` (10 min) |
+| `EMBEDDING_URL` | Optional OpenAI-compatible embeddings server (GPU) used for vectorization instead of local CPU `fastembed` (priority `--embedding-url` > toml `[embeddings].base_url` > env) | none (CPU `fastembed`) |
 
 ## Examples
 

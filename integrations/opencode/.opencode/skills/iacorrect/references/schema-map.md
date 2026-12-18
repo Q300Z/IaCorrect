@@ -15,7 +15,7 @@ they are managed by the search engine, not meant for direct SQL.
 | `commits` | commit history (change-intent messages; merges and mechanical release messages excluded) | `hash`, `message`, `committed_at`, `source` (`vcs` = human message, `llm` = LLM-drafted for empty-message commits) | what did past commits say; find commits similar to a need |
 | `commit_files` | files touched per commit | `commit_hash`, `file_path` | which files did commit X touch; which commits touched file Y |
 | `ui_strings` | UI / routing / i18n strings | `file_path`, `line`, `kind`, `key`, `text` | routing or translation strings |
-| `meta` | key/value index metadata | `key`, `value` | `repo_root`, `repo_identity`, `embedding_model`, `embedding_dim`, `last_indexed_commit`, `last_dirty_paths` |
+| `meta` | key/value index metadata | `key`, `value` | `repo_root`, `repo_identity`, `embedding_model` (model name, or `remote:<url>` when an embeddings server is configured), `embedding_dim`, `last_indexed_commit`, `last_dirty_paths` |
 
 Enumerated values (the subset present depends on the language / extractors):
 

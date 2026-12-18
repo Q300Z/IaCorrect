@@ -16,9 +16,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from iacorrect.config import Settings
+from iacorrect.config import Settings, effective_embedding_model
 from iacorrect.db import connect, init_schema, reset_index_db, split_identifier_tokens
-from iacorrect.embeddings import Embedder, pack_vector
+from iacorrect.embeddings import make_embedder, pack_vector
 from iacorrect.extractors import (
     ExtractedSymbol,
     FileExtraction,
@@ -645,8 +645,8 @@ def index_repository(
     if memory_guard is not None:
         memory_guard.check_now("index start")
 
-    active_embedder: EmbedderProtocol = (
-        embedder if embedder is not None else Embedder(settings.embedding_model, settings.cache_dir)
+    active_embedder: EmbedderProtocol = embedder if embedder is not None else make_embedder(
+        settings.embedding_model, settings.cache_dir, settings.embedding_url
     )
     emb_dim = active_embedder.dim
 
@@ -743,14 +743,15 @@ def _open_index_db(
             full = True
         prev_model = meta.get("embedding_model")
         prev_dim = meta.get("embedding_dim")
-        if (prev_model and prev_model != settings.embedding_model) or (
+        current_model = effective_embedding_model(settings)
+        if (prev_model and prev_model != current_model) or (
             prev_dim and int(prev_dim) != emb_dim
         ):
             logger.info(
                 "Embedding model changed (%s/%s -> %s/%s); forcing full rebuild.",
                 prev_model,
                 prev_dim,
-                settings.embedding_model,
+                current_model,
                 emb_dim,
             )
             full = True
@@ -1309,7 +1310,7 @@ def _finalize_index(
                 # Checkout identity (repo URL, or svn root + branch path): detects
                 # svn switch and repo swaps that revision numbers alone cannot.
                 ("repo_identity", vcs.repository_identity()),
-                ("embedding_model", settings.embedding_model),
+                ("embedding_model", effective_embedding_model(settings)),
                 ("embedding_dim", str(emb_dim)),
                 ("last_dirty_paths", json.dumps(sorted(current_dirty))),
             ):

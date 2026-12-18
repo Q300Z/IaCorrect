@@ -77,7 +77,7 @@ Clés écrites par l'indexeur (fin d'indexation) :
 | `last_indexed_commit` | révision VCS courante (git/svn) | base de l'indexation incrémentale |
 | `repo_root` | chemin résolu du dépôt indexé | garde « index incohérent » (avertit quand la cible courante diffère) |
 | `repo_identity` | identité du checkout (URL de dépôt, ou racine+branche svn) | détecte `svn switch` / remplacement de dépôt qu'un numéro de révision ne voit pas |
-| `embedding_model` | nom du modèle d'embeddings | mismatch avec la configuration → rebuild complet forcé |
+| `embedding_model` | nom du modèle d'embeddings — ou `remote:<url>` lorsqu'un serveur d'embeddings distant est configuré (`EMBEDDING_URL`) | mismatch avec la configuration → rebuild complet forcé |
 | `embedding_dim` | dimension (ex. `768`) | mismatch → rebuild complet forcé |
 | `last_dirty_paths` | tableau JSON des fichiers sales au dernier run | détection des modifications du working tree entre deux runs |
 

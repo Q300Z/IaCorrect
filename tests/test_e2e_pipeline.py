@@ -50,6 +50,16 @@ class _DeterministicEmbedder:
         return self._vec(text)
 
 
+def _fake_make_embedder(
+    model_name: str,
+    cache_dir: Path,
+    embedding_url: str | None = None,
+    threads: int | None = None,
+) -> _DeterministicEmbedder:
+    """Drop-in replacement for iacorrect.embeddings.make_embedder in E2E tests."""
+    return _DeterministicEmbedder(model_name, cache_dir)
+
+
 class _ScriptedLLM:
     """Deterministic mock LLM exercising Pass 1 JSON, summaries, and Pass 2 bounded tools."""
 
@@ -285,11 +295,11 @@ public class JsonTokenExtractor implements TokenExtractor {
             )
 
             with (
-                patch("iacorrect.indexer.Embedder", _DeterministicEmbedder),
+                patch("iacorrect.indexer.make_embedder", _fake_make_embedder),
                 patch("iacorrect.indexer.LLMClient", _ScriptedLLM),
-                patch("iacorrect.analyzer.Embedder", _DeterministicEmbedder),
+                patch("iacorrect.analyzer.make_embedder", _fake_make_embedder),
                 patch("iacorrect.analyzer.LLMClient", _ScriptedLLM),
-                patch("iacorrect.benchmark.Embedder", _DeterministicEmbedder),
+                patch("iacorrect.benchmark.make_embedder", _fake_make_embedder),
             ):
                 # 1. Full index + summaries
                 res1 = index_repository(settings, full=True, summarize=True, max_summaries=10)
@@ -398,7 +408,7 @@ public class TokenService {
                     embedding_model="fake-embedder",
                     embedding_dim=16,
                 )
-                with patch("iacorrect.indexer.Embedder", _DeterministicEmbedder):
+                with patch("iacorrect.indexer.make_embedder", _fake_make_embedder):
                     res = index_repository(settings, full=True)
                 self.assertGreater(
                     res["stats"]["files_total"], 0, f"{repo.name} : aucun fichier indexé"

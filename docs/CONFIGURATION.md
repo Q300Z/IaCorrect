@@ -33,7 +33,7 @@ uv sync
 > Windows (documenté dans les notes du workspace de production) ; voir la
 > section dépannage de ce guide.
 
-> Les embeddings (`jinaai/jina-embeddings-v2-base-code`, 768 dimensions, 8 192 tokens de contexte) tournent **100 % sur CPU** via `fastembed` : aucune VRAM n'est consommée pour la vectorisation.
+> Les embeddings (`jinaai/jina-embeddings-v2-base-code`, 768 dimensions, 8 192 tokens de contexte) tournent **100 % sur CPU** via `fastembed` : aucune VRAM n'est consommée pour la vectorisation. Un **serveur d'embeddings GPU** (llama.cpp Vulkan, voir la section « Serveur d'embeddings GPU » plus bas) peut être branché à la place via `EMBEDDING_URL` — même modèle de sortie côté index, vectorisation ~5× plus rapide.
 
 ---
 
@@ -106,6 +106,7 @@ Variables principales dans `.env` (centralisables aussi dans `iacorrect.toml` vi
 - `LLM_BASE_URL=http://localhost:11434/v1` (ou `http://localhost:8080/v1` pour `llama-server`)
 - `LLM_MODEL=qwen4:32b`
 - `EMBEDDING_MODEL=jinaai/jina-embeddings-v2-base-code`
+- `EMBEDDING_URL=http://localhost:8090/v1` : **optionnel** — active un serveur d'embeddings OpenAI-compatible (GPU) à la place de `fastembed` CPU. surchargeable par `--embedding-url` (CLI) ; équivalent toml : `[embeddings].base_url` (priorité toml > env, comme pour `LLM_BASE_URL`). Voir « Serveur d'embeddings GPU » ci-dessous.
 - `SUMMARY_LLM_BASE_URL` / `SUMMARY_LLM_MODEL` / `SUMMARY_WORKERS` : modèle léger et nombre de workers parallèles pour `index --summarize`
 - `IACORRECT_CONFIG=./iacorrect.toml` (pour le mode multi-projets)
 - `IACORRECT_ROOT` : racine du projet pour la recherche automatique de `.env` et `iacorrect.toml` (par défaut le répertoire courant `.`). Le plugin OpenCode (`iacorrect_*`) l'honore aussi comme racine explicite de secours lorsque le contexte de session est absent (usage headless / Code Mode)
@@ -114,6 +115,59 @@ Variables principales dans `.env` (centralisables aussi dans `iacorrect.toml` vi
 - `IACORRECT_MAX_RAM_MB`, `IACORRECT_MAX_RAM_PERCENT` (défaut `70`), `IACORRECT_MIN_FREE_RAM_MB` (défaut `1024`), `IACORRECT_EMBED_BATCH_SIZE` (défaut `16`), `IACORRECT_INDEX_BATCH_FILES` (défaut `100`) : protection anti-OOM (`MemoryGuard`) et indexation en streaming par lots (également configurables via `[memory]` dans `iacorrect.toml`).
 
 > **Respect de `.gitignore`, `svn:ignore` et des dossiers générés** : lors de l'indexation, IaCorrect respecte automatiquement le `.gitignore` du dépôt (via `git ls-files` en Git, ou filtrage `.gitignore` en SVN / dossier simple) ainsi que les propriétés `svn:ignore` des répertoires SVN (lecture récursive via `svn propget -R`, mise en cache par processus) ; il exclut les dossiers générés (`node_modules`, `.nuxt`, `.output`, `output`, `.next`, `.svelte-kit`, `.turbo`, `dist`, `target`, `build`, `coverage`, `vendor`, `third_party`, `.cache`, `.iacorrect`, `__pycache__`, `.venv`, `venv`, `.idea`, `.vscode`, `.mvn`, `.gradle`, etc.), les fichiers `CACHEDIR.TAG` et les bundles JS minifiés. Ces exclusions par défaut sont **possédées par language** dans le code (`EXCLUDED_DIRS`/`EXCLUDED_EXTENSIONS` de chaque extracteur, plus une couche outillage VCS/éditeurs/caches) ; vos exclusions `[index]` s'y **ajoutent** (elles ne retirent jamais les défauts, et acceptent des glob comme `*.egg-info`). Des exclusions supplémentaires sont configurables via `[index]` (voir la section 4).
+
+### Serveur d'embeddings GPU (optionnel)
+
+La vectorisation CPU (`fastembed`) est le facteur limitant de l'indexation des gros
+dépôts. Un serveur `llama.cpp` compilé **Vulkan** sur le GPU/iGPU accélère la
+vectorisation d'un facteur ~5 (mesuré sur un dépôt réel de 473 fichiers : 231 s pour
+2 985 symboles + 1 283 vecteurs, GPU iGPU AMD RADV, modèle `nomic-embed-text-v1.5`
+Q8_0 en GGUF, 768 dimensions).
+
+Prérequis : Docker (ou Podman) et le GPU exposé à travers `/dev/dri/renderD128`.
+
+```bash
+# 1. Modèle (une seule fois, ~146 Mo) puis démarrage du serveur
+mkdir -p ~/.cache/iacorrect/models
+curl -sL -o ~/.cache/iacorrect/models/nomic-embed-text-v1.5.Q8_0.gguf \
+  https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF/resolve/main/nomic-embed-text-v1.5.Q8_0.gguf
+
+docker run -d --name iacorrect-embed-gpu \
+  --device /dev/dri/renderD128:/dev/dri/renderD128 \
+  -v ~/.cache/iacorrect/models:/models:ro \
+  -p 8090:8080 \
+  ghcr.io/ggml-org/llama.cpp:server-vulkan \
+  -m /models/nomic-embed-text-v1.5.Q8_0.gguf \
+  --host 0.0.0.0 --port 8080 \
+  -ngl 99 -c 2048 -b 2048 -ub 2048 --embeddings
+```
+
+Flags essentiels : `--embeddings` (active l'endpoint `/v1/embeddings`), `-ngl 99`
+(toutes les couches sur GPU), `-c 2048 -b 2048 -ub 2048` (contexte et taille de lot).
+Un helper prêt à l'emploi existe : `iacorrect-gpu-server` (téléchargement du modèle,
+conteneur, attente de disponibilité).
+
+```bash
+# 2. Vérifier que le serveur répond
+curl -s http://localhost:8090/v1/embeddings -H 'Content-Type: application/json' \
+  -d '{"input": ["ping"]}' | head -c 120
+
+# 3. Pointer IaCorrect dessus (priorité décroissante : CLI > toml > env)
+iacorrect index --embedding-url http://localhost:8090/v1
+# ou dans iacorrect.toml : [embeddings].base_url = "http://localhost:8090/v1"
+# ou par variable d'environnement :
+EMBEDDING_URL=http://localhost:8090/v1 iacorrect index
+```
+
+Notes :
+
+- Le port **8090** est réservé aux embeddings dans le workspace de production (le LLM
+  local occupe d'autres ports) ; adaptez si nécessaire.
+- Arrêt : `docker rm -f iacorrect-embed-gpu`.
+- Le modèle GPU (`nomic`) et le modèle CPU (`jina`) font tous deux des vecteurs
+  768 dimensions mais vivent dans **des espaces différents** : passer de l'un à
+  l'autre force un rebuild complet (l'identité `remote:<url>` est journalisée dans
+  les métadonnées de l'index — voir [docs/SCHEMA.md](SCHEMA.md)).
 
 ---
 
@@ -190,6 +244,8 @@ model = "qwen4:32b"
 
 [embeddings]
 model = "jinaai/jina-embeddings-v2-base-code"
+# Optionnel : serveur d'embeddings OpenAI-compatible (GPU, llama.cpp Vulkan…)
+# base_url = "http://localhost:8090/v1"
 
 [storage]
 data_dir = "./data"

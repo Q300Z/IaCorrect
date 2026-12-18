@@ -12,7 +12,7 @@ from pathlib import Path
 
 from iacorrect.config import Settings
 from iacorrect.db import connect
-from iacorrect.embeddings import Embedder
+from iacorrect.embeddings import make_embedder
 from iacorrect.retriever import HybridRetriever
 
 _IGNORE_MSG_RE = re.compile(
@@ -160,7 +160,7 @@ def run_benchmark(settings: Settings, limit: int = 40) -> dict:
         raise RuntimeError("No usable historical commits found for benchmark.")
 
     conn = connect(settings.db_path)
-    embedder = Embedder(settings.embedding_model, settings.cache_dir)
+    embedder = make_embedder(settings.embedding_model, settings.cache_dir, settings.embedding_url)
     retriever = HybridRetriever(conn, embedder)
 
     modes = ("fts", "vector", "hybrid_rrf", "hybrid_graph", "intent", "sym_hybrid")

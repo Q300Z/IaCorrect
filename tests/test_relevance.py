@@ -50,6 +50,16 @@ class _CtlEmbedder:
         return [1.0, 0.0, 0.0, 0.0] if "token" in text.lower() else [0.0, 1.0, 0.0, 0.0]
 
 
+def _fake_make_embedder(
+    model_name: str,
+    cache_dir: Path,
+    embedding_url: str | None = None,
+    threads: int | None = None,
+) -> _CtlEmbedder:
+    """Drop-in replacement for iacorrect.embeddings.make_embedder in tests."""
+    return _CtlEmbedder(model_name, cache_dir)
+
+
 def _make_search_db(path: Path) -> None:
     """Minimal index: two 'code' files with identical unit vectors, no FTS rows."""
     conn = connect(path)
@@ -141,7 +151,7 @@ class TestSearchRelevanceCli(unittest.TestCase):
         old_cwd = os.getcwd()
         os.chdir(td)  # hermetic: no iacorrect.toml picked up from the project repo
         try:
-            with mock.patch("iacorrect.cli.Embedder", _CtlEmbedder):
+            with mock.patch("iacorrect.cli.make_embedder", _fake_make_embedder):
                 return _run(argv)
         finally:
             os.chdir(old_cwd)

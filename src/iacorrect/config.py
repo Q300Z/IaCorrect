@@ -93,6 +93,9 @@ class Settings:
             "jinaai/jina-embeddings-v2-base-code",
         )
     )
+    # OpenAI-compatible embeddings server (e.g. llama.cpp Vulkan GPU). When set,
+    # embeddings run remotely instead of fastembed on CPU.
+    embedding_url: str | None = field(default_factory=lambda: os.getenv("EMBEDDING_URL") or None)
     embedding_dim: int = 768
 
     # --- Indexing limits & memory guard ---
@@ -168,6 +171,7 @@ class Settings:
                 summary_llm_model=ws.summary_llm_model,
                 summary_workers=ws.summary_workers,
                 embedding_model=ws.embedding_model,
+                embedding_url=ws.embedding_url,
                 max_ram_mb=ws.max_ram_mb,
                 max_ram_percent=ws.max_ram_percent,
                 min_free_ram_mb=ws.min_free_ram_mb,
@@ -177,6 +181,20 @@ class Settings:
                 exclude_patterns=ws.exclude_patterns,
             )
         return cls()
+
+
+def effective_embedding_model(settings: Settings) -> str:
+    """Embedding model identity as persisted in index metadata (``embedding_model``).
+
+    When a remote embeddings server is configured, the server URL defines the
+    vector space: the identity becomes ``remote:<url>`` so switching between a
+    local and a remote backend (or between servers) forces a full rebuild
+    instead of silently mixing vector spaces of the same dimension (e.g. jina
+    and nomic are both 768-dim).
+    """
+    if settings.embedding_url:
+        return f"remote:{settings.embedding_url.rstrip('/')}"
+    return settings.embedding_model
 
 
 @dataclass
@@ -201,6 +219,7 @@ class WorkspaceConfig:
     llm_base_url: str
     llm_model: str
     embedding_model: str
+    embedding_url: str | None = None
     summary_llm_base_url: str = "http://localhost:11434/v1"
     summary_llm_model: str = "qwen2.5-coder:7b"
     summary_workers: int = 4
@@ -270,6 +289,9 @@ class WorkspaceConfig:
             emb_sec.get("model")
             or os.getenv("EMBEDDING_MODEL", "jinaai/jina-embeddings-v2-base-code")
         )
+        embedding_url = emb_sec.get("base_url") or os.getenv("EMBEDDING_URL") or None
+        if embedding_url:
+            embedding_url = str(embedding_url)
         raw_max_ram = mem_sec.get("max_ram_mb")
         max_ram_mb = (
             int(raw_max_ram) if raw_max_ram is not None else _env_int("IACORRECT_MAX_RAM_MB", None)
@@ -348,6 +370,7 @@ class WorkspaceConfig:
             summary_llm_model=summary_llm_model,
             summary_workers=summary_workers,
             embedding_model=embedding_model,
+            embedding_url=embedding_url,
             max_ram_mb=max_ram_mb,
             max_ram_percent=max_ram_percent,
             min_free_ram_mb=min_free_ram_mb,
@@ -411,6 +434,7 @@ class WorkspaceConfig:
             summary_llm_model=self.summary_llm_model,
             summary_workers=self.summary_workers,
             embedding_model=self.embedding_model,
+            embedding_url=self.embedding_url,
             max_ram_mb=self.max_ram_mb,
             max_ram_percent=self.max_ram_percent,
             min_free_ram_mb=self.min_free_ram_mb,
