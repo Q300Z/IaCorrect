@@ -21,6 +21,7 @@ from iacorrect.extractors.html_extractor import HtmlExtractor
 from iacorrect.extractors.java_extractor import JavaExtractor
 from iacorrect.extractors.js_extractor import JsExtractor
 from iacorrect.extractors.jsp_extractor import JspExtractor
+from iacorrect.extractors.prisma_extractor import PrismaExtractor
 from iacorrect.extractors.python_extractor import PythonExtractor
 from iacorrect.extractors.rust_extractor import RustExtractor
 from iacorrect.extractors.sql_extractor import SqlExtractor
@@ -1761,6 +1762,145 @@ public:
         ]:
             ext = self._extract(code, f"src/{name}.cpp")
             self.assertEqual(ext.language, "cpp")
+
+
+class TestPrismaExtractor(unittest.TestCase):
+    EX_FIXTURE = """/// The account table.
+/// Auth-related columns live here.
+model User {
+  // internal note, never a doc
+  id    Int      @id @default(autoincrement())
+  /// Contact email, always unique.
+  email String   @unique @db.VarChar(255)
+  name  String?
+  role  Role     @default(USER)
+  org   Org      @relation(fields: [orgId], references: [id])
+  orgId Int
+  posts Post[]
+  meta  Json?
+
+  @@index([email])
+  @@map("users")
+}
+
+model Org {
+  id    Int    @id
+  users User[]
+}
+
+enum Role {
+  USER
+  ADMIN @map("admin")
+}
+
+/// Legacy table (Prisma 4 syntax).
+type Legacy {
+  id Int @id
+}
+
+view OldView {
+  id Int
+}
+
+/// Primary database.
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+"""
+
+    def _extract(self, code: str, path: str = "prisma/schema.prisma") -> PrismaExtractor:
+        return PrismaExtractor().extract(path, code, sha256_text(code))
+
+    def test_symbols_relations_and_skeleton(self) -> None:
+        ext = self._extract(self.EX_FIXTURE)
+        self.assertEqual(ext.language, "prisma")
+        self.assertEqual(ext.file_role, "code")
+        # Prisma schemas declare no namespace and no package.
+        self.assertEqual(ext.package_name, "")
+        self.assertEqual(ext.imports, [])
+
+        models = {s.name for s in ext.symbols if s.symbol_type == "prisma_model"}
+        self.assertEqual(models, {"User", "Org", "Legacy", "OldView"})
+        enums = {s.name for s in ext.symbols if s.symbol_type == "prisma_enum"}
+        self.assertEqual(enums, {"Role"})
+        configs = {s.name for s in ext.symbols if s.symbol_type == "prisma_config"}
+        self.assertEqual(configs, {"db", "client"})
+        # Enum members are not symbols (C# precedent): USER/ADMIN never appear.
+        self.assertFalse(
+            any(s.name in ("USER", "ADMIN") for s in ext.symbols)
+        )
+        # Model fields are symbols (cpp_field precedent).
+        user_fields = {
+            s.name for s in ext.symbols if s.symbol_type == "prisma_field" and s.parent_name == "User"
+        }
+        self.assertEqual(
+            user_fields, {"id", "email", "name", "role", "org", "orgId", "posts", "meta"}
+        )
+        user = next(s for s in ext.symbols if s.name == "User" and s.symbol_type == "prisma_model")
+        # Multi-line /// chains attach; // developer comments never do.
+        self.assertEqual(user.doc, "The account table.\nAuth-related columns live here.")
+        email = next(
+            s for s in ext.symbols if s.name == "email" and s.symbol_type == "prisma_field"
+        )
+        self.assertEqual(email.doc, "Contact email, always unique.")
+        id_field = next(
+            s for s in ext.symbols if s.name == "id" and s.symbol_type == "prisma_field"
+        )
+        self.assertEqual(id_field.doc, "")
+        db = next(s for s in ext.symbols if s.name == "db" and s.symbol_type == "prisma_config")
+        self.assertEqual(db.doc, "Primary database.")
+        self.assertIn('provider = "postgresql"', db.body_preview)
+
+        rel_set = {(r.source_class, r.relation, r.target_type) for r in ext.relations}
+        self.assertIn(("User", "uses_type", "Org"), rel_set)
+        self.assertIn(("User", "uses_type", "Role"), rel_set)
+        self.assertIn(("User", "uses_type", "Post"), rel_set)  # array field type
+        self.assertIn(("Org", "uses_type", "User"), rel_set)
+        # Built-in scalars never become uses_type targets.
+        for scalar in ("Int", "String", "Json", "Boolean", "DateTime"):
+            self.assertFalse(any(r.target_type == scalar for r in ext.relations))
+
+        skeleton = ext.class_skeleton
+        self.assertIn("model User {", skeleton)
+        self.assertIn("  id Int @id @default(autoincrement())", skeleton)
+        self.assertIn("  email String @unique @db.VarChar(255)", skeleton)
+        self.assertIn("  org Org @relation(fields: [orgId], references: [id])", skeleton)
+        # Block attributes enrich the skeleton (skeleton-only metadata).
+        self.assertIn("  @@index([email])", skeleton)
+        self.assertIn('  @@map("users")', skeleton)
+        self.assertIn("enum Role { USER, ADMIN }", skeleton)
+        self.assertIn("type Legacy {", skeleton)
+        self.assertIn("view OldView {", skeleton)
+        # Config bodies collapse to one informative line.
+        self.assertIn(
+            'datasource db { provider = "postgresql" url = env("DATABASE_URL") }', skeleton
+        )
+
+    def test_broken_and_empty_files_do_not_raise(self) -> None:
+        for name, code in [
+            ("empty", ""),
+            ("broken", "model { oops"),
+            ("trunc", "model"),
+            # Triple-quoted strings are unsupported by the grammar (ERROR
+            # nodes): error recovery must skip them without raising.
+            ("triple", 'model A {\n  x String @default("""oops""")\n}'),
+            ("attr", "model A {\n  x String @"),
+        ]:
+            ext = self._extract(code, f"prisma/{name}.prisma")
+            self.assertEqual(ext.language, "prisma")
+
+    def test_prisma_registered_in_registry(self) -> None:
+        self.assertIn(".prisma", supported_extensions())
+        self.assertEqual(classify_file_role("prisma/schema.prisma"), "code")
+        self.assertEqual(classify_file_role("db/models/user.prisma"), "code")
+        from iacorrect.extractors import _EXTRACTORS
+
+        self.assertIn("PrismaExtractor", {type(e).__name__ for e in _EXTRACTORS})
 
 
 if __name__ == "__main__":

@@ -244,6 +244,7 @@ dependencies = [
     { name = "tree-sitter-html" },
     { name = "tree-sitter-java" },
     { name = "tree-sitter-markdown" },
+    { name = "tree-sitter-prisma" },
     { name = "tree-sitter-rust" },
     { name = "tree-sitter-sql" },
     { name = "tree-sitter-typescript" },
@@ -267,6 +268,7 @@ requires-dist = [
     { name = "tree-sitter-html", specifier = ">=0.23.0" },
     { name = "tree-sitter-java", specifier = ">=0.23.0" },
     { name = "tree-sitter-markdown", specifier = ">=0.5.0" },
+    { name = "tree-sitter-prisma", git = "https://github.com/victorhqc/tree-sitter-prisma?rev=v1.6.0" },
     { name = "tree-sitter-rust", specifier = ">=0.24.0" },
     { name = "tree-sitter-sql", specifier = ">=0.3.0" },
     { name = "tree-sitter-typescript", specifier = ">=0.23.0" },
@@ -738,6 +740,11 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/39/83/11598ac8aca1b6f129f82ed00ccec90bc072a3f48dbd6d9fc626349cd1cf/tree_sitter_markdown-0.5.4-cp310-abi3-win_amd64.whl", hash = "sha256:99f0e61ccfc1a9f80f886a510c74690d205de5e51eefd368c41a4cdf73b18817", size = 142962, upload-time = "2026-10-24T09:40:56.84Z" },
     { url = "https://files.pythonhosted.org/packages/31/38/231a22c2aa15badc4a7f70368bd62ad672b9bb0daf3fad9a0a5d2ad201e8/tree_sitter_markdown-0.5.4-cp310-abi3-win_arm64.whl", hash = "sha256:898a2124be2bc9994dec979de146c3d6cf0e967baf59d5c2fe7ff77c6d5c0cae", size = 140655, upload-time = "2026-10-24T09:40:57.917Z" },
 ]
+
+[[package]]
+name = "tree-sitter-prisma"
+version = "1.6.0"
+source = { git = "https://github.com/victorhqc/tree-sitter-prisma?rev=v1.6.0#3556b2c1f20ec9ac91e92d32c43d9d2a0ca3cc49" }
 
 [[package]]
 name = "tree-sitter-rust"

@@ -93,7 +93,7 @@ class HybridRetriever:
             SELECT s.file_path, s.name, f.package_name
             FROM symbols s
             JOIN files f ON f.path = s.file_path
-            WHERE s.symbol_type IN ('class', 'vue_component', 'js_class', 'py_class', 'rs_struct', 'rs_enum', 'rs_trait', 'rs_union', 'go_struct', 'go_interface', 'go_type', 'cs_class', 'cs_interface', 'cs_struct', 'cs_record', 'cs_enum', 'ex_module', 'cpp_class', 'cpp_struct', 'cpp_union', 'cpp_enum', 'cpp_namespace')
+            WHERE s.symbol_type IN ('class', 'vue_component', 'js_class', 'py_class', 'rs_struct', 'rs_enum', 'rs_trait', 'rs_union', 'go_struct', 'go_interface', 'go_type', 'cs_class', 'cs_interface', 'cs_struct', 'cs_record', 'cs_enum', 'ex_module', 'cpp_class', 'cpp_struct', 'cpp_union', 'cpp_enum', 'cpp_namespace', 'prisma_model', 'prisma_enum')
             """
         ):
             fp = r["file_path"]
@@ -501,7 +501,7 @@ class HybridRetriever:
             seed_classes = [
                 r["name"]
                 for r in self.conn.execute(
-                    "SELECT name FROM symbols WHERE file_path = ? AND symbol_type IN ('class', 'rs_struct', 'rs_enum', 'rs_trait', 'rs_union', 'go_struct', 'go_interface', 'go_type', 'cs_class', 'cs_interface', 'cs_struct', 'cs_record', 'cs_enum', 'ex_module', 'cpp_class', 'cpp_struct', 'cpp_union', 'cpp_enum', 'cpp_namespace')",
+                    "SELECT name FROM symbols WHERE file_path = ? AND symbol_type IN ('class', 'rs_struct', 'rs_enum', 'rs_trait', 'rs_union', 'go_struct', 'go_interface', 'go_type', 'cs_class', 'cs_interface', 'cs_struct', 'cs_record', 'cs_enum', 'ex_module', 'cpp_class', 'cpp_struct', 'cpp_union', 'cpp_enum', 'cpp_namespace', 'prisma_model', 'prisma_enum')",
                     (seed_fp,),
                 )
             ]

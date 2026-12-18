@@ -20,6 +20,8 @@ dependencies = [
     "tree-sitter-c-sharp>=0.23.0",
     "tree-sitter-elixir>=0.3.0",
     "tree-sitter-cpp>=0.23.0",
+    # Not published on PyPI: pinned git tag, built from source by uv.
+    "tree-sitter-prisma @ git+https://github.com/victorhqc/tree-sitter-prisma@v1.6.0",
 ]
 
 [project.scripts]
@@ -28,6 +30,10 @@ iacorrect = "iacorrect.cli:main"
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+# Allow the pinned git dependency (tree-sitter-prisma is not on PyPI).
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/iacorrect"]

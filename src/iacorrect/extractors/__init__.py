@@ -25,6 +25,7 @@ from iacorrect.extractors.html_extractor import HtmlExtractor
 from iacorrect.extractors.java_extractor import JavaExtractor
 from iacorrect.extractors.js_extractor import JsExtractor
 from iacorrect.extractors.jsp_extractor import JspExtractor
+from iacorrect.extractors.prisma_extractor import PrismaExtractor
 from iacorrect.extractors.python_extractor import PythonExtractor
 from iacorrect.extractors.rust_extractor import RustExtractor
 from iacorrect.extractors.sql_extractor import SqlExtractor
@@ -50,6 +51,7 @@ _EXTRACTORS: tuple[FileExtractor, ...] = (
     CSharpExtractor(),
     ElixirExtractor(),
     CppExtractor(),
+    PrismaExtractor(),
     MarkdownExtractor(),
     PropertiesExtractor(),
     TextConfigExtractor(),

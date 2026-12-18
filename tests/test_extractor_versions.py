@@ -98,6 +98,7 @@ class TestLanguageVersionsRegistry(unittest.TestCase):
             "csharp",
             "elixir",
             "cpp",
+            "prisma",
             "sql",
             "html",
             "jsp",

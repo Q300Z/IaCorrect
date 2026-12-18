@@ -228,6 +228,7 @@ def classify_file_role(rel_path: str) -> str:
             ".hxx",
             ".h++",
             ".h",
+            ".prisma",
         )
     ):
         return "code"

@@ -164,6 +164,7 @@ Manuellement, sinon :
   - `csharp_extractor.py` : `.cs` (Tree-sitter `tree-sitter-c-sharp` : classes/interfaces/structs/records/enums, méthodes et constructeurs, `base_list` → `extends`/`implements` via l'heuristique `I`+majuscule, attributs `[Serializable]` → `uses_type`, appels bornés `Foo.Bar()`, doc comments `///`/`//` adjacents, `obj/` exclu, squelettes, découpage des fonctions longues)
   - `elixir_extractor.py` : `.ex`/`.exs` (Tree-sitter `tree-sitter-elixir` : modules avec imbrication (`parent_name` pointillé), fonctions privé/protectées/déléguées/guards (`ex_function`), macros (`ex_macro`), `use X` → `uses_type` (pas d'héritage en Elixir), `alias`/`import`/`require` → imports, `@moduledoc`/`@doc` + commentaires `#` adjacents, appels bornés `Module.func()`, `_build`/`deps` exclus, squelettes, découpage des fonctions longues)
   - `cpp_extractor.py` : `.cpp`/`.cc`/`.cxx`/`.c++`/`.hpp`/`.hh`/`.hxx`/`.h++`/`.h` (Tree-sitter `tree-sitter-cpp` : classes/structs/unions/enums/namespaces avec imbrication et forme C++17 `namespace a::b`, constructeurs/destructeurs/méthodes déclarés dans la classe **et** définis hors classe (`Class::method`), opérateurs de conversion, héritage → `extends` (toutes les bases), appels bornés `Base::foo()` (**pas de résolution FQN**), paramètres de template exclus de `uses_type`, `new T()` → `uses_type`, commentaires `//`/`/** */` adjacents, `build/`/`out/`/`cmake-build-*` et `.moc` exclus, squelettes, découpage des méthodes longues)
+  - `prisma_extractor.py` : `.prisma` (Tree-sitter `tree-sitter-prisma`, dep git épinglée `v1.6.0` car absente de PyPI : modèles (`model` + formes héritées `type`/`view` → `prisma_model`), champs (`prisma_field`), enums (`prisma_enum`, membres dans le squelette seulement), blocs `datasource`/`generator` (`prisma_config`), types de champs → `uses_type` (**scalaires intégraux exclus** — les liens `@relation` apparaissent ainsi), attributs `@@index`/`@@unique`/`@@map`/`@@id` dans le squelette seulement, doc comments `///` adjacents (`//` jamais attaché), chaînes multilignes `"""` non supportées par la grammaire → ignorées sans erreur)
   - `text_extractors.py` : `.md` (code-fence safe), `.properties` (gestion `:` et `\`) et `TextConfigExtractor` (`.toml` / `.yaml` / `.yml` / `.sh` / `.gradle` / `.kts` / `.txt` / `Makefile` / `GNUmakefile`, rôle `doc`/`config`)
 - **Abstraction VCS** ([src/iacorrect/vcs.py](src/iacorrect/vcs.py)) : support **Git** (`-c core.quotePath=false`, working tree non commité inclus) et **SVN** (`--non-interactive`, `relative-url`, streaming XML `--limit 5000`, purge récursive de dossiers).
 - **Stockage SQLite** ([src/iacorrect/db.py](src/iacorrect/db.py)) : WAL + `busy_timeout=10000`, FTS5 (`fts_symbols`, `fts_files`, `fts_ui` avec découpage acronymes/CamelCase) et tables vectorielles séparées **`vec_symbols`** + **`vec_summaries`** (`sqlite-vec`, cosinus 768 dims).
@@ -199,7 +200,7 @@ Manuellement, sinon :
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 
-# Suite de tests unitaires et E2E (254 tests)
+# Suite de tests unitaires et E2E (257 tests)
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
