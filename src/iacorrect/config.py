@@ -61,8 +61,10 @@ class Settings:
 
     Flat dataclass on purpose (single object threaded through every module).
     Sections below mirror the toml layout; resolution order is:
-    env vars > iacorrect.toml > defaults (see WorkspaceConfig.from_toml and
-    settings_for_project for the multi-project two-stage resolution).
+    CLI flags > iacorrect.toml > env vars > defaults (see ``from_toml`` for
+    the toml-over-env precedence and ``cli._apply_cli_overrides`` for the
+    CLI layer; multi-project two-stage resolution goes through
+    ``WorkspaceConfig.settings_for_project``).
     """
 
     # --- Paths (resolved in __post_init__) ---

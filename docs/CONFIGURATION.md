@@ -110,6 +110,12 @@ Variables principales dans `.env` (centralisables aussi dans `iacorrect.toml` vi
 - `IACORRECT_EMBEDDING_AUTO_URL` : cible de la détection automatique du serveur d'embeddings GPU (défaut `http://localhost:8090/v1`). Définie à une chaîne vide (`""`) elle **désactive** la détection (repli CPU garanti).
 - `SUMMARY_LLM_BASE_URL` / `SUMMARY_LLM_MODEL` / `SUMMARY_WORKERS` : modèle léger et nombre de workers parallèles pour `index --summarize`
 - `IACORRECT_CONFIG=./iacorrect.toml` (pour le mode multi-projets)
+- **Priorité d'inférence** (`--llm-url`, `--llm-model`, `--embedding-url`, `--embedding-model`) :
+  flags CLI > `iacorrect.toml` (`[llm]`, `[embeddings]`) > variables d'environnement > défauts.
+  Ces flags vivent dans le parser commun : **toutes** les sous-commandes qui consomment ces
+  réglages les appliquent — `index`, `search`, `analyze` et `doctor` (un flag passé ailleurs
+  n'est donc plus jamais ignoré en silence ; `benchmark` et `compare`, outils de mesure,
+  n'exposent volontairement que les défauts).
 - **Ordre de résolution de `iacorrect.toml`** (premier fichier existant gagne) :
   `--config` (CLI) > `IACORRECT_CONFIG` (env) > `iacorrect.toml` à côté du dépôt
   cible (`--repo`) > `iacorrect.toml` du répertoire courant / `IACORRECT_ROOT`.

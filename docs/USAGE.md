@@ -22,12 +22,12 @@ Le cycle d'utilisation standard tient en trois commandes : **Indexer → Cherche
 .venv/bin/iacorrect analyze "Le refresh_token est écrasé par null lors du renouvellement OAuth2"
 ```
 
-Options globales disponibles sur `index`, `stats`, `search` et `analyze` :
+Options globales disponibles sur `index`, `stats`, `search`, `analyze` et `doctor` :
 
 - `--config <chemin>` : chemin explicite vers `iacorrect.toml` (sinon `./iacorrect.toml` est détecté automatiquement avec `--project`, `--all` ou `--with-deps`).
 - `--repo <chemin>` : surcharge ponctuelle du répertoire du dépôt.
 - `--db <chemin>` : surcharge ponctuelle du fichier SQLite.
-- `--llm-url <url>` / `--llm-model <modèle>` / `--embedding-model <modèle>` / `--embedding-url <url>` : surcharge ponctuelle du LLM principal, du modèle d'embedding et de l'URL d'un serveur d'embeddings distant (GPU).
+- `--llm-url <url>` / `--llm-model <modèle>` / `--embedding-model <modèle>` / `--embedding-url <url>` : surcharge ponctuelle du LLM principal, du modèle d'embedding et de l'URL d'un serveur d'embeddings distant (GPU). **Appliquées par toutes les sous-commandes** qui consomment ces réglages (`index`, `search`, `analyze`, `doctor`) — ordre de priorité : CLI > `iacorrect.toml` > variables d'environnement > défauts.
 - `--summary-url <url>` / `--summary-model <modèle>` / `--workers <N>` : surcharge du modèle léger et du parallélisme pour `--summarize`.
 - `--max-ram-mb <MiB>` / `--min-free-ram-mb <MiB>` : plafonds RAM du watchdog `MemoryGuard` (tue le processus avant qu'il sature la mémoire du PC).
 

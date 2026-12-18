@@ -25,7 +25,7 @@ item**). Avancement :
   `tests/hermeticity.py` (`HermeticEmbeddingsMixin` + `no_gpu_autodetect`) —
   la suite ne dépend plus de l'état du conteneur GPU ; 12 tests dédiés dans
   `tests/test_gpu_autodetect.py`.
-- **P1-5 ✅** `iacorrect doctor` — diagnostic sans échec sur installation
+- **P1-5 ✅** `10181f2` — `iacorrect doctor` : diagnostic sans échec sur installation
   cassée (seule commande qui diagnostique les chemins au lieu de les rejeter :
   `_validate_target_paths` court-circuité, `_load_workspace` tolérant).
   Sections : Configuration (source toml résolue — incident GoodFood visible),
@@ -36,10 +36,22 @@ item**). Avancement :
   exit 1 s'il y a ≥1 FAIL ; flags `--json` (intégrations/E2E) et `--no-probe`.
   9 tests hermétiques (`tests/test_doctor.py`, LLM sur port fermé). Smoke
   GoodFood réel : 0 échec, 2 WARN LLM légitimes (ollama 11434 down).
-- **Prochain** : P1-6 unification URLs inférence, puis P1-7 sidecar llama.cpp ⭐,
-  P2-8/9/10, D-11.
-- État : **299/299 tests** (skipped=1), ruff OK, intégrations 4/4. Commits
-  P0-1→P1-5 **non poussés** (push sur demande utilisateur).
+- **P1-6 ✅** (hash à backfiller) — unification des URLs d'inférence :
+  helper partagé `_apply_cli_overrides` (cli.py) appliqué par `index`,
+  `search`, `analyze` et `doctor` (l'ancien `_apply_overrides` imbriqué dans
+  `index` supprimé ; les 4 lignes manuelles de `analyze` supprimées).
+  `search --embedding-url` n'est donc plus silencieusement ignoré ;
+  `--embedding-url` validé par `_http_url` (comme `--llm-url`) ; docstring
+  `Settings` corrigée (réel : CLI > toml > env > défauts ; le code appliquait
+  déjà toml > env). `stats`/`query` sans changement (aucun consommateur des
+  réglages inférence) ; `benchmark`/`compare` exposent volontairement les
+  défauts uniquement (pas de `parents=[common]`). 9 tests
+  (`tests/test_cli_overrides.py` : sémantique du helper + câblage réel par
+  search/analyze/doctor via la garde d'identité `remote:<url>` — hermétiques,
+  0 réseau). Harnais `test_doctor._run_doctor` renommé `_run_cli` (partagé).
+- **Prochain** : P1-7 sidecar llama.cpp ⭐, puis P2-8/9/10, D-11.
+- État : **308/308 tests** (skipped=1), ruff OK, intégrations 4/4. Commits
+  P0-1→P1-6 **non poussés** (push sur demande utilisateur).
 
 ## Décisions prises & contraintes
 
@@ -80,7 +92,8 @@ item**). Avancement :
   (override `SUMMARY_LLM_BASE_URL`/`SUMMARY_LLM_MODEL`).
 - Embeddings GPU : conteneur `iacorrect-embed-gpu` port 8090 (`nomic-embed-text-v1.5`
   Q8_0 ; modèle dans `~/.cache/iacorrect/models/` ; lanceur `iacorrect-gpu-server`).
-  `search` ignore `--embedding-url` → utiliser l'env `EMBEDDING_URL`. GPU/CPU ≈ 5×.
+  `search` honore désormais `--embedding-url`/`--llm-url` (P1-6) ; l'env
+  `EMBEDDING_URL` reste équivalent. GPU/CPU ≈ 5×.
 
 ### Pièges connus
 - Scripts bench : toujours `cd` hors de la racine iacorrect (le `iacorrect.toml`
@@ -112,7 +125,6 @@ item**). Avancement :
   `integrations/opencode/.opencode/skills/iacorrect/references/schema-map.md`.
 - Données hors repo : `/tmp/opencode/iacorrect_bench/` (DBs bench),
   `repos/scribejava` = benchmark lecture seule (HEAD `a703b72b`),
-  `.iacorrect/index.db` = index du repo lui-même,
   `/tmp/opencode/prisma_probe/` = sondes grammaire Prisma.
 
 ## Prochaines étapes
@@ -148,4 +160,4 @@ item**). Avancement :
   + `--force-reembed` explicite, ou rebuild atomique (DB temporaire + swap) + checkpoint des vecteurs.
 - P1 validés utilisateur : sidecar llama.cpp auto-lancé (option B) avec fallback fastembed CPU ;
   épingler `nomic-embed-text-v1.5` Q8_0/768d (identité modèle = contrat de l'index) ; `iacorrect doctor` ;
-  unification des URLs d'inférence. `search` ignore `--embedding-url` en CLI → env `EMBEDDING_URL`.
+  unification des URLs d'inférence ✅ (P1-6 : `_apply_cli_overrides` partout).

@@ -429,6 +429,35 @@ def _apply_memory_overrides(s: Settings, args: argparse.Namespace) -> Settings:
     return s
 
 
+def _apply_cli_overrides(s: Settings, args: argparse.Namespace) -> Settings:
+    """Apply CLI overrides on top of resolved settings — single resolution point (P1-6).
+
+    Historically only ``index`` applied the inference flags, so
+    ``search --embedding-url`` (accepted by the shared parser) was silently
+    ignored. Every command that resolves settings now goes through this
+    function: resolution order is CLI flags > iacorrect.toml > env vars >
+    defaults. Flags belonging to another subparser are absent from ``args``
+    (getattr guards), e.g. ``--summary-url`` on ``search``.
+    """
+    if getattr(args, "llm_url", None):
+        s.llm_base_url = args.llm_url
+    if getattr(args, "llm_model", None):
+        s.llm_model = args.llm_model
+    if getattr(args, "embedding_model", None):
+        s.embedding_model = args.embedding_model
+    if getattr(args, "embedding_url", None):
+        s.embedding_url = args.embedding_url
+    if getattr(args, "summary_url", None):
+        s.summary_llm_base_url = args.summary_url
+    if getattr(args, "summary_model", None):
+        s.summary_llm_model = args.summary_model
+    if getattr(args, "workers", None) is not None:
+        s.summary_workers = max(1, args.workers)
+    if getattr(args, "max_cochange_files", None) is not None:
+        s.max_cochange_files = max(2, args.max_cochange_files)
+    return _apply_memory_overrides(s, args)
+
+
 def _confirm_summarize_parallel(model: str, base_url: str, workers: int) -> bool:
     """Prompt user to confirm Ollama parallelization setup before running --summarize."""
     print(
@@ -579,7 +608,7 @@ def _cmd_doctor(args: argparse.Namespace, ws: WorkspaceConfig | None) -> None:
             {"section": section, "level": level, "title": title, "detail": detail, "hint": hint}
         )
 
-    settings = _resolve_settings(ws, args.project, args.repo, args.db)
+    settings = _apply_cli_overrides(_resolve_settings(ws, args.project, args.repo, args.db), args)
     repo = settings.repo_dir
 
     # --- 1. Configuration ---
@@ -888,6 +917,7 @@ def main() -> None:
     )
     common.add_argument(
         "--embedding-url",
+        type=_http_url,
         default=None,
         help="OpenAI-compatible embeddings server URL for GPU embeddings "
         "(ex. : http://localhost:8090/v1). Overrides EMBEDDING_URL env var.",
@@ -1203,31 +1233,12 @@ def _dispatch(
                 print("Opération annulée.", file=sys.stderr)
                 return
 
-        def _apply_overrides(s: Settings) -> Settings:
-            if getattr(args, "llm_url", None):
-                s.llm_base_url = args.llm_url
-            if getattr(args, "llm_model", None):
-                s.llm_model = args.llm_model
-            if getattr(args, "embedding_model", None):
-                s.embedding_model = args.embedding_model
-            if getattr(args, "embedding_url", None):
-                s.embedding_url = args.embedding_url
-            if getattr(args, "summary_url", None):
-                s.summary_llm_base_url = args.summary_url
-            if getattr(args, "summary_model", None):
-                s.summary_llm_model = args.summary_model
-            if getattr(args, "workers", None) is not None:
-                s.summary_workers = max(1, args.workers)
-            if getattr(args, "max_cochange_files", None) is not None:
-                s.max_cochange_files = max(2, args.max_cochange_files)
-            return _apply_memory_overrides(s, args)
-
         if args.all_projects:
             if ws is None:
                 parser.error("--all requires --config or iacorrect.toml in current directory")
             results = {}
             embedders: dict[tuple[str, Path, str | None], EmbedderProtocol] = {}
-            guard_settings = _apply_overrides(
+            guard_settings = _apply_cli_overrides(
                 ws.settings_for_project(next(iter(ws.projects)), respect_db_env=False)
                 if ws.projects
                 else Settings.from_toml()
@@ -1237,7 +1248,7 @@ def _dispatch(
                 MemoryGuard.from_settings(guard_settings, hard_kill=True) as guard,
             ):
                 for pname in ws.projects:
-                    s = _apply_overrides(
+                    s = _apply_cli_overrides(
                         ws.settings_for_project(pname, respect_db_env=False)
                     )
                     key = (s.embedding_model, s.cache_dir, s.embedding_url)
@@ -1260,7 +1271,9 @@ def _dispatch(
                     )
             print(json.dumps(results, indent=2, ensure_ascii=False))
         else:
-            s = _apply_overrides(_resolve_settings(ws, args.project, args.repo, args.db))
+            s = _apply_cli_overrides(
+                _resolve_settings(ws, args.project, args.repo, args.db), args
+            )
             if ws is None:
                 _ensure_default_toml(s)
             with (
@@ -1369,7 +1382,9 @@ def _dispatch(
             conn.close()
 
     elif args.command == "search":
-        s = _apply_memory_overrides(_resolve_settings(ws, args.project, args.repo, args.db), args)
+        s = _apply_cli_overrides(
+            _resolve_settings(ws, args.project, args.repo, args.db), args
+        )
         is_workspace_search = ws is not None and args.project and args.with_deps
         scope_list = [
             p for p in (getattr(args, "scope", None) or "").split(",") if p.strip()
@@ -1537,15 +1552,7 @@ def _dispatch(
                 _maybe_hint_widen_roles(args.query, hits)
 
     elif args.command == "analyze":
-        s = _apply_memory_overrides(_resolve_settings(ws, args.project, args.repo, args.db), args)
-        if args.llm_url:
-            s.llm_base_url = args.llm_url
-        if args.llm_model:
-            s.llm_model = args.llm_model
-        if args.embedding_model:
-            s.embedding_model = args.embedding_model
-        if args.embedding_url:
-            s.embedding_url = args.embedding_url
+        s = _apply_cli_overrides(_resolve_settings(ws, args.project, args.repo, args.db), args)
         if not (ws is not None and args.project and args.with_deps):
             _require_index(s)
             _warn_index_repo_mismatch(s)

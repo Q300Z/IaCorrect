@@ -26,8 +26,11 @@ _DEAD_LLM = "http://127.0.0.1:1/v1"  # port fermé : refus de connexion immédia
 _DEFAULT_MODEL = "jinaai/jina-embeddings-v2-base-code"
 
 
-def _run_doctor(argv: list[str]) -> tuple[int, str, str]:
-    """Run cli.main() with patched argv, returning (exit_code, stdout, stderr)."""
+def _run_cli(argv: list[str]) -> tuple[int, str, str]:
+    """Run cli.main() with patched argv, returning (exit_code, stdout, stderr).
+
+    Generic harness shared with tests/test_cli_overrides.py (P1-6).
+    """
     out, err = io.StringIO(), io.StringIO()
     with (
         mock.patch.object(sys, "argv", ["iacorrect", *argv]),
@@ -111,7 +114,7 @@ class TestDoctor(HermeticEmbeddingsMixin, unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def _run(self, *extra: str) -> tuple[int, str, str]:
-        return _run_doctor(["doctor", "--repo", str(self.repo), "--db", str(self.db), *extra])
+        return _run_cli(["doctor", "--repo", str(self.repo), "--db", str(self.db), *extra])
 
     # --- index absent : échec actionnable, pas de traceback ---
 
