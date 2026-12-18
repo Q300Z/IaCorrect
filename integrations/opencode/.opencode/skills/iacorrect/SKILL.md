@@ -76,9 +76,17 @@ Key traps:
   the threshold; 0.45 is the calibrated warning threshold.
 - In Code Mode / subagent contexts (no worktree info) root detection can fall back to
   the home directory: pass `repo`/`db` explicitly to any tool (runtime escape hatch),
-  or set `IACORRECT_ROOT` when starting the server.
+  or set `IACORRECT_ROOT` when starting the server — when set, `IACORRECT_ROOT`
+  **takes priority over** worktree/marker detection (deterministic escape hatch).
 - `iacorrect_bootstrap` (with `deps`) **refuses to overwrite** an existing
   `iacorrect.toml`; edit it manually or rename it first.
+- `iacorrect_bootstrap` keeps every artifact next to the indexed repo: the index
+  goes to `<repo_path>/.iacorrect/index.db`, and the `deps` toml to
+  `<repo_path>/iacorrect.toml` (all paths inside it absolute) — never polluting a
+  workspace root when `repo_path` points elsewhere (GoodFood incident, fixed).
+- When no index can exist for the resolved root, `search`/`analyze`/`query`/`stats`
+  return an actionable « lancez iacorrect_bootstrap » message instead of a raw
+  CLI error — follow it rather than retrying the same call.
 
 ## Troubleshooting
 

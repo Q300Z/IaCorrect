@@ -52,6 +52,32 @@ export function defaultScopeArgs(root: string, project?: string): string[] {
   return ["--repo", root, "--db", localDb];
 }
 
+/**
+ * P2-9 : guide actionnable quand aucun index ne peut exister pour `root` —
+ * l'erreur brute du CLI est explicite mais ne dit pas à l'agent quoi faire
+ * ensuite. Retourne `null` dès qu'un index est plausible (toml résolu,
+ * `IACORRECT_DB_PATH` existant, `.iacorrect/index.db` ou legacy `data/*.db`) :
+ * le CLI rapporte alors lui-même le problème précis.
+ */
+export function missingIndexHint(root: string): string | null {
+  const envDb = process.env.IACORRECT_DB_PATH;
+  if (envDb && existsSync(envDb)) return null;
+  const tomlPath = process.env.IACORRECT_CONFIG || path.join(root, "iacorrect.toml");
+  if (existsSync(tomlPath)) return null;
+  if (existsSync(path.join(root, ".iacorrect", "index.db"))) return null;
+  const dataDir = path.join(root, "data");
+  try {
+    if (existsSync(dataDir) && readdirSync(dataDir).some((f) => f.endsWith(".db"))) return null;
+  } catch {
+    /* data dir illisible : traité comme absent */
+  }
+  return (
+    `IaCorrect : aucun index détecté pour « ${root} » (ni iacorrect.toml, ni .iacorrect/index.db, ni data/*.db). ` +
+    "Lancez iacorrect_bootstrap (ou iacorrect_index avec full: true) pour créer l'index " +
+    "avant d'interroger ce projet."
+  );
+}
+
 /** Generous default (index --full on large repos); override with IACORRECT_TIMEOUT_MS. */
 const DEFAULT_TIMEOUT_MS = 600_000;
 
@@ -66,7 +92,10 @@ export async function runIaCorrect(root: string, args: string[]): Promise<string
     const { stdout, stderr } = await execFileAsync(bin, args, {
       cwd: root,
       // Force UTF-8 decoding of accents on Windows (legacy code page otherwise).
-      env: { ...process.env, PYTHONIOENCODING: "utf-8" },
+      // P2-9 : IACORRECT_ROOT épinglé sur la racine résolue — le CLI fils l'honore
+      // pour la découverte .env / iacorrect.toml ; le comportement ne dépend plus
+      // d'un contexte de spawn différent du `cwd`.
+      env: { ...process.env, PYTHONIOENCODING: "utf-8", IACORRECT_ROOT: root },
       maxBuffer: MAX_BUFFER_BYTES,
       timeout: timeoutMs,
     });

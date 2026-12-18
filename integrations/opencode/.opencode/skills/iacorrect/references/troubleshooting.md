@@ -27,11 +27,28 @@ directory, so root resolution can fall back to the server working directory (oft
 home directory). Symptoms: `Répertoire du fichier index introuvable`, or a warning
 `Index incohérent : construit pour « X », mais la cible courante est « Y »`.
 
-Fix: set `IACORRECT_ROOT=<project root>` when starting OpenCode (honored by both the
-plugin and the CLI), or run the `iacorrect` CLI directly from the project root. The
-error is explicit — never treat results from a mismatched index as valid. The warning
-also prints a copyable fix: `→ Pour utiliser l'index existant, ajoutez : --repo <dépôt
-stocké>` (or reindex the current target with `iacorrect index --repo <cible>`).
+Fix: set `IACORRECT_ROOT=<project root>` when starting OpenCode — when set it
+**takes priority over** marker detection in both the plugin and the CLI (the runner
+also pins it into every subprocess it spawns) — or run the `iacorrect` CLI directly
+from the project root. The error is explicit — never treat results from a
+mismatched index as valid. The warning also prints a copyable fix: `→ Pour utiliser
+l'index existant, ajoutez : --repo <dépôt stocké>` (or reindex the current target
+with `iacorrect index --repo <cible>`).
+
+## No index detected (actionable message)
+
+Message: `IaCorrect : aucun index détecté pour « <root> » (ni iacorrect.toml, ni
+.iacorrect/index.db, ni data/*.db). Lancez iacorrect_bootstrap ...`
+
+The plugin pre-checks `search`/`analyze`/`query`/`stats` and answers with this
+message instead of letting the CLI fail raw — it means no index can exist for the
+resolved root (wrong root, or never indexed).
+
+Fix: run `iacorrect_bootstrap` (pass `deps` for linked subprojects), or pass
+`repo`/`db` explicitly if the index lives elsewhere. Background: this guard comes
+from the GoodFood incident, where auto-bootstrap once wrote artifacts at the wrong
+location; indexes now always live next to the indexed repo
+(`<repo_path>/.iacorrect/index.db`).
 
 ## Unknown project
 

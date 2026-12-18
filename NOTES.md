@@ -70,7 +70,7 @@ item**). Avancement :
   identité `remote:...8090/v1` 768d, search via `vector` ; doctor ne lance
   rien. Docs : CONFIGURATION (section « Sidecar GPU lancé automatiquement »),
   USAGE, `.env.example`, README 308→323.
-- **P2-8 ✅** (commit signé, hash backfillé au commit suivant) —
+- **P2-8 ✅** `ecab50f` —
   `iacorrect config show [--json] [--all]` : configuration **effective**
   (tome et `search`) avec l'**origine** de chaque valeur (`CLI` >
   `iacorrect.toml` > `env (NOM_VARIABLE)` > `défaut`) ; toml résolu + source
@@ -86,10 +86,27 @@ item**). Avancement :
   et propagé aux 8 appelants ; régression dans `test_config_resolution.py`.
   12 tests (`tests/test_config_show.py`, hermétiques) + 1 régression. Docs :
   USAGE, CONFIGURATION, README.
-- **Prochain** : P2-9 (plugin OpenCode robuste), P2-10 (spec d'arguments
-  partagée), D-11 (E2E OpenCode automatisé).
+- **P2-9 ✅** (commit signé, hash backfillé au commit suivant) — plugin
+  OpenCode robuste (incident GoodFood), 7 correctifs dans
+  `integrations/opencode/.opencode/` :
+  1. bootstrap sans-déps : index dans `<repo_path>/.iacorrect/` (plus jamais
+     dans la racine du workspace quand `repo_path` pointe ailleurs) ;
+  2. `resolveRoot` : `IACORRECT_ROOT` défini prime sur markers/contexte ;
+  3. mode `deps` : toml écrit dans `<repo_path>` (pas root), chemins deps et
+     projet **absolus** (le CLI résout sinon relativement au dossier du toml) ;
+  4. `.gitignore` : contrôle ligne par ligne (`.iacorrect` / `.iacorrect/`) +
+     journalisation de l'ajout ;
+  5. runner : `IACORRECT_ROOT` épinglé dans l'env du processus fils ;
+  6. pré-check « index absent » (`missingIndexHint` dans le runner, appliqué
+     à search/analyze/query/stats) → message « lancez iacorrect_bootstrap » ;
+  7. docs : README (section « Behavior & known pitfalls (GoodFood incident) »),
+     SKILL.md, `references/{parameters,troubleshooting}.md`.
+  Resync copie globale `setup_integrations.sh --opencode-only` (note.md intact,
+  drift `--check` OK) ; `check_integrations.sh` 4/4. Aucun test JS dans le
+  dépôt (validation = smoke runner du script de check).
+- **Prochain** : P2-10 (spec d'arguments partagée), D-11 (E2E OpenCode automatisé).
 - État : **336/336 tests** (skipped=1), ruff OK, intégrations 4/4. Commits
-  P0-1→P2-8 **non poussés** (push sur demande utilisateur).
+  P0-1→P2-9 **non poussés** (push sur demande utilisateur).
 
 ## Décisions prises & contraintes
 

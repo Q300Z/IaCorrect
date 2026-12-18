@@ -68,7 +68,7 @@ cd ~/.config/opencode && bun install
 | --- | --- | --- |
 | `IACORRECT_BIN` | Explicit path to the `iacorrect` executable | `<root>/.venv/bin/iacorrect` (Windows : `<root>\.venv\Scripts\iacorrect.exe`), `~/.local/bin/iacorrect`, or `iacorrect` |
 | `IACORRECT_CONFIG` | Path to `iacorrect.toml` passed via `--config` | Auto-discovered by `iacorrect` in working directory |
-| `IACORRECT_ROOT` | Fallback project root when the context provides no worktree/directory (Code Mode, subagents) | none (worktree detection) |
+| `IACORRECT_ROOT` | Explicit project root — **takes priority over worktree/marker detection** when set (escape hatch for Code Mode, subagents, headless); also pinned into every CLI subprocess by the runner | none (worktree detection) |
 | `IACORRECT_DB_PATH` | CLI-level database override, inherited by every subprocess (priority `--db` > env > toml) | none (auto-discovery) |
 | `IACORRECT_TIMEOUT_MS` | Per-invocation CLI timeout, in milliseconds | `600000` (10 min) |
 | `EMBEDDING_URL` | Optional OpenAI-compatible embeddings server (GPU) used for vectorization instead of local CPU `fastembed` (priority `--embedding-url` > toml `[embeddings].base_url` > env) | none (CPU `fastembed`) |
@@ -92,3 +92,30 @@ iacorrect_index(project="billing", with_deps=true)
 iacorrect_stats(project="billing")
 iacorrect_query(sql="SELECT relation, target_type FROM type_relations WHERE target_type = 'OrderService'", project="billing", json=true)
 ```
+
+## Behavior & known pitfalls (GoodFood incident)
+
+The rules below come from a real incident on the **GoodFood** repository, where the
+plugin's auto-bootstrap once wrote artifacts at the *wrong* location (a stray
+`.iacorrect/` and `iacorrect.toml` appeared in the workspace root instead of the
+indexed repo, then were manually cleaned and had to be regenerated). Expected
+behavior since the P0-1 / P1-6 / P2-9 hardening:
+
+- **Per-repo indexes**: `iacorrect_bootstrap` (no `deps`) creates the index at
+  `<repo_path>/.iacorrect/index.db` — next to the indexed repo, never at the
+  workspace root when `repo_path` points elsewhere. `.gitignore` is patched
+  line-by-line (exact `.iacorrect` / `.iacorrect/` entry) and the change is logged.
+- **`deps` workspaces**: the generated `iacorrect.toml` is written next to the
+  *main* project (`<repo_path>/iacorrect.toml`) and every path it contains is
+  absolute, so project paths resolve identically wherever the CLI runs from.
+- **Config follows the target** (P0-1): the CLI resolves `iacorrect.toml` as
+  `--config` > `IACORRECT_CONFIG` > toml next to `--repo` > CWD. A tool launched
+  outside the analyzed repo picks up that repo's own config without extra flags.
+- **Deterministic root** (P1-6): a single resolution point; `IACORRECT_ROOT`
+  (when set) wins over marker detection, and the runner pins it into every
+  subprocess env so behavior does not depend on the spawn context.
+- **Missing index**: `search`/`analyze`/`query`/`stats` answer with an actionable
+  message (« lancez iacorrect_bootstrap ») instead of a raw CLI error when no
+  index can exist for the resolved root.
+- **Embedding identity** (P0-2): an index built with a different embedding model
+  fails fast with `EmbeddingModelMismatchError`; pass `--force-reembed` to rebuild.

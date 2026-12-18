@@ -22,11 +22,15 @@ silently). Never guess a parameter name — the error message lists what is acce
 
 Behaviour:
 
-- With `deps`: writes `iacorrect.toml` with one `[projects.<name>]` entry per dependency
-  plus `depends_on`, then runs `index --all --full`. **Refuses to overwrite** an existing
-  `iacorrect.toml` (explicit error) — edit it manually or rename it first.
-- Without `deps`: ensures `.iacorrect/` exists (and adds it to `.gitignore` when a Git
-  repo), then indexes the target repo into `.iacorrect/index.db`.
+- With `deps`: writes `iacorrect.toml` **next to the main project**
+  (`<repo_path>/iacorrect.toml`, not the workspace root) with one `[projects.<name>]`
+  entry per dependency plus `depends_on`, all paths absolute so they resolve the same
+  wherever the CLI runs from, then runs `index --all --full`. **Refuses to overwrite**
+  an existing `iacorrect.toml` (explicit error) — edit it manually or rename it first.
+- Without `deps`: ensures `<repo_path>/.iacorrect/` exists (and adds `.iacorrect/` to
+  `.gitignore` line-by-line when a Git repo), then indexes the target repo into
+  `<repo_path>/.iacorrect/index.db` — never at the workspace root when `repo_path`
+  points elsewhere.
 
 `repo`/`db` overrides: not applicable to `bootstrap` (it uses `repo_path` and creates
 the index itself); every other tool accepts `repo`/`db` as a runtime escape hatch.

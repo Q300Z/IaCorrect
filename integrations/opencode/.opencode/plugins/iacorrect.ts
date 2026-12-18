@@ -2,7 +2,7 @@ import { Plugin } from "@opencode/plugin";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { defaultScopeArgs, runIaCorrect } from "../lib/iacorrect-runner.js";
+import { defaultScopeArgs, missingIndexHint, runIaCorrect } from "../lib/iacorrect-runner.js";
 
 const IACORRECT_RULES = [
   "# IaCorrect Workspace Rules",
@@ -92,14 +92,17 @@ function resolveRoot(context: unknown): string {
   const candidates = [ctx?.worktree, ctx?.directory, process.cwd()].filter(
     (candidate): candidate is string => typeof candidate === "string" && candidate.length > 0,
   );
-  // 1) A context candidate that really looks like a project wins.
+  // 1) Explicit escape hatch FIRST (P2-9) : IACORRECT_ROOT, quand défini, prime
+  //    sur la détection par markers et sur le contexte de session — comportement
+  //    déterministe pour l'opérateur qui l'a explicitement choisi (le CLI honour
+  //    la même variable). Utile pour les contextes headless / Code-Mode sans
+  //    worktree, et pour neutraliser un contexte de session trompeur.
+  const envRoot = process.env.IACORRECT_ROOT;
+  if (envRoot && envRoot.length > 0) return path.resolve(envRoot);
+  // 2) A context candidate that really looks like a project wins.
   for (const candidate of candidates) {
     if (hasProjectMarker(candidate)) return candidate;
   }
-  // 2) Explicit escape hatch: IACORRECT_ROOT (honored by the CLI too) wins over
-  //    cwd guessing — useful for headless / Code-Mode contexts without worktree info.
-  const envRoot = process.env.IACORRECT_ROOT;
-  if (envRoot && envRoot.length > 0) return path.resolve(envRoot);
   // 3) Otherwise walk up from the working directory (Code Mode may report the home dir).
   const found = findProjectRootNear(process.cwd());
   if (found) return found;
@@ -107,17 +110,30 @@ function resolveRoot(context: unknown): string {
   return candidates[0] ?? process.cwd();
 }
 
-function ensureIacorrectDir(root: string): void {
+/**
+ * Ensure `<root>/.iacorrect/` exists and is git-ignored.
+ *
+ * P2-9 : le contrôle du `.gitignore` est par ligne — l'ancien test par
+ * sous-chaîne acceptait à tort des entrées proches (ex. `vendor/.iacorrect/`)
+ * et pouvait manquer des variantes. Retourne une note quand le fichier a été
+ * modifié, pour que l'appelant puisse journaliser l'action.
+ */
+function ensureIacorrectDir(root: string): string | undefined {
   const dbDir = path.join(root, ".iacorrect");
   mkdirSync(dbDir, { recursive: true });
   const gitDir = path.join(root, ".git");
   const gitignore = path.join(root, ".gitignore");
   if (existsSync(gitDir) && existsSync(gitignore)) {
     const content = readFileSync(gitignore, "utf-8");
-    if (!content.includes(".iacorrect/")) {
+    const covered = content
+      .split(/\r?\n/)
+      .some((line) => line.trim() === ".iacorrect" || line.trim() === ".iacorrect/");
+    if (!covered) {
       appendFileSync(gitignore, "\n.iacorrect/\n", "utf-8");
+      return "iacorrect_bootstrap : « .iacorrect/ » ajouté au .gitignore.";
     }
   }
+  return undefined;
 }
 
 export default Plugin.define({
@@ -177,19 +193,30 @@ export default Plugin.define({
 
           if (deps.length > 0) {
             const name = (args.project_name as string | undefined) || path.basename(targetRepo);
+            // P2-9 : tous les chemins écrits dans le toml sont absolus — la
+            // configuration résout alors de façon identique où qu'elle vive (le
+            // CLI résout sinon les chemins de projets relativement au dossier
+            // du toml).
             const lines = ["[storage]", 'data_dir = "./.iacorrect"', ""];
             for (const dep of deps) {
-              lines.push(`[projects.${dep.name}]`, `path = "${dep.path}"`, 'vcs = "auto"', "");
+              lines.push(
+                `[projects.${dep.name}]`,
+                `path = "${path.resolve(root, dep.path)}"`,
+                'vcs = "auto"',
+                "",
+              );
             }
             const depNames = deps.map((d) => `"${d.name}"`).join(", ");
             lines.push(
               `[projects.${name}]`,
-              `path = "${repoPath}"`,
+              `path = "${targetRepo}"`,
               'vcs = "auto"',
               `depends_on = [${depNames}]`,
               "",
             );
-            const tomlPath = path.join(root, "iacorrect.toml");
+            // P2-9 : le toml du workspace est écrit à côté du projet principal —
+            // quand repo_path pointe ailleurs, il ne pollue pas la racine.
+            const tomlPath = path.join(targetRepo, "iacorrect.toml");
             if (existsSync(tomlPath)) {
               // Never clobber an existing (possibly hand-tuned, multi-project) config.
               return {
@@ -201,20 +228,28 @@ export default Plugin.define({
               };
             }
             writeFileSync(tomlPath, lines.join("\n"), "utf-8");
-            return { content: await runIaCorrect(root, ["index", "--config", tomlPath, "--all", "--full"]) };
+            const output = await runIaCorrect(root, ["index", "--config", tomlPath, "--all", "--full"]);
+            const note =
+              targetRepo === root
+                ? undefined
+                : `iacorrect_bootstrap : configuration écrite dans « ${tomlPath} » ` +
+                  "(hors racine du workspace) — pour les commandes iacorrect_* suivantes, " +
+                  "passez repo/db (escape hatch) ou utilisez la CLI avec --config.";
+            return { content: note ? `${note}\n${output}` : output };
           }
 
-          ensureIacorrectDir(root);
-          return {
-            content: await runIaCorrect(root, [
-              "index",
-              "--full",
-              "--repo",
-              targetRepo,
-              "--db",
-              path.join(root, ".iacorrect", "index.db"),
-            ]),
-          };
+          // P2-9 : l'index vit à côté du dépôt indexé — jamais dans la racine du
+          // workspace quand repo_path pointe ailleurs (convention par-repo).
+          const gitignoreNote = ensureIacorrectDir(targetRepo);
+          const output = await runIaCorrect(root, [
+            "index",
+            "--full",
+            "--repo",
+            targetRepo,
+            "--db",
+            path.join(targetRepo, ".iacorrect", "index.db"),
+          ]);
+          return { content: gitignoreNote ? `${gitignoreNote}\n${output}` : output };
         },
       });
 
@@ -265,6 +300,10 @@ export default Plugin.define({
           ]);
           if (rejected) return { content: rejected };
           const root = resolveRoot(context);
+          if (!args.repo && !args.db) {
+            const missing = missingIndexHint(root);
+            if (missing) return { content: missing };
+          }
           const cmd = [
             "search",
             args.query as string,
@@ -306,6 +345,10 @@ export default Plugin.define({
           const rejected = rejectUnknownKeys(args, "analyze", ["issue", "project", "top", "with_deps", "repo", "db"]);
           if (rejected) return { content: rejected };
           const root = resolveRoot(context);
+          if (!args.repo && !args.db) {
+            const missing = missingIndexHint(root);
+            if (missing) return { content: missing };
+          }
           const cmd = ["analyze", args.issue as string, "--top", String(args.top ?? 12)];
           const scope = args.repo || args.db ? [] : defaultScopeArgs(root, args.project as string | undefined);
           cmd.push(...scope);
@@ -404,6 +447,10 @@ export default Plugin.define({
           const rejected = rejectUnknownKeys(args, "query", ["sql", "project", "json", "max_rows", "repo", "db"]);
           if (rejected) return { content: rejected };
           const root = resolveRoot(context);
+          if (!args.repo && !args.db) {
+            const missing = missingIndexHint(root);
+            if (missing) return { content: missing };
+          }
           const cmd = ["query", "--sql", args.sql as string];
           if (args.json) cmd.push("--json");
           if (args.max_rows !== undefined) cmd.push("--max-rows", String(args.max_rows));
@@ -431,6 +478,10 @@ export default Plugin.define({
           const rejected = rejectUnknownKeys(args, "stats", ["project", "repo", "db"]);
           if (rejected) return { content: rejected };
           const root = resolveRoot(context);
+          if (!args.repo && !args.db) {
+            const missing = missingIndexHint(root);
+            if (missing) return { content: missing };
+          }
           const cmd = ["stats", ...(args.repo || args.db ? [] : defaultScopeArgs(root, args.project as string | undefined))];
           pushOverrides(cmd, root, args);
           return { content: await runIaCorrect(root, cmd) };
