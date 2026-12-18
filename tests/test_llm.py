@@ -9,7 +9,13 @@ from unittest.mock import patch
 import httpx
 
 from iacorrect.cli import _confirm_summarize_parallel
-from iacorrect.llm import LLMClient, UsageAccumulator, extract_json_object, strip_thinking
+from iacorrect.llm import (
+    LLMClient,
+    UsageAccumulator,
+    _is_transient_400,
+    extract_json_object,
+    strip_thinking,
+)
 
 
 class TestLlmClient(unittest.TestCase):
@@ -91,6 +97,106 @@ class TestLlmClient(unittest.TestCase):
             self.assertFalse(
                 _confirm_summarize_parallel("qwen2.5-coder:7b", "http://localhost:11434/v1", 4)
             )
+
+
+def _client_with(handler, max_retries: int = 3) -> LLMClient:
+    """LLMClient whose transport serves `handler` (MockTransport pattern)."""
+    client = LLMClient("http://mock.local/v1", "qwen4:32b", max_retries=max_retries)
+    client._client = httpx.Client(
+        base_url="http://mock.local/v1",
+        transport=httpx.MockTransport(handler),
+    )
+    return client
+
+
+_OK_BODY = {"choices": [{"message": {"role": "assistant", "content": "ok"}}]}
+
+
+class TestTransient400Retry(unittest.TestCase):
+    """400s are only retried when the body signals a transient overload."""
+
+    def test_is_transient_400_helper(self) -> None:
+        self.assertTrue(_is_transient_400(httpx.Response(400, text="high demand")))
+        self.assertTrue(_is_transient_400(httpx.Response(400, text="Try Again Shortly")))
+        self.assertTrue(_is_transient_400(httpx.Response(400, text="TEMPORARILY unavailable")))
+        self.assertFalse(_is_transient_400(httpx.Response(400, text="model not found")))
+        self.assertFalse(_is_transient_400(None))
+
+    def test_transient_400_is_retried_then_succeeds(self) -> None:
+        calls = 0
+
+        def handler(_request: httpx.Request) -> httpx.Response:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return httpx.Response(
+                    400,
+                    json={
+                        "error": {
+                            "message": "The service is currently experiencing high demand. "
+                            "Please try again shortly."
+                        }
+                    },
+                )
+            return httpx.Response(200, json=_OK_BODY)
+
+        with _client_with(handler) as client, patch("time.sleep"):
+            msg, _usage = client.chat_raw([{"role": "user", "content": "hi"}])
+
+        self.assertEqual(msg["content"], "ok")
+        self.assertEqual(calls, 2)
+
+    def test_genuine_400_is_not_retried(self) -> None:
+        calls = 0
+
+        def handler(_request: httpx.Request) -> httpx.Response:
+            nonlocal calls
+            calls += 1
+            return httpx.Response(400, json={"error": {"message": "model 'x' not found"}})
+
+        with (
+            _client_with(handler) as client,
+            patch("time.sleep"),
+            self.assertRaises(httpx.HTTPStatusError) as ctx,
+        ):
+            client.chat_raw([{"role": "user", "content": "hi"}])
+
+        self.assertEqual(ctx.exception.response.status_code, 400)
+        self.assertEqual(calls, 1)  # no retry on a genuine client error
+
+    def test_transient_400_exhausts_retries(self) -> None:
+        calls = 0
+
+        def handler(_request: httpx.Request) -> httpx.Response:
+            nonlocal calls
+            calls += 1
+            return httpx.Response(
+                400, json={"error": {"message": "service temporarily overloaded"}}
+            )
+
+        with (
+            _client_with(handler, max_retries=2) as client,
+            patch("time.sleep"),
+            self.assertRaises(httpx.HTTPStatusError),
+        ):
+            client.chat_raw([{"role": "user", "content": "hi"}])
+
+        self.assertEqual(calls, 3)  # 1 initial call + 2 retries
+
+    def test_429_still_retried(self) -> None:
+        calls = 0
+
+        def handler(_request: httpx.Request) -> httpx.Response:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return httpx.Response(429, json={"error": {"message": "rate limited"}})
+            return httpx.Response(200, json=_OK_BODY)
+
+        with _client_with(handler) as client, patch("time.sleep"):
+            _msg, _usage = client.chat_raw([{"role": "user", "content": "hi"}])
+
+        self.assertEqual(calls, 2)
 
 
 if __name__ == "__main__":

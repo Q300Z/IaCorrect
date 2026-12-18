@@ -9,10 +9,10 @@ Améliorer iacorrect (indexation, recherche, qualité) à partir des REX réels
 (benchmarks + usage bureau Windows/Eclipse) et maintenir repo, docs et
 intégrations OpenCode/Antigravity synchronisés.
 
-**État : verrou « une seule indexation à la fois » livré** (commit signé +
-poussé) ; chantier « 5 langages supplémentaires » en cours (voir
-« Prochaines étapes ») : Go, C# et Elixir livrés, puis C++ et Prisma.
-**241/241 tests**, ruff OK.
+**État : verrou « une seule indexation à la fois » + retry LLM 400-transient
+livrés** (commits signés + poussés) ; chantier « 5 langages supplémentaires »
+en cours (voir « Prochaines étapes ») : Go, C# et Elixir livrés, puis C++ et
+Prisma. **246/246 tests**, ruff OK.
 Chantiers précédents livrés : embeddings GPU (`f3d39e4`, `8f7131a`),
 support Rust (`7d6895e`), migration tree-sitter généralisée (`7d6895e..f4b032f`).
 
@@ -156,7 +156,7 @@ support Rust (`7d6895e`), migration tree-sitter généralisée (`7d6895e..f4b032
   `analyzer.py` (CASE d'ordre `rs_function`), `base.py` (`classify_file_role`
   : `.rs` → code), `pyproject.toml` (+`tree-sitter-rust`).
 
-### Tests (241)
+### Tests (246)
 `tests/` — dont `test_index_lock.py` (18 : verrou global indexation),
 `test_commit_message_generation.py` (7), `test_schema_migrations.py`
 (v2→v6), `test_extractor_versions.py`, `test_freshness_gate.py`,
@@ -236,14 +236,16 @@ Lancer : `uv run --with pytest -- pytest -q` ; lint : `.venv/bin/ruff check src 
   du détenteur (exit 1, message actionnable) ; `_refresh_index_before_search`
   saute proprement son passage. `tests/test_index_lock.py` (18). README +
   docs/CONFIGURATION.md mis à jour. 241/241 tests, ruff OK. Commit signé + poussé.
-- [ ] **Retry LLM sur 400-transient** (validé par l'utilisateur 2026-12-18,
+- [x] **Retry LLM sur 400-transient** (validé par l'utilisateur 2026-12-18,
   inspiration : log OpenCode GH Actions renvoyant `400 The service is
-  currently experiencing high demand … try again shortly`) : `llm.py`
-  `_RETRYABLE_STATUS = {429, 500, 502, 503, 504}` propage aussitôt les 400 ;
-  certains fournisseurs classent la surcharge en 400. Prévu : retenter un 400
-  dont le corps contient des marqueurs de surcharge (« high demand »,
-  « try again shortly », « temporarily »), même backoff. Petit commit
-  séparé, après le verrou.
+  currently experiencing high demand … try again shortly`) : livré —
+  `llm.py` ajoute `_TRANSIENT_400_MARKERS = ("high demand", "try again
+  shortly", "temporarily")` + `_is_transient_400()` ; `_post_chat` ne
+  retente un 400 que si son corps contient un marqueur (insensible à la
+  casse), même backoff exponentiel ; les vrais 400 (modèle inconnu, requête
+  invalide) restent propagés immédiatement. `tests/test_llm.py`
+  (+5 : helper, retry puis succès, 400 authentique non retenté, épuisement
+  des retries, 429 toujours retenté). 246/246 tests, ruff OK.
 - [ ] **Chantier « 5 langages supplémentaires »** (2026-12-18, validé par
   l'utilisateur) : **un extracteur = un commit signé = un push**, dans l'ordre
   Go → C# → Elixir → C++ → Prisma (Prisma en dernier : grammaire

@@ -16,6 +16,13 @@ logger = logging.getLogger(__name__)
 # Statuts HTTP retentables (serveur occupé / surchargé / passerelle)
 _RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 
+# Certains fournisseurs classent la surcharge transitoire en HTTP 400 au lieu
+# de 429/503 (observé via OpenCode sur GitHub Actions : « 400 The service is
+# currently experiencing high demand … try again shortly »). Un 400 n'est
+# retenté que si son corps contient l'un de ces marqueurs (insensible à la
+# casse) ; les vrais 400 (requête invalide, modèle inconnu…) restent propagés.
+_TRANSIENT_400_MARKERS = ("high demand", "try again shortly", "temporarily")
+
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
 
@@ -81,6 +88,22 @@ class UsageAccumulator:
         }
 
 
+def _is_transient_400(response: httpx.Response | None) -> bool:
+    """True when a 400 response body indicates a transient overload.
+
+    Providers sometimes mislabel overload as HTTP 400 instead of 429/503.
+    Only bodies matching a known marker are retried; genuine client errors
+    stay non-retryable.
+    """
+    if response is None:
+        return False
+    try:
+        body = response.text.lower()
+    except Exception:  # body unreadable → treat as a genuine 400
+        return False
+    return any(marker in body for marker in _TRANSIENT_400_MARKERS)
+
+
 class LLMClient:
     """Minimal OpenAI-compatible chat completions client."""
 
@@ -109,8 +132,10 @@ class LLMClient:
         """POST /chat/completions avec retry + backoff exponentiel.
 
         Couvre les cas « serveur LLM occupé » : timeouts, erreurs de
-        transport, 429 et 5xx. Les 4xx non retentables (400, 401, 404…)
-        sont propagés immédiatement.
+        transport, 429 et 5xx, ainsi que les 400 dont le corps signale une
+        surcharge transitoire (certains fournisseurs les classent à tort en
+        400). Les autres 4xx (400 invalide, 401, 404…) sont propagés
+        immédiatement.
         """
         attempt = 0
         while True:
@@ -121,6 +146,8 @@ class LLMClient:
             except (httpx.TimeoutException, httpx.TransportError, httpx.HTTPStatusError) as exc:
                 status = getattr(getattr(exc, "response", None), "status_code", None)
                 retryable = status is None or status in _RETRYABLE_STATUS
+                if status == 400 and not retryable:
+                    retryable = _is_transient_400(exc.response)
                 if not retryable or attempt >= self.max_retries:
                     raise
                 delay = min(60.0, 2.0**attempt) + random.uniform(0.0, 1.0)
