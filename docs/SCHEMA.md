@@ -103,7 +103,7 @@ Clés écrites par l'indexeur (fin d'indexation) :
 | `file_path` | TEXT NOT NULL | fichier parent (index `idx_symbols_file`) |
 | `parent_name` | TEXT | classe/élément englobant (ex. classe d'une méthode) |
 | `name` | TEXT NOT NULL | nom du symbole |
-| `symbol_type` | TEXT NOT NULL | `class`, `py_method`, `js_function`, … (41 valeurs, voir [énumérations](#valeurs-énumérées-de-référence)) |
+| `symbol_type` | TEXT NOT NULL | `class`, `py_method`, `js_function`, … (53 valeurs, voir [énumérations](#valeurs-énumérées-de-référence)) |
 | `signature` | TEXT | signature normalisée |
 | `doc` | TEXT | docstring/commentaire associé |
 | `body_preview` | TEXT | extrait du corps (travaux de recherche) |
@@ -263,13 +263,14 @@ existants seraient incompatibles).
 | `doc` | documentation (`.md`, titres de sections) |
 | `config` | fichiers de configuration |
 
-### `symbols.symbol_type` (41 valeurs, selon l'extracteur)
+### `symbols.symbol_type` (53 valeurs, selon l'extracteur)
 
 - **Python** : `py_class`, `py_function`, `py_method`
 - **Rust** : `rs_struct`, `rs_enum`, `rs_trait`, `rs_union`, `rs_function`, `rs_macro`
 - **Go** : `go_struct`, `go_interface`, `go_type`, `go_function`, `method_chunk`
 - **C#** : `cs_class`, `cs_interface`, `cs_struct`, `cs_record`, `cs_enum`, `cs_method`, `cs_constructor`, `method_chunk`
 - **Elixir** : `ex_module`, `ex_function`, `ex_macro`, `method_chunk`
+- **C++** : `cpp_class`, `cpp_struct`, `cpp_union`, `cpp_enum`, `cpp_namespace`, `cpp_function`, `cpp_method`, `cpp_constructor`, `cpp_destructor`, `cpp_field`, `cpp_concept`, `cpp_alias`, `method_chunk`
 - **Java** : `class`, `method_chunk`
 - **JavaScript/TypeScript** : `js_class`, `js_function`, `js_export`, `js_default_export`
 - **Vue** : `vue_component`, `vue_slot`
@@ -280,12 +281,14 @@ existants seraient incompatibles).
 
 Notes :
 
-- **Les champs de classe ne sont pas des symboles** : aucun extracteur n'émet de
-  `symbol_type = 'field'`. Les champs Java/Python vivent dans `files.class_skeleton`
-  (lignes de squelette) et, pour leurs types, dans `type_relations` (`uses_type`).
-  Pour « lister les champs d'une classe », interrogez `class_skeleton` — pas `symbols`.
+- **Les champs de classe Java/Python ne sont pas des symboles** : aucun de ces
+  extracteurs n'émet de `symbol_type = 'field'`. Leurs champs vivent dans
+  `files.class_skeleton` (lignes de squelette) et, pour leurs types, dans
+  `type_relations` (`uses_type`). Exception : C++ émet `cpp_field` (champs de
+  classes/structs/unions). Pour « lister les champs d'une classe Java »,
+  interrogez `class_skeleton` — pas `symbols`.
 - **Une base ne contient que le sous-ensemble produit par ses propres fichiers** :
-  les 41 valeurs ci-dessus sont l'union de tous les extracteurs ; une base Python/JS
+  les 53 valeurs ci-dessus sont l'union de tous les extracteurs ; une base Python/JS
   n'en contiendra qu'une poignée (vérifié : 7 valeurs distinctes sur l'index d'IaCorrect
   lui-même). Sondez avec `SELECT DISTINCT symbol_type FROM symbols` avant d'écrire
   une requête.

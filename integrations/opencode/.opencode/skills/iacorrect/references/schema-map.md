@@ -35,10 +35,11 @@ hand-query them.
 
 - **`symbol_type` is extractor-dependent.** Probe before filtering:
   `SELECT DISTINCT symbol_type FROM symbols`. A Python/JS base only contains the
-  subset its own files produce — not all 41 documented values.
-- **Class fields are NOT rows in `symbols`.** No extractor emits `symbol_type =
-  'field'`. Fields live in `files.class_skeleton`; their types appear in
-  `type_relations` (`uses_type`).
+  subset its own files produce — not all 53 documented values.
+- **Java/Python class fields are NOT rows in `symbols`.** No extractor emits
+  `symbol_type = 'field'`; fields live in `files.class_skeleton` and their types
+  appear in `type_relations` (`uses_type`). C++ is the exception: it emits
+  `cpp_field` rows.
 - **`relation` / `file_role` subsets vary by repo.** A Python repo may show only
   `extends`; sample with `SELECT … GROUP BY <col>` before assuming a value exists.
 

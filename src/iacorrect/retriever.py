@@ -93,7 +93,7 @@ class HybridRetriever:
             SELECT s.file_path, s.name, f.package_name
             FROM symbols s
             JOIN files f ON f.path = s.file_path
-            WHERE s.symbol_type IN ('class', 'vue_component', 'js_class', 'py_class', 'rs_struct', 'rs_enum', 'rs_trait', 'rs_union', 'go_struct', 'go_interface', 'go_type', 'cs_class', 'cs_interface', 'cs_struct', 'cs_record', 'cs_enum', 'ex_module')
+            WHERE s.symbol_type IN ('class', 'vue_component', 'js_class', 'py_class', 'rs_struct', 'rs_enum', 'rs_trait', 'rs_union', 'go_struct', 'go_interface', 'go_type', 'cs_class', 'cs_interface', 'cs_struct', 'cs_record', 'cs_enum', 'ex_module', 'cpp_class', 'cpp_struct', 'cpp_union', 'cpp_enum', 'cpp_namespace')
             """
         ):
             fp = r["file_path"]
@@ -501,7 +501,7 @@ class HybridRetriever:
             seed_classes = [
                 r["name"]
                 for r in self.conn.execute(
-                    "SELECT name FROM symbols WHERE file_path = ? AND symbol_type IN ('class', 'rs_struct', 'rs_enum', 'rs_trait', 'rs_union', 'go_struct', 'go_interface', 'go_type', 'cs_class', 'cs_interface', 'cs_struct', 'cs_record', 'cs_enum', 'ex_module')",
+                    "SELECT name FROM symbols WHERE file_path = ? AND symbol_type IN ('class', 'rs_struct', 'rs_enum', 'rs_trait', 'rs_union', 'go_struct', 'go_interface', 'go_type', 'cs_class', 'cs_interface', 'cs_struct', 'cs_record', 'cs_enum', 'ex_module', 'cpp_class', 'cpp_struct', 'cpp_union', 'cpp_enum', 'cpp_namespace')",
                     (seed_fp,),
                 )
             ]
@@ -843,7 +843,7 @@ class HybridRetriever:
                     FROM symbols
                     WHERE file_path = ? AND symbol_type != 'method_chunk'
                     ORDER BY
-                        CASE WHEN symbol_type IN ('method', 'sql_object', 'xml_query', 'jsp_scriptlet', 'js_function', 'rs_function', 'go_function', 'cs_method', 'cs_constructor', 'ex_function', 'ex_macro') THEN 0 ELSE 1 END,
+                        CASE WHEN symbol_type IN ('method', 'sql_object', 'xml_query', 'jsp_scriptlet', 'js_function', 'rs_function', 'go_function', 'cs_method', 'cs_constructor', 'ex_function', 'ex_macro', 'cpp_function', 'cpp_method', 'cpp_constructor', 'cpp_destructor') THEN 0 ELSE 1 END,
                         CASE WHEN name LIKE 'get%' OR name LIKE 'set%' OR name LIKE 'is%' THEN 1 ELSE 0 END,
                         LENGTH(body_preview) DESC
                     LIMIT 1

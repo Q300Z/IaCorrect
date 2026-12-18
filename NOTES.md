@@ -302,8 +302,23 @@ Lancer : `uv run --with pytest -- pytest -q` ; lint : `.venv/bin/ruff check src 
     search sur fixture `/tmp/opencode/ex_live`, embeddings GPU
     `remote:http://localhost:8090/v1`). SCHEMA : 41 valeurs `symbol_type`
     (+3 `ex_*`). Commit signé + poussé.
-  - En cours : **C++** (`tree-sitter-cpp` 0.23.4 + `tree-sitter-c` 0.24.2),
-    puis Prisma.
+  - **C++ livré** (`tree-sitter-cpp` ≥0.23, 0.23.4 installé) :
+    `cpp_extractor.py` — classes/structs/unions/enums/namespaces (forme
+    C++17 `namespace a::b` étendue à la pile, `package_name` = chaîne
+    pointillée du namespace racine unique), constructeurs/destructeurs/
+    méthodes in-class **et** out-of-class (`Class::method`, opérateurs de
+    conversion y compris la forme plate `bool Class::operator X` récupérée
+    via ERROR node), concepts (`cpp_concept`), alias (`cpp_alias`), champs
+    (`cpp_field`), héritage → `extends` (toutes les bases), appels bornés
+    `Base::foo()` (premier segment majuscule, **pas de FQN**), paramètres de
+    template exclus de `uses_type`, `new T()` → `uses_type` (avec repli sur
+    l'enclosant), docs `//`/`/** */`, squelettes, `method_chunk`,
+    `build/`/`out/`/`cmake-build-*` + `.moc` exclus. Aval : retriever ×2 +
+    analyzer ×1 + `classify_file_role` (`Test.cpp`/`Tests.cpp`/`_test.cpp`/
+    `_test.cc`/`_test.cxx` = test). SCHEMA : 53 valeurs `symbol_type`
+    (+12 `cpp_*`). 254/254 tests, ruff OK, intégrations resync 4/4.
+  - En cours : **Prisma** (grammaire `victorhqc/tree-sitter-prisma`, à
+    installer depuis git — absent de PyPI).
 - [x] **Chantier « embeddings GPU »** livré (`f3d39e4`, poussé, signé) :
   `RemoteEmbedder` + `make_embedder`, `EMBEDDING_URL` / `[embeddings].base_url`
   (toml > env, comme `LLM_BASE_URL`) / `--embedding-url` (CLI), identité

@@ -17,6 +17,7 @@ from iacorrect.extractors.base import (
     read_text_robust,
     sha256_text,
 )
+from iacorrect.extractors.cpp_extractor import CppExtractor
 from iacorrect.extractors.csharp_extractor import CSharpExtractor
 from iacorrect.extractors.elixir_extractor import ElixirExtractor
 from iacorrect.extractors.go_extractor import GoExtractor
@@ -48,6 +49,7 @@ _EXTRACTORS: tuple[FileExtractor, ...] = (
     GoExtractor(),
     CSharpExtractor(),
     ElixirExtractor(),
+    CppExtractor(),
     MarkdownExtractor(),
     PropertiesExtractor(),
     TextConfigExtractor(),

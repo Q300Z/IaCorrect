@@ -97,6 +97,7 @@ class TestLanguageVersionsRegistry(unittest.TestCase):
             "go",
             "csharp",
             "elixir",
+            "cpp",
             "sql",
             "html",
             "jsp",

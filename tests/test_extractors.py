@@ -13,6 +13,7 @@ from iacorrect.extractors import (
     sha256_text,
     supported_extensions,
 )
+from iacorrect.extractors.cpp_extractor import CppExtractor
 from iacorrect.extractors.csharp_extractor import CSharpExtractor
 from iacorrect.extractors.elixir_extractor import ElixirExtractor
 from iacorrect.extractors.go_extractor import GoExtractor
@@ -1495,6 +1496,271 @@ end
         ]:
             ext = ElixirExtractor().extract(f"lib/{name}.ex", code, sha256_text(code))
             self.assertEqual(ext.language, "elixir")
+
+
+class TestCppExtractor(unittest.TestCase):
+    EX_FIXTURE = """#include <string>
+#include "config.h"
+
+namespace acme {
+namespace auth {
+
+/**
+ * Token service: issues and validates session tokens.
+ */
+class Token : public Base {
+public:
+  /** Issues a token for the given secret. */
+  Token(const std::string& secret);
+  ~Token();
+
+  // Validates a token string.
+  bool validate(const std::string& token) const;
+
+  operator bool() const;
+
+  void inline_def() { Helper::go(); }
+
+private:
+  std::string secret_;
+  int retry_count = 3;
+};
+
+enum class Level { Low, High };
+
+struct Pair {
+  int left;
+  int right;
+};
+
+Token::Token(const std::string& secret) : secret_(secret) {
+  Validator::Check(secret);
+  throw std::runtime_error("token missing secret");
+}
+
+Token::~Token() = default;
+
+bool Token::validate(const std::string& token) const {
+  if (token.empty()) {
+    throw std::runtime_error("token not found or expired");
+  }
+  return Validator::Check(token);
+}
+
+}  // namespace auth
+}  // namespace acme
+"""
+
+    def _extract(self, code: str, path: str = "src/acme/auth/token.cpp") -> CppExtractor:
+        return CppExtractor().extract(path, code, sha256_text(code))
+
+    def test_symbols_relations_and_skeleton(self) -> None:
+        ext = self._extract(self.EX_FIXTURE)
+        self.assertEqual(ext.language, "cpp")
+        self.assertEqual(ext.file_role, "code")
+        # Single root namespace chain -> dotted package name.
+        self.assertEqual(ext.package_name, "acme.auth")
+        # Includes feed imports, sorted and deduplicated.
+        self.assertEqual(ext.imports, ["config.h", "string"])
+
+        by_name = {s.name: s for s in ext.symbols if s.symbol_type != "method_chunk"}
+        self.assertEqual(by_name["acme"].symbol_type, "cpp_namespace")
+        self.assertEqual(by_name["auth"].symbol_type, "cpp_namespace")
+        self.assertEqual(by_name["Level"].symbol_type, "cpp_enum")
+        self.assertEqual(by_name["Pair"].symbol_type, "cpp_struct")
+        # The class and its constructor share the name ``Token``: look the
+        # class up by type.
+        token = next(s for s in ext.symbols if s.name == "Token" and s.symbol_type == "cpp_class")
+        self.assertEqual(token.parent_name, "acme.auth")
+        self.assertIn("Token service", token.doc)
+        # In-class declarations and out-of-class definitions are typed.
+        self.assertEqual(by_name["validate"].symbol_type, "cpp_method")
+        self.assertEqual(by_name["operator bool"].symbol_type, "cpp_method")
+        self.assertEqual(by_name["inline_def"].symbol_type, "cpp_method")
+        self.assertEqual(by_name["secret_"].symbol_type, "cpp_field")
+        self.assertEqual(by_name["retry_count"].symbol_type, "cpp_field")
+        # Doc comments attach: /** */ for the class, // for methods (the
+        # doc lives on the declaration; the definition has none).
+        validate_decl = next(s for s in ext.symbols if s.name == "validate" and s.doc)
+        self.assertEqual(validate_decl.doc, "Validates a token string.")
+
+        # Out-of-class constructor/destructor/method definitions.
+        ctors = [s for s in ext.symbols if s.symbol_type == "cpp_constructor"]
+        dtors = [s for s in ext.symbols if s.symbol_type == "cpp_destructor"]
+        self.assertEqual(len(ctors), 2)  # declaration + definition
+        self.assertEqual(len(dtors), 2)
+        validates = [s for s in ext.symbols if s.name == "validate"]
+        self.assertEqual(len(validates), 2)
+        self.assertTrue(any(s.signature.startswith("bool Token::validate") for s in validates))
+
+        rel_set = {(r.source_class, r.relation, r.target_type) for r in ext.relations}
+        self.assertIn(("Token", "extends", "Base"), rel_set)
+        # Bounded calls heuristic: qualified callees with uppercase first
+        # segment only; the owner is the class, source_method the callable.
+        calls = {(r.source_class, r.target_type, r.source_method) for r in ext.relations if r.relation == "calls"}
+        self.assertIn(("Token", "Helper", "inline_def"), calls)
+        self.assertIn(("Token", "Validator", "Token"), calls)  # ctor body
+        self.assertIn(("Token", "Validator", "validate"), calls)
+        # `string` never becomes a uses_type target (infrastructure type).
+        self.assertNotIn(("Token", "uses_type", "string"), rel_set)
+
+        skeleton = ext.class_skeleton
+        self.assertIn("namespace acme {", skeleton)
+        self.assertIn("  namespace auth {", skeleton)
+        self.assertIn("    class Token : public Base {", skeleton)
+        self.assertIn("      bool validate(const std::string& token) const", skeleton)
+        self.assertIn("      std::string secret_", skeleton)
+        self.assertIn("    enum class Level { Low, High }", skeleton)
+        self.assertIn("    Token::Token(const std::string& secret) : secret_(secret)", skeleton)
+
+    def test_ui_strings_classification(self) -> None:
+        ext = self._extract(self.EX_FIXTURE)
+        by_text = {u.text: u for u in ext.ui_strings}
+        self.assertEqual(by_text["token missing secret"].kind, "error")
+        self.assertEqual(by_text["token not found or expired"].kind, "error")
+        # key = enclosing class (out-of-class definitions push the owner).
+        self.assertEqual(by_text["token missing secret"].key, "Token")
+        self.assertEqual(by_text["token not found or expired"].key, "Token")
+
+    def test_out_of_class_and_qualified_free_functions(self) -> None:
+        code = """namespace a { namespace b { class Token { public: void go(); }; } }
+
+void a::b::helper() {}
+
+void a::b::Token::go() {}
+
+class Widget;
+void Widget::paint() {}
+"""
+        ext = self._extract(code)
+        by_name = {(s.name, s.parent_name): s.symbol_type for s in ext.symbols}
+        # Free function defined outside its namespace: dotted chain parent.
+        self.assertEqual(by_name[("helper", "a.b")], "cpp_function")
+        # Class method: owner wins over the namespace chain.
+        self.assertEqual(by_name[("go", "Token")], "cpp_method")
+        # Forward-declared class still resolves as the method owner.
+        self.assertEqual(by_name[("paint", "Widget")], "cpp_method")
+
+    def test_conversion_operators(self) -> None:
+        code = """namespace acme {
+class Holder {
+public:
+  operator bool() const;
+  Holder& operator=(const Holder& other);
+};
+
+class Token {
+public:
+  operator bool() const;
+};
+}
+
+// Flat form: tree-sitter-cpp cannot parse `Type Class::operator X` (the
+// `operator` keyword becomes an ERROR node); the extractor recovers it.
+bool acme::Holder::operator bool() const { return true; }
+
+// Nested form parses well: the operator_cast sits inside the qualified
+// identifier and is found by the nested-segment handling.
+acme::Token::operator bool() const { return true; }
+"""
+        ext = self._extract(code)
+        ops = [s for s in ext.symbols if s.name.startswith("operator ")]
+        names = {(s.name, s.parent_name) for s in ops}
+        self.assertIn(("operator bool", "Holder"), names)
+        self.assertIn(("operator bool", "Token"), names)
+        # operator= declaration is a plain method.
+        assign = [s for s in ext.symbols if s.name == "operator="]
+        self.assertEqual(len(assign), 1)
+        self.assertEqual(assign[0].symbol_type, "cpp_method")
+
+    def test_templates_concept_alias_and_new(self) -> None:
+        code = """template <typename T>
+concept Number = requires(T t) { t + t; };
+
+template <typename T>
+using Ints = std::vector<T>;
+
+template <typename T>
+class Box {
+public:
+  Box(T value) : value_(value) {}
+  T get() const { return value_; }
+private:
+  T value_;
+};
+
+void make() {
+  auto p = new Widget();
+  (void)p;
+}
+
+class Holder {
+public:
+  void build() { owned_ = new Widget(); }
+private:
+  Widget* owned_ = nullptr;
+};
+"""
+        ext = self._extract(code, "src/box.hpp")
+        by_name = {s.name: s for s in ext.symbols}
+        self.assertEqual(by_name["Number"].symbol_type, "cpp_concept")
+        self.assertEqual(by_name["Ints"].symbol_type, "cpp_alias")
+        box = next(s for s in ext.symbols if s.name == "Box" and s.symbol_type == "cpp_class")
+        # `template <...>` prefixes the signature/skeleton.
+        self.assertTrue(box.signature.startswith("template <typename T>"))
+        self.assertTrue(
+            any(s.name == "Box" and s.symbol_type == "cpp_constructor" for s in ext.symbols)
+        )
+        # Template parameters are excluded from uses_type targets.
+        rel_targets = {r.target_type for r in ext.relations}
+        self.assertNotIn("T", rel_targets)
+        # `new Widget()` is a usage, both in methods and free functions.
+        new_rels = {(r.source_class, r.target_type) for r in ext.relations if r.relation == "uses_type"}
+        self.assertIn(("make", "Widget"), new_rels)
+        self.assertIn(("Holder", "Widget"), new_rels)
+
+    def test_method_chunk_for_long_method(self) -> None:
+        body = "\n".join(f"    int y{i} = x + {i};" for i in range(200))
+        code = f"""class Big {{
+public:
+  void huge(int x) {{
+{body}
+  }}
+}};
+"""
+        ext = self._extract(code)
+        chunks = [s for s in ext.symbols if s.symbol_type == "method_chunk"]
+        self.assertTrue(chunks)
+        # First 35 lines are skipped, like the other tree-sitter extractors.
+        fn = next(s for s in ext.symbols if s.symbol_type == "cpp_method")
+        self.assertGreaterEqual(chunks[0].start_line, fn.start_line + 35)
+        for ch in chunks:
+            self.assertLessEqual(ch.start_line, ch.end_line)
+            self.assertGreaterEqual(len(ch.body_preview), 1)
+
+    def test_cpp_registered_in_registry(self) -> None:
+        extensions = supported_extensions()
+        for ext_name in (".cpp", ".cc", ".cxx", ".c++", ".hpp", ".hh", ".hxx", ".h++", ".h"):
+            self.assertIn(ext_name, extensions)
+        self.assertEqual(classify_file_role("src/acme/auth/token.cpp"), "code")
+        self.assertEqual(classify_file_role("src/acme/auth/token.hpp"), "code")
+        self.assertEqual(classify_file_role("tests/TokenTest.cpp"), "test")
+        self.assertEqual(classify_file_role("tests/token_test.cc"), "test")
+        self.assertEqual(classify_file_role("tests/token_test.cxx"), "test")
+        from iacorrect.extractors import _EXTRACTORS
+
+        self.assertIn("CppExtractor", {type(e).__name__ for e in _EXTRACTORS})
+
+    def test_broken_and_empty_files_do_not_raise(self) -> None:
+        for name, code in [
+            ("empty", ""),
+            ("broken", "class { oops"),
+            ("trunc", "void"),
+            ("template", "template <"),
+            ("namespace", "namespace"),
+        ]:
+            ext = self._extract(code, f"src/{name}.cpp")
+            self.assertEqual(ext.language, "cpp")
 
 
 if __name__ == "__main__":
