@@ -104,7 +104,7 @@ item**). Avancement :
   Resync copie globale `setup_integrations.sh --opencode-only` (note.md intact,
   drift `--check` OK) ; `check_integrations.sh` 4/4. Aucun test JS dans le
   dépôt (validation = smoke runner du script de check).
-- **P2-10 ✅** (commit signé, hash backfillé au commit suivant) — spec
+- **P2-10 ✅** `bc62ac1` — spec
   d'arguments partagée `integrations/opencode/.opencode/tool-spec.json`
   (source de vérité unique des 6 outils) :
   1. plugin : schémas d'input + clés acceptées (`rejectUnknownKeys`) générés
@@ -117,9 +117,29 @@ item**). Avancement :
      dans `references/parameters.md`, plugin consomme bien la spec ;
   4. hook CI : `scripts/check_integrations.sh` gagne une étape 5 (éxécution de
      `test_tool_spec.py`), en-tête renumérotée 5 étapes.
-- **Prochain** : D-11 (E2E OpenCode automatisé via `opencode run`).
-- État : **346/346 tests** (skipped=1), ruff OK, intégrations 5/5. Commits
-  P0-1→P2-10 **non poussés** (push sur demande utilisateur).
+- **D-11 ✅** (commit signé, hash backfillé au commit suivant) — E2E
+  headless OpenCode automatisé, `scripts/e2e_opencode.sh` :
+  1. dépôt jetable (`/tmp/opencode/iacorrect_e2e/repo`, 2 fichiers Python) +
+     indexation hermetic **CPU hors-ligne** (`IACORRECT_EMBEDDING_AUTO_URL=""`,
+     `IACORRECT_GPU_SIDECAR=off`, modèles fastembed déjà en cache — aucun
+     conteneur lancé) ;
+  2. session réelle `opencode run -m local/qwen4-35b --auto --format json`
+     (mode service par défaut — `--standalone` s'est révélé instable : retry
+     infini sur la 2e requête LLM) demandant `iacorrect_search(repo=…)` ;
+  3. assertions sur le JSONL : appel d'outil présent, `iacorrect_search`
+     atteint (direct ou via Code Mode `execute`), `payments.py` dans les
+     résultats ; skips propres : opencode absent, CLI absent, cache fastembed
+     absent ;
+  4. intégration : étape 6 de `scripts/check_integrations.sh`, **opt-in** via
+     `IACORRECT_E2E=1` (défaut SKIP — session LLM réelle ~1-2 min).
+  Constats de la conception : en mode service, les env du shell ne atteignent
+  pas le plugin (contexte Code Mode → racine par défaut du service) — d'où le
+  `repo` explicite dans le prompt ; les outils du plugin sont bien exposés au
+  runtime Code Mode avec les signatures de `tool-spec.json`.
+- **Prochain** : aucun — programme P0/P1/P2/D terminé (11/11). Push des commits
+  sur demande utilisateur.
+- État : **346/346 tests** (skipped=1), ruff OK, intégrations 5/5 (+6e étape E2E
+  opt-in). Commits P0-1→D-11 **non poussés** (push sur demande utilisateur).
 
 ## Décisions prises & contraintes
 
