@@ -311,9 +311,9 @@ def _http_url(value: str) -> str:
 
 def _validate_target_paths(args: argparse.Namespace) -> None:
     """Check that user-provided paths exist, before any heavy work."""
-    if getattr(args, "command", None) == "doctor":
-        # Doctor diagnostique les chemins cassés au lieu de les rejeter :
-        # un index absent ou un --db mal pointé font partie de son rapport.
+    if getattr(args, "command", None) in ("doctor", "config"):
+        # Doctor et config diagnostiquent/affichent les chemins cassés au lieu de
+        # les rejeter : la configuration résolue est précisément ce qu'ils rapportent.
         return
     config = getattr(args, "config", None)
     if config is not None and not config.is_file():
@@ -360,6 +360,7 @@ def _resolve_settings(
     project: str | None,
     repo: Path | None,
     db: Path | None,
+    config_path: Path | None = None,
 ) -> Settings:
     if ws is not None and project is not None:
         try:
@@ -372,9 +373,13 @@ def _resolve_settings(
                 "  Vérifiez [projects.*] dans iacorrect.toml (ou utilisez --all)."
             ) from None
     else:
+        # --config passé en toml_path : priorité n°1 de l'ordre de résolution
+        # (P0-1 : --config > IACORRECT_CONFIG > <repo>/iacorrect.toml > CWD).
+        # Sans lui, « --config foo.toml » sans --project résolvait silencieusement
+        # un autre toml (IACORRECT_CONFIG / repo_hint / CWD).
         # repo_hint : un iacorrect.toml à côté du dépôt cible (--repo) est
         # chargé même quand le CWD pointe ailleurs (plugin OpenCode, CI…).
-        settings = Settings.from_toml(repo_hint=repo)
+        settings = Settings.from_toml(toml_path=config_path, repo_hint=repo)
     if repo is not None:
         settings.repo_dir = repo.expanduser().resolve()
     if db is not None:
@@ -613,6 +618,198 @@ def _git_head(repo_dir: Path) -> str | None:
     return proc.stdout.strip() or None
 
 
+def _read_raw_toml(toml_path: Path | None) -> dict:
+    """Données TOML brutes du fichier résolu (``{}`` si absent ou illisible)."""
+    if toml_path is None or not toml_path.is_file():
+        return {}
+    try:
+        return tomllib.loads(toml_path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
+
+
+def _cmd_config_show(args: argparse.Namespace, ws: WorkspaceConfig | None) -> None:
+    """P2-8 : affiche la configuration résolue et l'origine de chaque valeur.
+
+    Commande d'affichage pure : n'instancie aucun embedder/LLM et ne lance
+    jamais le sidecar GPU. Elle sonde une fois le serveur d'embeddings GPU
+    (détection P1-4 mémoïsée, timeout court) pour afficher l'identité
+    d'embedding *effective* — celle que ``index``/``search`` compareront
+    (garde P0-2). L'origine des valeurs suit l'ordre de résolution
+    CLI > iacorrect.toml > env > défaut (P1-6) ; les fichiers ``.env``
+    comptent comme env (chargés par ``load_dotenv``). ``--json`` produit un
+    rapport machine-readable (intégrations/E2E).
+    """
+    from iacorrect.gpu_sidecar import sidecar_mode
+
+    source, toml_path = _explain_config_source(args)
+    raw = _read_raw_toml(toml_path)
+
+    project_name = args.project
+    if project_name is None and ws is not None and len(ws.projects) == 1:
+        project_name = next(iter(ws.projects))
+    if project_name is None:
+        projects_in_toml = raw.get("projects") or {}
+        if len(projects_in_toml) == 1:
+            project_name = next(iter(projects_in_toml))
+
+    try:
+        # project_name auto-sélectionné (projet unique) : les valeurs affichées
+        # sont celles *effectives* du projet, pas les défauts racine.
+        s = _apply_cli_overrides(
+            _resolve_settings(ws, project_name, args.repo, args.db, args.config), args
+        )
+    except OSError as exc:
+        raise CliError(f"Configuration illisible : {exc}") from exc
+
+    llm_sec = raw.get("llm") or {}
+    emb_sec = raw.get("embeddings") or {}
+    mem_sec = raw.get("memory") or {}
+    storage_sec = raw.get("storage") or {}
+    proj_sec = (raw.get("projects") or {}).get(project_name or "") or {}
+
+    def origin(cli_attr: str | None, toml_hit: bool, env_vars: tuple[str, ...]) -> str:
+        if cli_attr is not None and getattr(args, cli_attr, None) is not None:
+            return "CLI"
+        if toml_hit:
+            return "iacorrect.toml"
+        for var in env_vars:
+            if os.getenv(var):
+                return f"env ({var})"
+        return "défaut"
+
+    def shown(value: object) -> str:
+        return "—" if value is None else str(value)
+
+    rows: list[tuple[str, str, str]] = [
+        (
+            "LLM — base URL",
+            shown(s.llm_base_url),
+            origin("llm_url", llm_sec.get("base_url") is not None, ("LLM_BASE_URL",)),
+        ),
+        (
+            "LLM — modèle",
+            shown(s.llm_model),
+            origin("llm_model", llm_sec.get("model") is not None, ("LLM_MODEL",)),
+        ),
+        (
+            "Résumés LLM — base URL",
+            shown(s.summary_llm_base_url),
+            origin(
+                "summary_url",
+                llm_sec.get("summary_base_url") is not None,
+                ("SUMMARY_LLM_BASE_URL", "LLM_BASE_URL"),
+            ),
+        ),
+        (
+            "Résumés LLM — modèle",
+            shown(s.summary_llm_model),
+            origin(
+                "summary_model",
+                llm_sec.get("summary_model") is not None,
+                ("SUMMARY_LLM_MODEL",),
+            ),
+        ),
+        (
+            "Embeddings — modèle",
+            shown(s.embedding_model),
+            origin("embedding_model", emb_sec.get("model") is not None, ("EMBEDDING_MODEL",)),
+        ),
+        (
+            "Embeddings — serveur URL",
+            shown(s.embedding_url) if s.embedding_url else "(auto-détection / CPU)",
+            origin("embedding_url", emb_sec.get("base_url") is not None, ("EMBEDDING_URL",)),
+        ),
+        (
+            "Embeddings — identité (contrat de l'index)",
+            effective_embedding_model(s),
+            "dérivée",
+        ),
+        ("GPU sidecar", sidecar_mode(), origin(None, False, ("IACORRECT_GPU_SIDECAR",))),
+        (
+            "Indexation — RAM max (MiB)",
+            shown(s.max_ram_mb),
+            origin("max_ram_mb", mem_sec.get("max_ram_mb") is not None, ("IACORRECT_MAX_RAM_MB",)),
+        ),
+        (
+            "Indexation — RAM libre min (MiB)",
+            shown(s.min_free_ram_mb),
+            origin(
+                "min_free_ram_mb",
+                mem_sec.get("min_free_ram_mb") is not None,
+                ("IACORRECT_MIN_FREE_RAM_MB",),
+            ),
+        ),
+        (
+            "Chemins — dépôt",
+            str(s.repo_dir),
+            origin("repo", proj_sec.get("path") is not None, ("IACORRECT_REPO_DIR",)),
+        ),
+        (
+            "Chemins — base de données",
+            str(s.db_path),
+            origin("db", proj_sec.get("db_path") is not None, ("IACORRECT_DB_PATH",)),
+        ),
+        (
+            "Chemins — cache",
+            str(s.cache_dir),
+            origin(None, storage_sec.get("cache_dir") is not None, ("IACORRECT_CACHE_DIR",)),
+        ),
+    ]
+    workspace_names = sorted(ws.projects) if ws is not None else []
+
+    if getattr(args, "json", False):
+        payload: dict = {
+            "config_source": source,
+            "toml_path": str(toml_path) if toml_path else None,
+            "toml_found": bool(toml_path and toml_path.is_file()),
+            "project": project_name,
+            "workspace_projects": workspace_names,
+            "fields": [{"name": n, "value": v, "source": o} for n, v, o in rows],
+        }
+        if args.all_projects and ws is not None and ws.projects:
+            resolved = []
+            for pname in sorted(ws.projects):
+                ps = ws.settings_for_project(pname, respect_db_env=False)
+                resolved.append(
+                    {
+                        "name": pname,
+                        "repo_dir": str(ps.repo_dir),
+                        "db_path": str(ps.db_path),
+                        "embedding_identity": effective_embedding_model(ps),
+                    }
+                )
+            payload["resolved_projects"] = resolved
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return
+
+    print("Configuration résolue")
+    toml_desc = f"{toml_path} — source : {source}" if toml_path else source
+    if toml_path is not None and not toml_path.is_file():
+        toml_desc += " — fichier introuvable"
+    print(f"  iacorrect.toml : {toml_desc}")
+    if project_name:
+        print(f"  projet         : {project_name}")
+    elif len(workspace_names) > 1:
+        print(
+            f"  projet         : workspace multi-projets ({', '.join(workspace_names)})"
+            " — précisez --project NOM"
+        )
+    width = max(len(n) for n, _, _ in rows)
+    for name, value, org in rows:
+        print(f"  {name:<{width}} : {value}  [{org}]")
+    if args.all_projects and ws is not None and ws.projects:
+        print("\nProjets résolus (--all) :")
+        for pname in sorted(ws.projects):
+            ps = ws.settings_for_project(pname, respect_db_env=False)
+            print(
+                f"  {pname:<20} {ps.repo_dir}  ->  {ps.db_path}"
+                f"  ({effective_embedding_model(ps)})"
+            )
+    elif len(workspace_names) > 1:
+        print("\n  Plusieurs projets dans le workspace : utilisez --project NOM pour le détail.")
+
+
 def _cmd_doctor(args: argparse.Namespace, ws: WorkspaceConfig | None) -> None:
     """Diagnose configuration, repository, index coherence and backends.
 
@@ -629,7 +826,7 @@ def _cmd_doctor(args: argparse.Namespace, ws: WorkspaceConfig | None) -> None:
             {"section": section, "level": level, "title": title, "detail": detail, "hint": hint}
         )
 
-    settings = _apply_cli_overrides(_resolve_settings(ws, args.project, args.repo, args.db), args)
+    settings = _apply_cli_overrides(_resolve_settings(ws, args.project, args.repo, args.db, args.config), args)
     repo = settings.repo_dir
 
     # --- 1. Configuration ---
@@ -1051,6 +1248,20 @@ def main() -> None:
         "--no-probe", action="store_true", help="Skip network probes (LLM / embeddings servers)"
     )
 
+    p_cfg = sub.add_parser(
+        "config", parents=[common], help="Show the resolved configuration"
+    )
+    p_cfg.add_argument(
+        "action",
+        nargs="?",
+        default="show",
+        choices=["show"],
+        help="Configuration action (default: show)",
+    )
+    p_cfg.add_argument(
+        "--json", action="store_true", help="Output the resolved configuration as JSON"
+    )
+
     p_query = sub.add_parser(
         "query",
         parents=[common],
@@ -1174,6 +1385,13 @@ def main() -> None:
                 ws = _load_workspace(args.config, need_ws=need_ws, repo=getattr(args, "repo", None))
             except OSError:
                 ws = None
+        elif args.command == "config":
+            # `config show` liste aussi les projets du workspace : chargement
+            # tolérant ; une config illisible est signalée proprement par la commande.
+            try:
+                ws = _load_workspace(args.config, need_ws=True, repo=getattr(args, "repo", None))
+            except OSError:
+                ws = None
         else:
             ws = None
         _dispatch(parser, args, ws)
@@ -1249,12 +1467,15 @@ def _dispatch(
     if args.command == "completion":
         print(render_completion(args.shell), end="")
         return
+    if args.command == "config":
+        _cmd_config_show(args, ws)
+        return
     if args.command == "index":
         if args.summarize and not args.yes:
             ref_settings = (
                 ws.settings_for_project(next(iter(ws.projects)))
                 if args.all_projects and ws is not None and ws.projects
-                else _resolve_settings(ws, args.project, args.repo, args.db)
+                else _resolve_settings(ws, args.project, args.repo, args.db, args.config)
             )
             target_model = args.summary_model or ref_settings.summary_llm_model
             target_workers = (
@@ -1305,7 +1526,7 @@ def _dispatch(
             print(json.dumps(results, indent=2, ensure_ascii=False))
         else:
             s = _apply_cli_overrides(
-                _resolve_settings(ws, args.project, args.repo, args.db), args
+                _resolve_settings(ws, args.project, args.repo, args.db, args.config), args
             )
             if ws is None:
                 _ensure_default_toml(s)
@@ -1340,7 +1561,7 @@ def _dispatch(
                     conn.close()
             print(json.dumps(all_stats, indent=2, ensure_ascii=False))
         else:
-            s = _resolve_settings(ws, args.project, args.repo, args.db)
+            s = _resolve_settings(ws, args.project, args.repo, args.db, args.config)
             _warn_index_repo_mismatch(s)
             conn = _open_readonly(s)
             try:
@@ -1352,7 +1573,7 @@ def _dispatch(
         _cmd_doctor(args, ws)
 
     elif args.command == "query":
-        s = _resolve_settings(ws, args.project, args.repo, args.db)
+        s = _resolve_settings(ws, args.project, args.repo, args.db, args.config)
         _warn_index_repo_mismatch(s)
         sql = args.sql.strip()
         if not sql:
@@ -1417,7 +1638,7 @@ def _dispatch(
 
     elif args.command == "search":
         s = _apply_cli_overrides(
-            _resolve_settings(ws, args.project, args.repo, args.db), args
+            _resolve_settings(ws, args.project, args.repo, args.db, args.config), args
         )
         is_workspace_search = ws is not None and args.project and args.with_deps
         scope_list = [
@@ -1587,7 +1808,7 @@ def _dispatch(
                 _maybe_hint_widen_roles(args.query, hits)
 
     elif args.command == "analyze":
-        s = _apply_cli_overrides(_resolve_settings(ws, args.project, args.repo, args.db), args)
+        s = _apply_cli_overrides(_resolve_settings(ws, args.project, args.repo, args.db, args.config), args)
         if not (ws is not None and args.project and args.with_deps):
             _require_index(s)
             _warn_index_repo_mismatch(s)

@@ -190,6 +190,7 @@ Manuellement, sinon :
 # Statistiques, diagnostic, recherche, analyse d'issue, requêtes structurelles, benchmark, comparatif A/B
 .venv/bin/iacorrect stats
 .venv/bin/iacorrect doctor              # diagnostic : config, cohérence de l'index, backends (--json, --no-probe)
+.venv/bin/iacorrect config show         # configuration résolue + origine de chaque valeur (--json, --all)
 .venv/bin/iacorrect search "refresh_token null overwrite" --mode hybrid_graph --top 10
 .venv/bin/iacorrect search "refreshToken null" --scope src/main/java  # périmètre adaptatif (repli global si < 3 résultats)
 .venv/bin/iacorrect analyze "Votre ticket..."
@@ -201,7 +202,7 @@ Manuellement, sinon :
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 
-# Suite de tests unitaires et E2E (323 tests)
+# Suite de tests unitaires et E2E (336 tests)
 .venv/bin/python -m unittest discover -s tests -v
 ```
 

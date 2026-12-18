@@ -425,6 +425,33 @@ Code de sortie : `0` si aucun problème bloquant, `1` s'il y a au moins un `[FAI
 incident : `doctor` indique précisément si l'index a été construit pour un autre
 dépôt, avec un autre modèle d'embedding, ou s'il est incomplet.
 
+### Affichage de la configuration résolue (`config show`)
+
+Affiche la configuration **effective** — exactement les valeurs que `index` /
+`search` utiliseront — avec l'**origine** de chaque valeur (`CLI` >
+`iacorrect.toml` > `env (VAR)` > `défaut`). Commande d'affichage pur : aucun
+embedder/LLM n'est instancié et le sidecar GPU n'est jamais lancé.
+
+```bash
+# Affichage lisible : toml résolu (+ source), projet, valeurs, origine
+.venv/bin/iacorrect config show
+
+# Rapport lisible par machine (intégrations, CI, E2E)
+.venv/bin/iacorrect config show --json
+
+# Tous les projets du workspace résolus
+.venv/bin/iacorrect config show --all
+```
+
+L'origine permet d'identifier sans deviner la source d'une valeur : un flag
+passé en ligne de commande (`CLI`), `iacorrect.toml`, une variable
+d'environnement — le nom est affiché, ex. `env (LLM_MODEL)` — ou le défaut.
+L'identité d'embedding est montrée **dérivée** (`remote:<url>` si un serveur
+distant est configuré) : c'est le contrat que l'index vérifie (garde P0-2).
+Un `--config` pointant sur un fichier absent est signalé proprement
+(`fichier introuvable`) sans échec ; un TOML invalide sort en `1` avec un
+message clair.
+
 ### Évaluation Recall@K & Precision@K (`benchmark`)
 
 Mesure `Recall@5/@10/@20`, `Precision@5/@10`, `Any@10`, `MRR` et la latence moyenne sur l'historique réel du dépôt (sans fuite sur `co_changes`) :

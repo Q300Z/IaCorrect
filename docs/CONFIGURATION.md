@@ -328,6 +328,29 @@ exclude_patterns = ["secrets/*", "*.keys"]
 
 > **`iacorrect.toml` auto-généré** : lors d'un premier `iacorrect index` exécuté **depuis le répertoire du dépôt** (`CWD == repo_dir`), IaCorrect crée un `iacorrect.toml` de démarrage à cet endroit (avec chemins relatifs portables : `path = "."`, `db_path = ".iacorrect/index.db"`). Rien n'est écrit depuis un autre répertoire, pour ne pas polluer votre CWD.
 
+### Afficher la configuration résolue (`config show`)
+
+`iacorrect config show` affiche la configuration **effective** (celle que
+`index` / `search` utiliseront) et l'**origine** de chaque valeur. `--json`
+produit un rapport lisible par machine (intégrations, CI, E2E) ; `--all`
+résout tous les projets du workspace.
+
+Ordre de résolution de `iacorrect.toml` (premier fichier **existant** gagnant) :
+
+1. `--config <fichier>` (CLI),
+2. variable d'environnement `IACORRECT_CONFIG`,
+3. `iacorrect.toml` à côté du dépôt cible (`--repo`) — c'est ce qui permet
+   `iacorrect search --repo /autre-repo` d'utiliser la config de ce dépôt
+   (plugin OpenCode, CI…),
+4. `iacorrect.toml` du répertoire courant (racine surchargeable via
+   `IACORRECT_ROOT`).
+
+Pour les valeurs (LLM, embeddings, RAM…), l'ordre est flags CLI >
+`iacorrect.toml` > variables d'environnement > défauts — point de résolution
+unique `_apply_cli_overrides` (P1-6). `config show` reflète exactement cet
+ordre : origine `CLI`, `iacorrect.toml`, `env (NOM_DE_LA_VARIABLE)` ou
+`défaut`.
+
 ### A. Projets indépendants
 
 Chaque projet possède sa propre base SQLite isolée dans `data/<projet>.db` (par exemple `data/legacy-erp.db`, `data/billing-api.db`). Aucune donnée n'est mélangée entre des projets qui n'ont pas de dépendance déclarée.

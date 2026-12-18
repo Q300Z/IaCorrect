@@ -49,7 +49,7 @@ item**). Avancement :
   (`tests/test_cli_overrides.py` : sémantique du helper + câblage réel par
   search/analyze/doctor via la garde d'identité `remote:<url>` — hermétiques,
   0 réseau). Harnais `test_doctor._run_doctor` renommé `_run_cli` (partagé).
-- **P1-7 ✅** (commit en cours) — sidecar GPU auto-lancé (option B) :
+- **P1-7 ✅** `ab4c2a7` — sidecar GPU auto-lancé (option B) :
   nouveau `src/iacorrect/gpu_sidecar.py`, `ensure_gpu_sidecar(timeout=30)` ne
   lève **jamais** (repli CPU). Mode `IACORRECT_GPU_SIDECAR=off` → None ;
   cible = `IACORRECT_EMBEDDING_AUTO_URL` sinon `DEFAULT_GPU_EMBEDDING_URL`
@@ -70,10 +70,26 @@ item**). Avancement :
   identité `remote:...8090/v1` 768d, search via `vector` ; doctor ne lance
   rien. Docs : CONFIGURATION (section « Sidecar GPU lancé automatiquement »),
   USAGE, `.env.example`, README 308→323.
-- **Prochain** : P2-8 (`config show`), P2-9 (plugin OpenCode robuste),
-  P2-10 (spec d'arguments partagée), D-11 (E2E OpenCode automatisé).
-- État : **323/323 tests** (skipped=1), ruff OK, intégrations 4/4. Commits
-  P0-1→P1-7 **non poussés** (push sur demande utilisateur).
+- **P2-8 ✅** (commit signé, hash backfillé au commit suivant) —
+  `iacorrect config show [--json] [--all]` : configuration **effective**
+  (tome et `search`) avec l'**origine** de chaque valeur (`CLI` >
+  `iacorrect.toml` > `env (NOM_VARIABLE)` > `défaut`) ; toml résolu + source
+  (+ annotation « fichier introuvable ») ; auto-sélection du projet unique ;
+  indication workspace multi-projets ; identité d'embedding dérivée
+  (`remote:<url>`) ; ligne GPU sidecar ; projets résolus avec `--all` ;
+  `--json` machine-readable (intégrations/E2E). Commande d'affichage pur :
+  aucun embedder/LLM, sidecar jamais lancé ; TOML invalide → exit 1 propre.
+  Helpers : `_explain_config_source`, `_read_raw_toml`, `_cmd_config_show`.
+  **Bug corrigé au passage** : `_resolve_settings` oubliait de propager
+  `--config` à `Settings.from_toml` quand `--project` était absent (« --config
+  foo.toml » résolvait silencieusement un autre toml) — `config_path` ajouté
+  et propagé aux 8 appelants ; régression dans `test_config_resolution.py`.
+  12 tests (`tests/test_config_show.py`, hermétiques) + 1 régression. Docs :
+  USAGE, CONFIGURATION, README.
+- **Prochain** : P2-9 (plugin OpenCode robuste), P2-10 (spec d'arguments
+  partagée), D-11 (E2E OpenCode automatisé).
+- État : **336/336 tests** (skipped=1), ruff OK, intégrations 4/4. Commits
+  P0-1→P2-8 **non poussés** (push sur demande utilisateur).
 
 ## Décisions prises & contraintes
 
@@ -146,6 +162,7 @@ item**). Avancement :
   `analyzer.py`, `benchmark.py`, `vcs.py`, `llm.py`, `embeddings.py`,
   `index_lock.py`. Doctor (P1-5) dans `cli.py` : `_cmd_doctor`,
   `_explain_config_source` (miroir de `Settings.from_toml`), `_git_head` ;
+  `config show` (P2-8) : `_cmd_config_show`, `_read_raw_toml` ;
   helpers réutilisés `_open_readonly`, `get_stats`, `resolve_embedding_url`.
 - `pyproject.toml` : deps tree-sitter-* ; `tree-sitter-prisma` en **dépendance
   git** `git+https://github.com/victorhqc/tree-sitter-prisma@v1.6.0` (absent de
