@@ -25,6 +25,7 @@ from iacorrect.completion import SHELLS, render_completion
 from iacorrect.config import Settings, WorkspaceConfig, effective_embedding_model
 from iacorrect.db import IndexLockedError, connect
 from iacorrect.embeddings import make_embedder
+from iacorrect.index_lock import IndexRunBusyError, IndexRunLock
 from iacorrect.indexer import get_stats, index_repository
 from iacorrect.memory_guard import MemoryGuard, MemoryLimitExceeded
 from iacorrect.protocols import EmbedderProtocol
@@ -232,9 +233,19 @@ def _refresh_index_before_search(
     flags results whose spans may be outdated.
     """
     try:
-        res = index_repository(
-            s, full=False, summarize=False, embedder=embedder, memory_guard=guard
+        with IndexRunLock(repo_hint=str(s.repo_dir)):
+            res = index_repository(
+                s, full=False, summarize=False, embedder=embedder, memory_guard=guard
+            )
+    except IndexRunBusyError:
+        print(
+            "[IaCorrect] ⚠ Une indexation est déjà en cours sur cette machine : "
+            "rafraîchissement auto de l'index ignoré.\n"
+            "  Les résultats peuvent être désynchronisés ; un hit marqué « désync » a un "
+            "span de lignes potentiellement obsolète.",
+            file=sys.stderr,
         )
+        return
     except (sqlite3.Error, OSError, MemoryLimitExceeded) as exc:
         print(
             f"[IaCorrect] ⚠ Ré-indexation avant recherche échouée ({exc}).\n"
@@ -761,7 +772,7 @@ def main() -> None:
         hint = _interrupt_hint(args.command)
         print(f"\n[IaCorrect] Interrompu par l'utilisateur (Ctrl+C).\n{hint}", file=sys.stderr)
         sys.exit(130)
-    except (CliError, IndexLockedError) as exc:
+    except (CliError, IndexLockedError, IndexRunBusyError) as exc:
         print(f"\n[IaCorrect] {exc}", file=sys.stderr)
         sys.exit(1)
     except sqlite3.DatabaseError as exc:
@@ -858,9 +869,14 @@ def _dispatch(
                 if ws.projects
                 else Settings.from_toml()
             )
-            with MemoryGuard.from_settings(guard_settings, hard_kill=True) as guard:
+            with (
+                IndexRunLock(repo_hint=f"multi-projet : {ws.root_dir}"),
+                MemoryGuard.from_settings(guard_settings, hard_kill=True) as guard,
+            ):
                 for pname in ws.projects:
-                    s = _apply_overrides(ws.settings_for_project(pname, respect_db_env=False))
+                    s = _apply_overrides(
+                        ws.settings_for_project(pname, respect_db_env=False)
+                    )
                     key = (s.embedding_model, s.cache_dir, s.embedding_url)
                     shared_embedder = embedders.get(key)
                     if shared_embedder is None:
@@ -883,7 +899,10 @@ def _dispatch(
             s = _apply_overrides(_resolve_settings(ws, args.project, args.repo, args.db))
             if ws is None:
                 _ensure_default_toml(s)
-            with MemoryGuard.from_settings(s, hard_kill=True) as guard:
+            with (
+                IndexRunLock(repo_hint=str(s.repo_dir)),
+                MemoryGuard.from_settings(s, hard_kill=True) as guard,
+            ):
                 res = index_repository(
                     s,
                     full=args.full,

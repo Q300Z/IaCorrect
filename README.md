@@ -112,6 +112,8 @@ Le workflow quotidien s'articule autour de **3 étapes** :
    .venv/bin/iacorrect analyze "Le refresh_token est écrasé par null lors du renouvellement OAuth2"
    ```
 
+> **Une seule indexation à la fois par machine** : deux `iacorrect index` simultanés se disputent le GPU et la RAM. Un fichier de verrou dans le cache utilisateur (`IACORRECT_INDEX_LOCK` pour le surcharger) sérialise les exécutions : la seconde refuse avec les détails du détenteur (PID, hôte, heure de début, repo) et le verrou est récupéré automatiquement si son processus est mort (ou a plus de 24 h). Le rafraîchissement automatique de l'index par `search` saute proprement son passage si une indexation est déjà en cours.
+
 Pour les projets liés dans `iacorrect.toml`, ajoutez `--project <nom> --with-deps` à `search` et `analyze` (ou `--all` pour `index` et `stats`). Voir **[docs/USAGE.md](docs/USAGE.md)** pour tous les exemples.
 
 ---
@@ -196,7 +198,7 @@ Manuellement, sinon :
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 
-# Suite de tests unitaires et E2E (223 tests)
+# Suite de tests unitaires et E2E (241 tests)
 .venv/bin/python -m unittest discover -s tests -v
 ```
 

@@ -9,9 +9,10 @@ Améliorer iacorrect (indexation, recherche, qualité) à partir des REX réels
 (benchmarks + usage bureau Windows/Eclipse) et maintenir repo, docs et
 intégrations OpenCode/Antigravity synchronisés.
 
-**État : chantier « 5 langages supplémentaires » en cours** (voir
-« Prochaines étapes ») : Go, C# et Elixir livrés (extracteur + tests + docs,
-signés + poussés), puis C++ et Prisma. **223/223 tests**, ruff OK.
+**État : verrou « une seule indexation à la fois » livré** (commit signé +
+poussé) ; chantier « 5 langages supplémentaires » en cours (voir
+« Prochaines étapes ») : Go, C# et Elixir livrés, puis C++ et Prisma.
+**241/241 tests**, ruff OK.
 Chantiers précédents livrés : embeddings GPU (`f3d39e4`, `8f7131a`),
 support Rust (`7d6895e`), migration tree-sitter généralisée (`7d6895e..f4b032f`).
 
@@ -155,8 +156,9 @@ support Rust (`7d6895e`), migration tree-sitter généralisée (`7d6895e..f4b032
   `analyzer.py` (CASE d'ordre `rs_function`), `base.py` (`classify_file_role`
   : `.rs` → code), `pyproject.toml` (+`tree-sitter-rust`).
 
-### Tests (223)
-`tests/` — dont `test_commit_message_generation.py` (7), `test_schema_migrations.py`
+### Tests (241)
+`tests/` — dont `test_index_lock.py` (18 : verrou global indexation),
+`test_commit_message_generation.py` (7), `test_schema_migrations.py`
 (v2→v6), `test_extractor_versions.py`, `test_freshness_gate.py`,
 `test_retrieval_and_security.py` (scope, leave-one-out, `calls`), `test_vcs.py`,
 `test_e2e_pipeline.py`, `test_repos_diversity_index_smoke`.
@@ -223,6 +225,25 @@ Lancer : `uv run --with pytest -- pytest -q` ; lint : `.venv/bin/ruff check src 
 
 ## Prochaines étapes
 
+- [x] **Verrou « une seule indexation à la fois »** (2026-12-18, validé par
+  l'utilisateur) livré : `src/iacorrect/index_lock.py` — fichier de verrou
+  dans le cache utilisateur (`<cache>/iacorrect/index.lock`, surchargeable via
+  `IACORRECT_INDEX_LOCK`), payload pid/host/started_at/repo, acquisition
+  atomique `O_CREAT|O_EXCL`, reprise des verrous périmés (pid mort ou >24 h,
+  fichier corrompu vieux >5 s), réentrance même pid (sauf verrou périmé par
+  l'âge — bug attrapé par les tests), libération ne touchant que son propre
+  verrou. Câblage `cli.py` : `index` (mono + `--all`) refuse avec les détails
+  du détenteur (exit 1, message actionnable) ; `_refresh_index_before_search`
+  saute proprement son passage. `tests/test_index_lock.py` (18). README +
+  docs/CONFIGURATION.md mis à jour. 241/241 tests, ruff OK. Commit signé + poussé.
+- [ ] **Retry LLM sur 400-transient** (validé par l'utilisateur 2026-12-18,
+  inspiration : log OpenCode GH Actions renvoyant `400 The service is
+  currently experiencing high demand … try again shortly`) : `llm.py`
+  `_RETRYABLE_STATUS = {429, 500, 502, 503, 504}` propage aussitôt les 400 ;
+  certains fournisseurs classent la surcharge en 400. Prévu : retenter un 400
+  dont le corps contient des marqueurs de surcharge (« high demand »,
+  « try again shortly », « temporarily »), même backoff. Petit commit
+  séparé, après le verrou.
 - [ ] **Chantier « 5 langages supplémentaires »** (2026-12-18, validé par
   l'utilisateur) : **un extracteur = un commit signé = un push**, dans l'ordre
   Go → C# → Elixir → C++ → Prisma (Prisma en dernier : grammaire
@@ -329,6 +350,12 @@ Lancer : `uv run --with pytest -- pytest -q` ; lint : `.venv/bin/ruff check src 
     signature intacte (consommé par `vue_extractor`). OUTPUT_VERSIONS
     javascript/typescript 4→5. Dépendance `tree-sitter-typescript>=0.23.0`.
     189/189 tests + ruff OK.
+   - **[TS 7.1 vérifié]** (2026-12-18, probe live `/tmp/opencode/ts71_probe.ts`) :
+     les nouveautés TS 7.1 ne cassent pas `js_extractor` — import attributes
+     (`with { type: "text" }`) parsés correctement ; `import source X` et
+     `import.source()` produisent des nœuds ERROR mais la récupération
+     d'erreurs de tree-sitter préserve la structure (classe + méthode extraites,
+     imports capturés). Aucune action requise.
   - **[HTML fait]** `html_extractor.py` migré vers `tree_sitter_html` : plus
     de `_STRIP_NOISE_RE` (script/style/comment/doctype sont des nœuds séparés,
     jamais récoltés). Labels = runs `text`/`entity` (fenêtre historique
