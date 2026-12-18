@@ -230,7 +230,7 @@ Lancer : `uv run --with pytest -- pytest -q` ; lint : `.venv/bin/ruff check src 
   référence : `rust_extractor.py` + commit `7d6895e` (aval : retriever ×3,
   analyzer ×1, classify_file_role, registry, test_extractor_versions,
   README/SCHEMA/schema-map + resync intégrations).
-  - **Go : code + tests + docs terminés** (commit à signer) : `go_extractor.py`
+  - **Go livré** (`ce569e2`, signé, poussé) : `go_extractor.py`
     (structs/interfaces/alias/types définis → `go_struct`/`go_interface`/`go_type`,
     fonctions + méthodes receiver → `go_function`, interfaces embarquées →
     `extends`, **pas d'`implements`** (interfaces Go implicites, documenté),
@@ -241,7 +241,24 @@ Lancer : `uv run --with pytest -- pytest -q` ; lint : `.venv/bin/ruff check src 
     validé live (index + search sur fixture `/tmp/opencode/go_live`).
     SCHEMA : 31 valeurs `symbol_type` (+4 : `go_struct`, `go_interface`,
     `go_type`, `go_function` ; `method_chunk` partagé avec Java).
-  - Prochain : **C#** (`tree-sitter-c-sharp`), puis Elixir, C++, Prisma.
+  - **C# livré** : `csharp_extractor.py` (`tree-sitter-c-sharp`) :
+    classes/interfaces/structs/records/enums (`cs_class`/`cs_interface`/
+    `cs_struct`/`cs_record`/`cs_enum`), méthodes + constructeurs (`cs_method`/
+    `cs_constructor`, `parent_name` = chemin pointillé des types englobants),
+    `base_list` → heuristique `I`+majuscule (`implements`) sinon `extends`
+    (pas de distinction syntaxique classe/interface sans résolution de types ;
+    interfaces héritent d'interfaces → `extends`), attributs `[Xxx]` →
+    `uses_type` (extension documentée, Java ignore les annotations), appels
+    bornés `Foo.Bar()` sans FQN (`obj.M()` ignoré), doc `///`//` adjacents
+    (normalisation du newline terminal de `documentation_comment`), usings
+    (alias → cible, `using static` → nom complet), contraintes de génériques
+    `where T : X` → `uses_type` avec pile des paramètres de génériques
+    englobants (pas de fuite de `T`), `obj/` exclu, `method_chunk` >2200
+    chars. Aval : retriever ×3 + analyzer ×1. `.cs` = code, `Test/Tests/IT.cs`
+    = test. 217/217 tests, ruff OK, intégrations 4/4, validé live (index +
+    search sur fixture `/tmp/opencode/cs_live`, embeddings GPU `remote:`).
+    SCHEMA : 38 valeurs `symbol_type` (+7 `cs_*`). Commit signé + poussé.
+  - En cours : **Elixir** (`tree-sitter-elixir` 0.3.5), puis C++, Prisma.
 - [x] **Chantier « embeddings GPU »** livré (`f3d39e4`, poussé, signé) :
   `RemoteEmbedder` + `make_embedder`, `EMBEDDING_URL` / `[embeddings].base_url`
   (toml > env, comme `LLM_BASE_URL`) / `--embedding-url` (CLI), identité

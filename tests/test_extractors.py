@@ -13,6 +13,7 @@ from iacorrect.extractors import (
     sha256_text,
     supported_extensions,
 )
+from iacorrect.extractors.csharp_extractor import CSharpExtractor
 from iacorrect.extractors.go_extractor import GoExtractor
 from iacorrect.extractors.html_extractor import HtmlExtractor
 from iacorrect.extractors.java_extractor import JavaExtractor
@@ -1123,6 +1124,217 @@ func Wrap[T any](v T) *Num[T] {
         ]:
             ext = GoExtractor().extract(f"src/{name}.go", code, sha256_text(code))
             self.assertEqual(ext.language, "go")
+
+
+class TestCSharpExtractor(unittest.TestCase):
+    CS_FIXTURE = """using System;
+using System.Collections.Generic;
+using MyAlias = System.Text.StringBuilder;
+using static System.Math;
+
+namespace Acme.Auth;
+
+/// <summary>Token claims.</summary>
+[Serializable]
+public sealed class Token : IClaims, IDisposable
+{
+    public string Sub { get; set; }
+    private readonly Issuer _issuer;
+    public Token(string sub) { Sub = sub; }
+    public bool Verify(IClocks clock) => clock.Now < Expiry;
+}
+
+public interface IClaims
+{
+    string Sub { get; }
+}
+
+public interface IAudit : IClaims
+{
+}
+
+public struct Point
+{
+    public int X, Y;
+}
+
+public enum Role { Admin, User }
+
+public record Person(string Name);
+
+public static class Helpers
+{
+    public static T Pick<T>(T a, T b) where T : IComparable
+    {
+        return a;
+    }
+
+    public void Run()
+    {
+        Validator.Check(new Token("x"));
+        obj.Method();
+        var url = "https://api.example.com/v1/token";
+        throw new InvalidOperationException("failed to parse token");
+    }
+}
+
+class Outer
+{
+    /// <summary>Inner holder.</summary>
+    class Inner
+    {
+    }
+}
+
+// Orphan comment.
+
+class Orphan { }
+"""
+
+    def test_symbols_relations_and_skeleton(self) -> None:
+        code = self.CS_FIXTURE
+        ext = CSharpExtractor().extract("src/auth/token.cs", code, sha256_text(code))
+        self.assertEqual(ext.language, "csharp")
+        self.assertEqual(ext.file_role, "code")
+        self.assertEqual(ext.package_name, "Acme.Auth")
+        # Plain, qualified, alias (target) and static usings all yield a path.
+        self.assertEqual(
+            ext.imports,
+            [
+                "System",
+                "System.Collections.Generic",
+                "System.Math",
+                "System.Text.StringBuilder",
+            ],
+        )
+
+        by_name = {s.name: s for s in ext.symbols if s.symbol_type != "method_chunk"}
+        self.assertEqual(by_name["Token"].symbol_type, "cs_class")
+        self.assertEqual(by_name["IClaims"].symbol_type, "cs_interface")
+        self.assertEqual(by_name["Point"].symbol_type, "cs_struct")
+        self.assertEqual(by_name["Role"].symbol_type, "cs_enum")
+        self.assertEqual(by_name["Person"].symbol_type, "cs_record")
+        self.assertEqual(by_name["Verify"].symbol_type, "cs_method")
+        ctor = next(
+            s for s in ext.symbols if s.symbol_type == "cs_constructor"
+        )
+        self.assertEqual(ctor.name, "Token")
+        self.assertEqual(ctor.parent_name, "Token")
+        # Nested class: dotted ancestor path, doc attached, orphan doc not.
+        self.assertEqual(by_name["Inner"].parent_name, "Outer")
+        self.assertIn("Inner holder", by_name["Inner"].doc)
+        self.assertEqual(by_name["Orphan"].doc, "")
+        self.assertEqual(by_name["Token"].doc, "<summary>Token claims.</summary>")
+
+        rel_set = {(r.source_class, r.relation, r.target_type) for r in ext.relations}
+        # I + uppercase heuristic -> implements ; everything else extends.
+        self.assertIn(("Token", "implements", "IClaims"), rel_set)
+        self.assertIn(("Token", "implements", "IDisposable"), rel_set)
+        self.assertIn(("IAudit", "extends", "IClaims"), rel_set)
+        # Base-list entries also count as uses_type (Java parity).
+        self.assertIn(("Token", "uses_type", "IClaims"), rel_set)
+        # Fields, properties, parameters, return types, object creation.
+        self.assertIn(("Token", "uses_type", "Issuer"), rel_set)
+        self.assertIn(("Token", "uses_type", "IClocks"), rel_set)
+        self.assertIn(("Helpers", "uses_type", "IComparable"), rel_set)
+        self.assertIn(("Helpers", "calls", "Validator"), rel_set)
+        # `obj.Method()` (variable receiver) stays out.
+        self.assertNotIn(("Helpers", "calls", "obj"), rel_set)
+        # Attribute -> uses_type.
+        self.assertIn(("Token", "uses_type", "Serializable"), rel_set)
+
+        skeleton = ext.class_skeleton
+        self.assertIn("public sealed class Token : IClaims, IDisposable {", skeleton)
+        self.assertIn("  public string Sub { get; set; }", skeleton)
+        self.assertIn("  private readonly Issuer _issuer;", skeleton)
+        self.assertIn("public interface IClaims {", skeleton)
+        self.assertIn("public enum Role { Admin, User }", skeleton)
+        self.assertIn("public record Person(string Name);", skeleton)
+        self.assertIn("public static T Pick<T>(T a, T b) where T : IComparable", skeleton)
+        self.assertIn("  class Inner {", skeleton)
+        # Brace balance: every opener has a closer.
+        self.assertEqual(skeleton.count("{"), skeleton.count("}"))
+
+    def test_ui_strings_classification(self) -> None:
+        ext = CSharpExtractor().extract(
+            "src/auth/token.cs", self.CS_FIXTURE, sha256_text(self.CS_FIXTURE)
+        )
+        by_text = {u.text: u for u in ext.ui_strings}
+        self.assertEqual(by_text["failed to parse token"].kind, "error")
+        self.assertEqual(by_text["https://api.example.com/v1/token"].kind, "route")
+        # key = enclosing type for class-level relations.
+        self.assertEqual(by_text["failed to parse token"].key, "Helpers")
+
+    def test_method_chunk_for_long_method(self) -> None:
+        body = "\n".join(
+            f"        total += values[{i}] * multiplier{i % 7} + offset{i % 3};"
+            for i in range(120)
+        )
+        code = f"""namespace Calc;
+
+class Compute
+{{
+    public long Run(int[] values, int multiplier, int offset)
+    {{
+        long total = 0;
+{body}
+        return total;
+    }}
+}}
+"""
+        ext = CSharpExtractor().extract("calc/calc.cs", code, sha256_text(code))
+        chunks = [s for s in ext.symbols if s.symbol_type == "method_chunk"]
+        self.assertTrue(chunks)
+        # First 35 lines are skipped, like the Java/Rust/Go chunking.
+        fn = next(s for s in ext.symbols if s.symbol_type == "cs_method")
+        self.assertGreaterEqual(chunks[0].start_line, fn.start_line + 35)
+        for ch in chunks:
+            self.assertLessEqual(ch.start_line, ch.end_line)
+            self.assertGreaterEqual(len(ch.body_preview), 1)
+
+    def test_generics_and_primitives_filtered(self) -> None:
+        code = """namespace Gen;
+
+class Num<T> where T : IComparable
+{
+    T Value;
+    Dictionary<string, int> Map;
+}
+
+class Wrap<T>
+{
+    T WrapIt(T v) { return v; }
+}
+"""
+        ext = CSharpExtractor().extract("gen/gen.cs", code, sha256_text(code))
+        targets = {(r.source_class, r.relation, r.target_type) for r in ext.relations}
+        # Type parameters (T) and constraint keywords never leak.
+        self.assertNotIn(("Num", "uses_type", "T"), targets)
+        self.assertNotIn(("Wrap", "uses_type", "T"), targets)
+        self.assertNotIn(("Num", "uses_type", "class"), targets)
+        self.assertNotIn(("Num", "uses_type", "string"), targets)
+        self.assertNotIn(("Num", "uses_type", "int"), targets)
+        # But the generic type references and constraint types are kept.
+        self.assertIn(("Num", "uses_type", "IComparable"), targets)
+        self.assertIn(("Num", "uses_type", "Dictionary"), targets)
+
+    def test_csharp_registered_in_registry(self) -> None:
+        self.assertIn(".cs", supported_extensions())
+        self.assertEqual(classify_file_role("src/main.cs"), "code")
+        self.assertEqual(classify_file_role("src/auth/TokenTests.cs"), "test")
+        self.assertEqual(classify_file_role("src/auth/Token.cs"), "code")
+        from iacorrect.extractors import _EXTRACTORS
+
+        self.assertIn("CSharpExtractor", {type(e).__name__ for e in _EXTRACTORS})
+
+    def test_broken_and_empty_files_do_not_raise(self) -> None:
+        for name, code in [
+            ("empty", ""),
+            ("broken", "namespace N\nclass { oops"),
+            ("trunc", "using"),
+        ]:
+            ext = CSharpExtractor().extract(f"src/{name}.cs", code, sha256_text(code))
+            self.assertEqual(ext.language, "csharp")
 
 
 if __name__ == "__main__":

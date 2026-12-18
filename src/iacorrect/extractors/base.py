@@ -171,6 +171,9 @@ def classify_file_role(rel_path: str) -> str:
                 "Test.java",
                 "Tests.java",
                 "IT.java",
+                "Test.cs",
+                "Tests.cs",
+                "IT.cs",
                 "_test.py",
                 ".test.js",
                 ".spec.js",
@@ -207,6 +210,7 @@ def classify_file_role(rel_path: str) -> str:
             ".py",
             ".rs",
             ".go",
+            ".cs",
         )
     ):
         return "code"
