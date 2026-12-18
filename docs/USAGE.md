@@ -385,6 +385,38 @@ Consultez [integrations/antigravity/iacorrect/README.md](../integrations/antigra
 .venv/bin/iacorrect stats --all
 ```
 
+### Diagnostic d'installation et d'index (`doctor`)
+
+Une seule commande qui vérifie toute la chaîne — configuration, dépôt, index,
+backends — et rend une correction actionnable pour chaque problème détecté. C'est
+la seule commande qui ne rejette jamais un chemin : elle **diagnostique** les
+chemins cassés au lieu de refuser de démarrer.
+
+```bash
+# Diagnostic complet (sondes réseau : serveur d'embeddings, LLM)
+.venv/bin/iacorrect doctor
+
+# Sans sonde réseau (configuration locale uniquement)
+.venv/bin/iacorrect doctor --no-probe
+
+# Rapport lisible par machine (intégrations, CI, E2E)
+.venv/bin/iacorrect doctor --json
+```
+
+Sections vérifiées :
+
+| Section | Contrôles |
+|---|---|
+| **Configuration** | Source du `iacorrect.toml` résolu (`--config` > `IACORRECT_CONFIG` > toml à côté de `--repo` > CWD), répertoire cible, présence de git |
+| **Index** | Base de données, cohérence dépôt (index construit pour un autre dépôt), espace vectoriel (identité d'embedding — garde P0-2), complétude (ratio symboles/vecteurs, indexation interrompue), fraîcheur (HEAD vs dernier commit indexé) |
+| **Backends** | Backend d'embeddings effectif (config explicite > détection auto GPU > CPU) + joignabilité, LLM principal et LLM de résumés |
+| **Environnement** | Versions Python et SQLite |
+
+Code de sortie : `0` si aucun problème bloquant, `1` s'il y a au moins un `[FAIL]`
+(les avertissements et informations ne bloquent pas). Usage typique après un
+incident : `doctor` indique précisément si l'index a été construit pour un autre
+dépôt, avec un autre modèle d'embedding, ou s'il est incomplet.
+
 ### Évaluation Recall@K & Precision@K (`benchmark`)
 
 Mesure `Recall@5/@10/@20`, `Precision@5/@10`, `Any@10`, `MRR` et la latence moyenne sur l'historique réel du dépôt (sans fuite sur `co_changes`) :
@@ -408,7 +440,7 @@ Compare le pipeline indexé (`iacorrect`) face à un agent sans index (style Ope
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 
-# Suite de tests unitaires et E2E (176 tests)
+# Suite de tests unitaires et E2E (299 tests)
 .venv/bin/python -m unittest discover -s tests -v
 ```
 

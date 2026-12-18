@@ -9,6 +9,7 @@ import logging
 import os
 import signal
 import sqlite3
+import subprocess
 import sys
 import threading
 import tomllib
@@ -24,7 +25,7 @@ from iacorrect.compare import run_comparison
 from iacorrect.completion import SHELLS, render_completion
 from iacorrect.config import Settings, WorkspaceConfig, effective_embedding_model
 from iacorrect.db import IndexLockedError, connect
-from iacorrect.embeddings import make_embedder
+from iacorrect.embeddings import detect_gpu_embedding_url, make_embedder, probe_embedding_server
 from iacorrect.index_lock import IndexRunBusyError, IndexRunLock
 from iacorrect.indexer import EmbeddingModelMismatchError, get_stats, index_repository
 from iacorrect.memory_guard import MemoryGuard, MemoryLimitExceeded
@@ -310,6 +311,10 @@ def _http_url(value: str) -> str:
 
 def _validate_target_paths(args: argparse.Namespace) -> None:
     """Check that user-provided paths exist, before any heavy work."""
+    if getattr(args, "command", None) == "doctor":
+        # Doctor diagnostique les chemins cassés au lieu de les rejeter :
+        # un index absent ou un --db mal pointé font partie de son rapport.
+        return
     config = getattr(args, "config", None)
     if config is not None and not config.is_file():
         raise CliError(
@@ -517,6 +522,328 @@ def _maybe_hint_widen_roles(query: str, hits: list[RetrievalHit]) -> None:
     )
 
 
+def _explain_config_source(args: argparse.Namespace) -> tuple[str, Path | None]:
+    """Report which iacorrect.toml wins, mirroring Settings.from_toml's order.
+
+    Returns ``(source_description, path_or_None)`` where the description names
+    the resolution source (``--config`` > ``IACORRECT_CONFIG`` > toml next to
+    ``--repo`` > CWD). Used by ``doctor`` to make the GoodFood failure mode
+    (toml silently not found → wrong embedding identity) visible.
+    """
+    if args.config is not None:
+        return "--config (CLI)", args.config
+    env_cfg = os.getenv("IACORRECT_CONFIG")
+    if env_cfg:
+        path = Path(env_cfg)
+        if path.is_file():
+            return "IACORRECT_CONFIG (variable d'environnement)", path
+        return f"IACORRECT_CONFIG (variable d'environnement) — fichier introuvable : {path}", path
+    if args.repo is not None and (args.repo / "iacorrect.toml").is_file():
+        return "--repo (toml à côté du dépôt cible)", args.repo / "iacorrect.toml"
+    cwd_toml = Path.cwd() / "iacorrect.toml"
+    if cwd_toml.is_file():
+        return "répertoire courant (CWD)", cwd_toml
+    return "aucun — valeurs par défaut et variables d'environnement", None
+
+
+def _git_head(repo_dir: Path) -> str | None:
+    """Short HEAD commit sha, or None when not a git checkout / git unavailable."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo_dir), "rev-parse", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    return proc.stdout.strip() or None
+
+
+def _cmd_doctor(args: argparse.Namespace, ws: WorkspaceConfig | None) -> None:
+    """Diagnose configuration, repository, index coherence and backends.
+
+    The one command that never fails on a broken setup — a broken setup is
+    exactly what it reports. Exit code 1 iff at least one FAIL (blocking)
+    check; warnings and infos do not affect the exit code. ``--json`` emits a
+    machine-readable report (used by integrations/E2E); ``--no-probe`` skips
+    every network probe.
+    """
+    checks: list[dict[str, str]] = []
+
+    def add(section: str, level: str, title: str, detail: str = "", hint: str = "") -> None:
+        checks.append(
+            {"section": section, "level": level, "title": title, "detail": detail, "hint": hint}
+        )
+
+    settings = _resolve_settings(ws, args.project, args.repo, args.db)
+    repo = settings.repo_dir
+
+    # --- 1. Configuration ---
+    source, toml_path = _explain_config_source(args)
+    if toml_path is not None and toml_path.is_file():
+        add("Configuration", "OK", "iacorrect.toml", f"{toml_path} — source : {source}")
+    elif toml_path is not None:
+        add(
+            "Configuration",
+            "WARN",
+            "iacorrect.toml",
+            f"{source}",
+            "Vérifiez le chemin (--config ou IACORRECT_CONFIG).",
+        )
+    else:
+        add("Configuration", "INFO", "iacorrect.toml", f"aucun fichier — {source}")
+
+    if ws is not None:
+        names = ", ".join(sorted(ws.projects)) or "(aucun)"
+        chosen = args.project or (next(iter(ws.projects)) if len(ws.projects) == 1 else "(premier)")
+        add("Configuration", "INFO", "Projet(s)", f"{names} — utilisé : {chosen}")
+
+    if repo.is_dir():
+        add("Configuration", "OK", "Dépôt cible", str(repo))
+        if (repo / ".git").exists():
+            add("Configuration", "OK", "Dépôt git", "détecté (.git présent)")
+        else:
+            add(
+                "Configuration",
+                "WARN",
+                "Dépôt git",
+                "absent — l'historique des commits ne sera pas indexé",
+                "git init + commit, ou visez un dépôt git.",
+            )
+    else:
+        add(
+            "Configuration",
+            "FAIL",
+            "Dépôt cible",
+            f"{repo} introuvable",
+            "Corrigez --repo ou la configuration du projet.",
+        )
+
+    # --- 2. Index ---
+    db = settings.db_path
+    stats: dict | None = None
+    if db.is_file():
+        add("Index", "OK", "Base de données", f"{db} ({db.stat().st_size / 1024:.0f} Ko)")
+    else:
+        add(
+            "Index",
+            "FAIL",
+            "Base de données",
+            f"{db} absent",
+            "Construisez l'index : iacorrect index",
+        )
+
+    if db.is_file():
+        try:
+            conn = _open_readonly(settings)
+            try:
+                stats = get_stats(conn)
+            finally:
+                conn.close()
+        except (CliError, sqlite3.Error, OSError) as exc:
+            add(
+                "Index",
+                "FAIL",
+                "Lecture de l'index",
+                str(exc),
+                "Réindexez si le fichier est corrompu : iacorrect index --full",
+            )
+
+    if stats is not None:
+        # Cohérence dépôt : l'incident GoodFood (index construit depuis le CWD
+        # au lieu du dépôt cible) doit être visible, pas un avertissement noyé.
+        stored_root = stats.get("repo_root")
+        if stored_root:
+            if Path(stored_root).resolve() == repo.resolve():
+                add("Index", "OK", "Cohérence dépôt", "l'index a été construit pour ce dépôt")
+            else:
+                add(
+                    "Index",
+                    "FAIL",
+                    "Cohérence dépôt",
+                    f"index construit pour « {stored_root} », cible courante « {repo} »",
+                    f"→ iacorrect … --repo {stored_root} (ou réindexez : iacorrect index)",
+                )
+        else:
+            add(
+                "Index",
+                "INFO",
+                "Cohérence dépôt",
+                "métadonnée absente (index legacy) — non vérifié",
+            )
+
+        # Espace vectoriel : garde P0-2 rendue visible avant que search n'échoue.
+        stored_model = stats.get("embedding_model")
+        expected_model = effective_embedding_model(settings)
+        if stored_model:
+            if stored_model == expected_model:
+                add("Index", "OK", "Espace vectoriel", f"modèle d'embedding : {stored_model}")
+            else:
+                add(
+                    "Index",
+                    "FAIL",
+                    "Espace vectoriel",
+                    f"index construit avec « {stored_model} », configuration courante « {expected_model} »",
+                    "Reconstruisez avec la même configuration : iacorrect index --full "
+                    "(ou --force-reembed).",
+                )
+        else:
+            add(
+                "Index",
+                "INFO",
+                "Espace vectoriel",
+                "métadonnée absente (index legacy) — non vérifié",
+            )
+
+        # Complétude : chaque symbole devrait avoir son vecteur (indexation
+        # interrompue = le cas GoodFood à 25 %).
+        symbols = int(stats.get("symbols") or 0)
+        vectors = int(stats.get("symbol_vectors") or 0)
+        if symbols and vectors < symbols:
+            add(
+                "Index",
+                "WARN",
+                "Complétude",
+                f"{vectors}/{symbols} symboles vectorisés — indexation probablement interrompue",
+                "Relancez : iacorrect index",
+            )
+        elif symbols:
+            add("Index", "OK", "Complétude", f"{symbols} symboles, {vectors} vecteurs")
+
+        add(
+            "Index",
+            "INFO",
+            "Statistiques",
+            f"{stats.get('files_total', 0)} fichiers, {symbols} symboles, "
+            f"{stats.get('commits', 0)} commits, {stats.get('files_summarized', 0)} résumés",
+        )
+
+        # Fraîcheur : HEAD vs dernier commit indexé (hors dépôts non-git).
+        head = _git_head(repo)
+        last = stats.get("last_indexed_commit")
+        if head is not None and last:
+            if last.startswith(head) or head.startswith(last):
+                add("Index", "OK", "Fraîcheur", f"indexé à {head} (HEAD actuel)")
+            else:
+                add(
+                    "Index",
+                    "WARN",
+                    "Fraîcheur",
+                    f"index au commit {str(last)[:12]}, HEAD actuel {head}",
+                    "iacorrect index (ré-indexation incrémentale)",
+                )
+
+    # --- 3. Backends ---
+    probe = not args.no_probe
+
+    # Embeddings : backend effectivement utilisé (config explicite > détection
+    # auto GPU > CPU fastembed) + sonde joignabilité.
+    explicit_url = settings.embedding_url
+    backend_url: str | None = None
+    if explicit_url:
+        backend_desc = f"serveur distant (config explicite) : {explicit_url}"
+        backend_url = explicit_url
+    else:
+        detected = detect_gpu_embedding_url()
+        if detected:
+            backend_desc = f"serveur GPU (détection auto) : {detected}"
+            backend_url = detected
+        else:
+            backend_desc = f"CPU (fastembed) : {settings.embedding_model}"
+    if backend_url and probe:
+        # Sonde générique OpenAI-compatible (même protocole GET /v1/models que
+        # les embeddings — probe_embedding_server ne fait pas d'appel d'embedding).
+        if probe_embedding_server(backend_url):
+            add("Backends", "OK", "Embeddings", f"{backend_desc} — joignable")
+        else:
+            if db.is_file():
+                add(
+                    "Backends",
+                    "FAIL",
+                    "Embeddings",
+                    f"{backend_desc} — INJOIGNABLE (search échouera)",
+                    "Démarrez le serveur ou retirez la configuration GPU.",
+                )
+            else:
+                add(
+                    "Backends",
+                    "WARN",
+                    "Embeddings",
+                    f"{backend_desc} — INJOIGNABLE (repli CPU possible à l'indexation)",
+                )
+    elif backend_url:
+        add("Backends", "INFO", "Embeddings", f"{backend_desc} — sonde ignorée (--no-probe)")
+    else:
+        add("Backends", "OK", "Embeddings", backend_desc)
+
+    # LLM : pures dépendances optionnelles (analyze, --summarize) → jamais FAIL.
+    for label, url in (
+        ("LLM principal", settings.llm_base_url),
+        ("LLM résumés", settings.summary_llm_base_url),
+    ):
+        if not probe:
+            add("Backends", "INFO", label, f"{url} — sonde ignorée (--no-probe)")
+            continue
+        if probe_embedding_server(url):
+            add("Backends", "OK", label, f"{url} — joignable")
+        else:
+            add(
+                "Backends",
+                "WARN",
+                label,
+                f"{url} — INJOIGNABLE (analyze / --summarize indisponibles)",
+                "Vérifiez le serveur (Ollama, llama-server) ou LLM_BASE_URL / "
+                "SUMMARY_LLM_BASE_URL.",
+            )
+
+    # --- 4. Environnement ---
+    add(
+        "Environnement",
+        "INFO",
+        "Python",
+        f"{sys.version.split()[0]} — SQLite {sqlite3.sqlite_version}",
+    )
+
+    # --- Sortie ---
+    n_fail = sum(1 for c in checks if c["level"] == "FAIL")
+    n_warn = sum(1 for c in checks if c["level"] == "WARN")
+    n_ok = sum(1 for c in checks if c["level"] == "OK")
+
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "checks": checks,
+                    "summary": {"fail": n_fail, "warn": n_warn, "ok": n_ok},
+                    "exit_code": 1 if n_fail else 0,
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+    else:
+        print("iacorrect doctor — diagnostic")
+        marks = {"OK": "[ OK ]", "WARN": "[WARN]", "FAIL": "[FAIL]", "INFO": "[  i ]"}
+        current_section: str | None = None
+        for c in checks:
+            if c["section"] != current_section:
+                current_section = c["section"]
+                print(f"\n{current_section}")
+            print(f"  {marks[c['level']]} {c['title']} : {c['detail']}")
+            if c["hint"]:
+                print(f"         ↳ {c['hint']}")
+        print()
+        verdict = "Prêt." if n_fail == 0 else "Des actions correctives sont requises."
+        print(f"Bilan : {n_fail} échec(s), {n_warn} avertissement(s) — {verdict}")
+
+    if n_fail:
+        sys.exit(1)
+
+
 def main() -> None:
     logging.basicConfig(
         level=logging.INFO,
@@ -652,6 +979,16 @@ def main() -> None:
 
     sub.add_parser("stats", parents=[common], help="Show index statistics")
 
+    p_doc = sub.add_parser(
+        "doctor",
+        parents=[common],
+        help="Diagnose configuration, index coherence and backends",
+    )
+    p_doc.add_argument("--json", action="store_true", help="Output the report as JSON")
+    p_doc.add_argument(
+        "--no-probe", action="store_true", help="Skip network probes (LLM / embeddings servers)"
+    )
+
     p_query = sub.add_parser(
         "query",
         parents=[common],
@@ -768,6 +1105,13 @@ def main() -> None:
             ws = _load_workspace(
                 args.config, need_ws=need_ws, repo=getattr(args, "repo", None)
             )
+        elif args.command == "doctor":
+            # Doctor ne rejette jamais une config illisible : il la rapporte.
+            try:
+                need_ws = bool(args.project or args.all_projects or args.with_deps)
+                ws = _load_workspace(args.config, need_ws=need_ws, repo=getattr(args, "repo", None))
+            except OSError:
+                ws = None
         else:
             ws = None
         _dispatch(parser, args, ws)
@@ -956,6 +1300,9 @@ def _dispatch(
                 print(json.dumps(get_stats(conn), indent=2, ensure_ascii=False))
             finally:
                 conn.close()
+
+    elif args.command == "doctor":
+        _cmd_doctor(args, ws)
 
     elif args.command == "query":
         s = _resolve_settings(ws, args.project, args.repo, args.db)

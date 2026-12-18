@@ -187,8 +187,9 @@ Manuellement, sinon :
 # Résumés métier équilibrés sur tous les modules via LLM
 .venv/bin/iacorrect index --summarize --max-summaries 60
 
-# Statistiques, recherche, analyse d'issue, requêtes structurelles, benchmark, comparatif A/B
+# Statistiques, diagnostic, recherche, analyse d'issue, requêtes structurelles, benchmark, comparatif A/B
 .venv/bin/iacorrect stats
+.venv/bin/iacorrect doctor              # diagnostic : config, cohérence de l'index, backends (--json, --no-probe)
 .venv/bin/iacorrect search "refresh_token null overwrite" --mode hybrid_graph --top 10
 .venv/bin/iacorrect search "refreshToken null" --scope src/main/java  # périmètre adaptatif (repli global si < 3 résultats)
 .venv/bin/iacorrect analyze "Votre ticket..."
@@ -200,7 +201,7 @@ Manuellement, sinon :
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 
-# Suite de tests unitaires et E2E (290 tests)
+# Suite de tests unitaires et E2E (299 tests)
 .venv/bin/python -m unittest discover -s tests -v
 ```
 

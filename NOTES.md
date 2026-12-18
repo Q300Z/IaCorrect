@@ -16,8 +16,7 @@ item**). Avancement :
   `.index.db.rebuild-<pid>.tmp` + `os.replace`, préflight en lecture seule
   (`_preflight_full_rebuild`), purge des temporaires, message actionnable si
   swap bloqué (Windows).
-- **P1-4 ✅** (commit « auto-detect GPU embeddings server » — hash à backfiller
-  au prochain commit) — détection auto CPU/GPU : sonde `GET /v1/models` sur
+- **P1-4 ✅** `47dca15` — détection auto CPU/GPU : sonde `GET /v1/models` sur
   `http://localhost:8090/v1` (une fois par processus, timeout 2 s), repli CPU
   sinon ; cible surchargeable `IACORRECT_EMBEDDING_AUTO_URL` (chaîne vide =
   désactivée). Point de convergence `resolve_embedding_url` utilisé par
@@ -26,10 +25,21 @@ item**). Avancement :
   `tests/hermeticity.py` (`HermeticEmbeddingsMixin` + `no_gpu_autodetect`) —
   la suite ne dépend plus de l'état du conteneur GPU ; 12 tests dédiés dans
   `tests/test_gpu_autodetect.py`.
-- **Prochain** : P1-5 `iacorrect doctor`, puis P1-6 unification URLs, P1-7
-  sidecar llama.cpp ⭐, P2-8/9/10, D-11.
-- État : **290/290 tests** (skipped=1), ruff OK, intégrations 4/4. Commits
-  P0-1→P1-4 **non poussés** (push sur demande utilisateur).
+- **P1-5 ✅** `iacorrect doctor` — diagnostic sans échec sur installation
+  cassée (seule commande qui diagnostique les chemins au lieu de les rejeter :
+  `_validate_target_paths` court-circuité, `_load_workspace` tolérant).
+  Sections : Configuration (source toml résolue — incident GoodFood visible),
+  Index (db, cohérence dépôt, identité d'embedding = garde P0-2 rendue visible,
+  complétude symboles/vecteurs, fraîcheur HEAD), Backends (backend embeddings
+  explicite/auto/CPU + sonde `probe_embedding_server`, LLM principal +
+  résumés → WARN jamais FAIL), Environnement. Niveaux OK/WARN/FAIL/INFO ;
+  exit 1 s'il y a ≥1 FAIL ; flags `--json` (intégrations/E2E) et `--no-probe`.
+  9 tests hermétiques (`tests/test_doctor.py`, LLM sur port fermé). Smoke
+  GoodFood réel : 0 échec, 2 WARN LLM légitimes (ollama 11434 down).
+- **Prochain** : P1-6 unification URLs inférence, puis P1-7 sidecar llama.cpp ⭐,
+  P2-8/9/10, D-11.
+- État : **299/299 tests** (skipped=1), ruff OK, intégrations 4/4. Commits
+  P0-1→P1-5 **non poussés** (push sur demande utilisateur).
 
 ## Décisions prises & contraintes
 
@@ -92,7 +102,9 @@ item**). Avancement :
   `tests/test_extractor_versions.py`.
 - `src/iacorrect/` : `db.py`, `indexer.py`, `retriever.py`, `cli.py`,
   `analyzer.py`, `benchmark.py`, `vcs.py`, `llm.py`, `embeddings.py`,
-  `index_lock.py`.
+  `index_lock.py`. Doctor (P1-5) dans `cli.py` : `_cmd_doctor`,
+  `_explain_config_source` (miroir de `Settings.from_toml`), `_git_head` ;
+  helpers réutilisés `_open_readonly`, `get_stats`, `resolve_embedding_url`.
 - `pyproject.toml` : deps tree-sitter-* ; `tree-sitter-prisma` en **dépendance
   git** `git+https://github.com/victorhqc/tree-sitter-prisma@v1.6.0` (absent de
   PyPI ; requiert `[tool.hatch.metadata] allow-direct-references = true`).
