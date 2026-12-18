@@ -17,6 +17,7 @@ from iacorrect.extractors.base import (
     read_text_robust,
     sha256_text,
 )
+from iacorrect.extractors.go_extractor import GoExtractor
 from iacorrect.extractors.html_extractor import HtmlExtractor
 from iacorrect.extractors.java_extractor import JavaExtractor
 from iacorrect.extractors.js_extractor import JsExtractor
@@ -42,6 +43,7 @@ _EXTRACTORS: tuple[FileExtractor, ...] = (
     VueExtractor(),
     PythonExtractor(),
     RustExtractor(),
+    GoExtractor(),
     MarkdownExtractor(),
     PropertiesExtractor(),
     TextConfigExtractor(),

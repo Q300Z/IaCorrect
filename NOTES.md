@@ -9,13 +9,11 @@ Améliorer iacorrect (indexation, recherche, qualité) à partir des REX réels
 (benchmarks + usage bureau Windows/Eclipse) et maintenir repo, docs et
 intégrations OpenCode/Antigravity synchronisés.
 
-**État : chantier « embeddings GPU » en cours de finalisation** (voir
-« Prochaines étapes ») : `RemoteEmbedder`/`make_embedder`, `EMBEDDING_URL`,
-garde `remote:<url>`, docs + intégrations à jour, **205/205 tests**, ruff OK ;
-baseline CPU complète relancée avec le code final puis arrêtée à la demande
-de l'utilisateur ; comparatif GPU/CPU ≈ 5–6× retenu dans la doc.
-Dernier chantier livré : support Rust (`7d6895e`) + migration tree-sitter
-généralisée (`7d6895e..f4b032f`), messages de commit LLM (`f4eab95`).
+**État : chantier « 5 langages supplémentaires » en cours** (voir
+« Prochaines étapes ») : Go livré (extracteur + tests + docs, commit en cours
+de signature), puis C#, Elixir, C++, Prisma. **211/211 tests**, ruff OK.
+Chantiers précédents livrés : embeddings GPU (`f3d39e4`, `8f7131a`),
+support Rust (`7d6895e`), migration tree-sitter généralisée (`7d6895e..f4b032f`).
 
 ## Décisions prises & contraintes
 
@@ -222,6 +220,28 @@ Lancer : `uv run --with pytest -- pytest -q` ; lint : `.venv/bin/ruff check src 
 
 ## Prochaines étapes
 
+- [ ] **Chantier « 5 langages supplémentaires »** (2026-12-18, validé par
+  l'utilisateur) : **un extracteur = un commit signé = un push**, dans l'ordre
+  Go → C# → Elixir → C++ → Prisma (Prisma en dernier : grammaire
+  `victorhqc/tree-sitter-prisma` absente de PyPI, install depuis git).
+  Grammaires testées OK sur bindings tree-sitter 0.27 du projet :
+  tree-sitter-go 0.25.0, tree-sitter-c-sharp 0.25.0, tree-sitter-elixir 0.3.5,
+  tree-sitter-cpp 0.23.4 (+ tree-sitter-c 0.24.2 pour le C). Pattern de
+  référence : `rust_extractor.py` + commit `7d6895e` (aval : retriever ×3,
+  analyzer ×1, classify_file_role, registry, test_extractor_versions,
+  README/SCHEMA/schema-map + resync intégrations).
+  - **Go : code + tests + docs terminés** (commit à signer) : `go_extractor.py`
+    (structs/interfaces/alias/types définis → `go_struct`/`go_interface`/`go_type`,
+    fonctions + méthodes receiver → `go_function`, interfaces embarquées →
+    `extends`, **pas d'`implements`** (interfaces Go implicites, documenté),
+    appels bornés `Foo.Bar()` majuscules sans FQN, doc comments `//` adjacents
+    (ligne blanche = rupture), `vendor/` + `.sum` exclus, `method_chunk` >2200
+    chars, primitives filtrées, paramètres de génériques exclus de `uses_type`,
+    `package_name` renseigné). 211/211 tests, ruff OK, integrations 4/4,
+    validé live (index + search sur fixture `/tmp/opencode/go_live`).
+    SCHEMA : 31 valeurs `symbol_type` (+4 : `go_struct`, `go_interface`,
+    `go_type`, `go_function` ; `method_chunk` partagé avec Java).
+  - Prochain : **C#** (`tree-sitter-c-sharp`), puis Elixir, C++, Prisma.
 - [x] **Chantier « embeddings GPU »** livré (`f3d39e4`, poussé, signé) :
   `RemoteEmbedder` + `make_embedder`, `EMBEDDING_URL` / `[embeddings].base_url`
   (toml > env, comme `LLM_BASE_URL`) / `--embedding-url` (CLI), identité

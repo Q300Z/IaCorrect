@@ -165,6 +165,7 @@ def classify_file_role(rel_path: str) -> str:
         or "/__tests__/" in norm
         or "/src/it/" in norm
         or name.startswith("test_")
+        or name.endswith("_test.go")
         or name.endswith(
             (
                 "Test.java",
@@ -205,6 +206,7 @@ def classify_file_role(rel_path: str) -> str:
             ".vue",
             ".py",
             ".rs",
+            ".go",
         )
     ):
         return "code"

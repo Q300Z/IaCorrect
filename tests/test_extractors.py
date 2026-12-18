@@ -13,6 +13,7 @@ from iacorrect.extractors import (
     sha256_text,
     supported_extensions,
 )
+from iacorrect.extractors.go_extractor import GoExtractor
 from iacorrect.extractors.html_extractor import HtmlExtractor
 from iacorrect.extractors.java_extractor import JavaExtractor
 from iacorrect.extractors.js_extractor import JsExtractor
@@ -942,6 +943,186 @@ pub fn go() {
         self.assertIn(
             "RustExtractor", {type(e).__name__ for e in _EXTRACTORS}
         )
+
+
+class TestGoExtractor(unittest.TestCase):
+    GO_FIXTURE = """// Package auth handles authentication.
+package auth
+
+import (
+\t"errors"
+\t"fmt"
+\tembedpkg "embed"
+\t_ "image/png"
+)
+
+// Token is a JWT claim set.
+type Token struct {
+\tSub    string `json:"sub"`
+\tIssuer *Issuer
+}
+
+type Issuer struct{ Name string }
+
+// Verifier validates tokens.
+type Verifier interface {
+\tVerify(tok Token) error
+}
+
+type Readme interface {
+\tfmt.Stringer
+}
+
+type ID = string
+
+// NewToken creates a token.
+func NewToken(sub string) (*Token, error) {
+\tif sub == "" {
+\t\treturn nil, errors.New("invalid subject: empty")
+\t}
+\turl := "https://api.example.com/v1/token"
+\tfmt.Println(url)
+\treturn &Token{Sub: sub}, nil
+}
+
+type Repo struct {
+\tdb Database
+}
+
+type Database interface{ Ping() error }
+
+func (r *Repo) Save(tok Token) error {
+\tValidator.Check(Token{})
+\treturn r.db.Ping()
+}
+
+// Orphan comment.
+
+func orphan() int { return 0 }
+
+func main() {
+\tValidator.Check(Token{})
+\tfmt.Printf("failed to parse token: %v\\n", 1)
+}
+"""
+
+    def test_symbols_relations_and_skeleton(self) -> None:
+        code = self.GO_FIXTURE
+        ext = GoExtractor().extract("src/auth/token.go", code, sha256_text(code))
+        self.assertEqual(ext.language, "go")
+        self.assertEqual(ext.file_role, "code")
+        self.assertEqual(ext.package_name, "auth")
+        # Named, blank and plain import specs all yield their path.
+        self.assertEqual(ext.imports, ["embed", "errors", "fmt", "image/png"])
+
+        by_name = {s.name: s for s in ext.symbols if s.symbol_type != "method_chunk"}
+        self.assertEqual(by_name["Token"].symbol_type, "go_struct")
+        self.assertEqual(by_name["Issuer"].symbol_type, "go_struct")
+        self.assertEqual(by_name["Verifier"].symbol_type, "go_interface")
+        self.assertEqual(by_name["Readme"].symbol_type, "go_interface")
+        self.assertEqual(by_name["ID"].symbol_type, "go_type")
+        self.assertEqual(by_name["NewToken"].symbol_type, "go_function")
+        self.assertEqual(by_name["Save"].parent_name, "Repo")
+
+        # Doc comments: attached to the declaration, blank line breaks it.
+        self.assertEqual(by_name["Token"].doc, "Token is a JWT claim set.")
+        self.assertEqual(by_name["NewToken"].doc, "NewToken creates a token.")
+        self.assertEqual(by_name["orphan"].doc, "")
+
+        rel_set = {(r.source_class, r.relation, r.target_type) for r in ext.relations}
+        self.assertIn(("Token", "uses_type", "Issuer"), rel_set)
+        self.assertIn(("NewToken", "uses_type", "Token"), rel_set)
+        self.assertIn(("Repo", "uses_type", "Database"), rel_set)
+        # Embedded interface -> extends ; bounded `calls` on exported types.
+        self.assertIn(("Readme", "extends", "Stringer"), rel_set)
+        self.assertIn(("Repo", "calls", "Validator"), rel_set)
+        self.assertIn(("main", "calls", "Validator"), rel_set)
+        # Composite literal `Token{}` counts as a use.
+        self.assertIn(("Repo", "uses_type", "Token"), rel_set)
+        # `fmt.Stringer` / `r.db.Ping()` / `helper()`-style calls stay out.
+        self.assertNotIn(("Save", "calls", "Stringer"), rel_set)
+
+        skeleton = ext.class_skeleton
+        self.assertIn("package auth", skeleton)
+        self.assertIn("type Token struct {", skeleton)
+        self.assertIn('  Sub string `json:"sub"`;', skeleton)
+        self.assertIn("type Verifier interface {", skeleton)
+        self.assertIn("  fmt.Stringer", skeleton)
+        self.assertIn("type ID = string;", skeleton)
+        self.assertIn("func NewToken(sub string) (*Token, error)", skeleton)
+        self.assertIn("func (r *Repo) Save(tok Token) error", skeleton)
+
+    def test_ui_strings_classification(self) -> None:
+        ext = GoExtractor().extract(
+            "src/auth/token.go", self.GO_FIXTURE, sha256_text(self.GO_FIXTURE)
+        )
+        by_text = {u.text: u for u in ext.ui_strings}
+        self.assertEqual(by_text["invalid subject: empty"].kind, "error")
+        self.assertEqual(by_text["https://api.example.com/v1/token"].kind, "route")
+        self.assertEqual(by_text["failed to parse token: %v\\n"].kind, "error")
+        # key = receiver type for methods, function name for free functions.
+        self.assertEqual(by_text["invalid subject: empty"].key, "NewToken")
+        self.assertEqual(by_text["failed to parse token: %v\\n"].key, "main")
+
+    def test_method_chunk_for_long_function(self) -> None:
+        body = "\n".join(
+            f"\ttotal += values[{i}] * multiplier{i % 7} + offset{i % 3}" for i in range(120)
+        )
+        code = f"""package calc
+
+func Compute(values []int, multiplier int, offset int) int {{
+\ttotal := 0
+{body}
+\treturn total
+}}
+"""
+        ext = GoExtractor().extract("calc/calc.go", code, sha256_text(code))
+        chunks = [s for s in ext.symbols if s.symbol_type == "method_chunk"]
+        self.assertTrue(chunks)
+        # First 35 lines are skipped, like the Java/Rust chunking.
+        fn = next(s for s in ext.symbols if s.symbol_type == "go_function")
+        self.assertGreaterEqual(chunks[0].start_line, fn.start_line + 35)
+        for ch in chunks:
+            self.assertLessEqual(ch.start_line, ch.end_line)
+            self.assertGreaterEqual(len(ch.body_preview), 1)
+
+    def test_generics_and_primitives_filtered(self) -> None:
+        code = """package gen
+
+type Num[T any] struct {
+\tValue T
+}
+
+type Pair[K comparable, V any] map[K]V
+
+func Wrap[T any](v T) *Num[T] {
+\treturn &Num[T]{Value: v}
+}
+"""
+        ext = GoExtractor().extract("gen/gen.go", code, sha256_text(code))
+        targets = {(r.source_class, r.relation, r.target_type) for r in ext.relations}
+        # Type parameters (T, K, V) and primitives never leak into uses_type.
+        self.assertNotIn(("Num", "uses_type", "T"), targets)
+        self.assertNotIn(("Wrap", "uses_type", "T"), targets)
+        # But the generic type reference itself is kept.
+        self.assertIn(("Wrap", "uses_type", "Num"), targets)
+
+    def test_go_registered_in_registry(self) -> None:
+        self.assertIn(".go", supported_extensions())
+        self.assertEqual(classify_file_role("src/main.go"), "code")
+        self.assertEqual(classify_file_role("src/auth_test.go"), "test")
+        from iacorrect.extractors import _EXTRACTORS
+
+        self.assertIn("GoExtractor", {type(e).__name__ for e in _EXTRACTORS})
+
+    def test_broken_and_empty_files_do_not_raise(self) -> None:
+        for name, code in [
+            ("empty", ""),
+            ("broken", "package p\nfunc { oops"),
+            ("trunc", "package"),
+        ]:
+            ext = GoExtractor().extract(f"src/{name}.go", code, sha256_text(code))
+            self.assertEqual(ext.language, "go")
 
 
 if __name__ == "__main__":
