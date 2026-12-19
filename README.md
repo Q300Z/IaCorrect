@@ -202,7 +202,7 @@ Manuellement, sinon :
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 
-# Suite de tests unitaires et E2E (384 tests)
+# Suite de tests unitaires et E2E (393 tests)
 .venv/bin/python -m unittest discover -s tests -v
 
 # E2E headless OpenCode ↔ plugin IaCorrect (opt-in : session LLM réelle, ~1-2 min)

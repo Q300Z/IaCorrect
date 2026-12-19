@@ -31,6 +31,14 @@ Options globales disponibles sur `index`, `stats`, `search`, `analyze` et `docto
 - `--summary-url <url>` / `--summary-model <modèle>` / `--workers <N>` : surcharge du modèle léger et du parallélisme pour `--summarize`.
 - `--max-ram-mb <MiB>` / `--min-free-ram-mb <MiB>` : plafonds RAM du watchdog `MemoryGuard` (tue le processus avant qu'il sature la mémoire du PC).
 
+L'aide de chaque sous-commande est épurée : les options avancées
+(`--llm-url`, `--llm-model`, `--embedding-model`, `--embedding-url`,
+`--max-ram-mb`, `--min-free-ram-mb`) sont masquées du `--help` par défaut
+mais restent pleinement fonctionnelles ; `--help-all` (par exemple
+`iacorrect index --help-all`) les affiche. Les options communes
+(`--config`, `--project`, `--all`, `--with-deps`, `--repo`, `--db`) sont
+regroupées sous « Configuration & workspace ».
+
 ---
 
 ## 2. Indexation complète, incrémentale et résumés
@@ -477,7 +485,7 @@ Compare le pipeline indexé (`iacorrect`) face à un agent sans index (style Ope
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 
-# Suite de tests unitaires et E2E (384 tests)
+# Suite de tests unitaires et E2E (393 tests)
 .venv/bin/python -m unittest discover -s tests -v
 ```
 

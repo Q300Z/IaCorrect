@@ -1447,67 +1447,97 @@ def _cmd_doctor(args: argparse.Namespace, ws: WorkspaceConfig | None) -> None:
         sys.exit(1)
 
 
-def build_parser() -> argparse.ArgumentParser:
+_HELP_ALL_NOTE = (
+    "Advanced options (LLM, embeddings, memory) are hidden from the default "
+    "help; use --help-all to display them (e.g. `iacorrect index --help-all`)."
+)
+
+
+def build_parser(*, full_help: bool = False) -> argparse.ArgumentParser:
     """Parser argparse complet — extrait de `main()` pour inspection par les
     tests (spec d'arguments partagée, P2-10 : `tests/test_tool_spec.py`).
-    Aucun effet de bord : construction pure."""
+    Aucun effet de bord : construction pure.
+
+    E5 (aide épurée, zéro rupture) : les options avancées (--llm-url,
+    --llm-model, --embedding-model, --embedding-url, --max-ram-mb,
+    --min-free-ram-mb) sont masquées du help par défaut (``argparse.SUPPRESS``)
+    tout en restant pleinement fonctionnelles ; ``full_help=True`` (utilisé par
+    ``--help-all``, traité en pré-parse dans ``main()``) les révèle. Les options
+    communes sont regroupées dans des groupes nommés.
+    """
+
+    def _adv_help(text: str) -> str:
+        """Help d'une option avancée : visible seulement en mode full_help."""
+        return text if full_help else argparse.SUPPRESS
+
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument(
+    grp_common = common.add_argument_group("Configuration & workspace")
+    grp_common.add_argument(
         "--config", type=Path, default=None, help="Path to iacorrect.toml (ex. : ./iacorrect.toml)"
     )
-    common.add_argument("--project", type=str, default=None, help="Project name in iacorrect.toml")
-    common.add_argument(
+    grp_common.add_argument(
+        "--project", type=str, default=None, help="Project name in iacorrect.toml"
+    )
+    grp_common.add_argument(
         "--all", dest="all_projects", action="store_true", help="All workspace projects"
     )
-    common.add_argument(
+    grp_common.add_argument(
         "--with-deps",
         action="store_true",
         help="Include transitive depends_on projects",
     )
-    common.add_argument(
+    grp_common.add_argument(
         "--repo", type=Path, default=None, help="Override repository path (ex. : ~/mon-projet)"
     )
-    common.add_argument(
+    grp_common.add_argument(
         "--db", type=Path, default=None, help="Override SQLite DB path (ex. : .iacorrect/index.db)"
     )
-    common.add_argument(
+    grp_adv = common.add_argument_group("Advanced options (LLM, embeddings, memory)")
+    grp_adv.add_argument(
         "--llm-url",
         type=_http_url,
         default=None,
-        help="Override LLM base URL (ex. : http://localhost:11434/v1)",
+        help=_adv_help("Override LLM base URL (ex. : http://localhost:11434/v1)"),
     )
-    common.add_argument(
-        "--llm-model", default=None, help="Override LLM model for analysis (ex. : qwen4:32b)"
+    grp_adv.add_argument(
+        "--llm-model", default=None, help=_adv_help("Override LLM model for analysis (ex. : qwen4:32b)")
     )
-    common.add_argument(
+    grp_adv.add_argument(
         "--embedding-model",
         default=None,
-        help="Override fastembed embedding model (ex. : jinaai/jina-embeddings-v2-base-code)",
+        help=_adv_help(
+            "Override fastembed embedding model (ex. : jinaai/jina-embeddings-v2-base-code)"
+        ),
     )
-    common.add_argument(
+    grp_adv.add_argument(
         "--embedding-url",
         type=_http_url,
         default=None,
-        help="OpenAI-compatible embeddings server URL for GPU embeddings "
-        "(ex. : http://localhost:8090/v1). Overrides IACORRECT_EMBEDDING_URL env var.",
+        help=_adv_help(
+            "OpenAI-compatible embeddings server URL for GPU embeddings "
+            "(ex. : http://localhost:8090/v1). Overrides IACORRECT_EMBEDDING_URL env var."
+        ),
     )
-    common.add_argument(
+    grp_adv.add_argument(
         "--max-ram-mb",
         type=_bounded_int(128, None, "--max-ram-mb"),
         default=None,
-        help="Max process RSS in MiB before MemoryGuard aborts/kills "
-        "(default: 70%% of host RAM, ex. : 4096)",
+        help=_adv_help(
+            "Max process RSS in MiB before MemoryGuard aborts/kills "
+            "(default: 70%% of host RAM, ex. : 4096)"
+        ),
     )
-    common.add_argument(
+    grp_adv.add_argument(
         "--min-free-ram-mb",
         type=_bounded_int(0, None, "--min-free-ram-mb"),
         default=None,
-        help="Minimum free host RAM in MiB to preserve (default: 1024, ex. : 1024)",
+        help=_adv_help("Minimum free host RAM in MiB to preserve (default: 1024, ex. : 1024)"),
     )
 
     parser = argparse.ArgumentParser(
         prog="iacorrect",
         description="Codebase Intelligence POC (SQLite + FTS5 + sqlite-vec + Qwen4)",
+        epilog=_HELP_ALL_NOTE,
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -1723,10 +1753,27 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_comp.add_argument("shell", choices=SHELLS, help="Target shell")
 
+    # E5 : la note --help-all est également affichée dans le help de chaque
+    # sous-commande (découvrabilité, même quand --help est appelé partout).
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            for subparser in action.choices.values():
+                subparser.epilog = _HELP_ALL_NOTE
+
     return parser
 
 
 def main() -> None:
+    # E5 : `--help-all` révèle les options avancées masquées du help par défaut.
+    # Traité en pré-parse (retrait du flag avant argparse) pour fonctionner
+    # aussi sur les commandes à arguments obligatoires
+    # (ex. `iacorrect search --help-all` sans requête positionnelle).
+    argv = sys.argv[1:]
+    if "--help-all" in argv:
+        stripped = [a for a in argv if a != "--help-all"]
+        build_parser(full_help=True).parse_args([*stripped, "-h"])
+        return
+
     logging.basicConfig(
         level=logging.INFO,
         format="%(levelname)s %(name)s: %(message)s",

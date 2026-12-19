@@ -194,7 +194,7 @@ item**). Avancement :
      cheminement à rationaliser ;
   4. docs : README + `docs/USAGE.md` (comptes de tests 346/299 → 377 après
      re-run réel, mention `e2e_report.json`).
-- **E2 ✅** (commit en cours) — sidecar embeddings : repli de runtime
+- **E2 ✅** `965c38d` — sidecar embeddings : repli de runtime
   **docker → podman → natif** (`gpu_sidecar.py`) :
   1. nouveau `sidecar_runtime()` (mémoïsé, reset via `reset_sidecar_cache`) :
      `IACORRECT_GPU_SIDECAR_RUNTIME` force un runtime (docker/podman/native ;
@@ -211,10 +211,26 @@ item**). Avancement :
      indisponible, résolution d'ordre, env force/auto) — 384/384 ;
   6. docs : `.env.example`, `docs/CONFIGURATION.md`, `docs/USAGE.md`, README ;
      vérifié live (`sidecar_runtime()` → docker ; forcé native → None + warning).
-- **Prochain** : E5 (simplification CLI). Programme d'évolutions validé par
-  l'utilisateur le 2026-12-19.
-- État : **384/384 tests** (skipped=1), ruff OK, intégrations 5/5 (+6e étape E2E
-  opt-in). Commits P0-1→E2 **non poussés** (push sur demande utilisateur).
+- **E5 ✅** (commit en cours) — simplification CLI « aide épurée, zéro
+  rupture » (périmètre validé par l'utilisateur le 2026-12-19) :
+  1. `build_parser(*, full_help=False)` : options communes regroupées dans
+     « Configuration & workspace » ; options avancées (`--llm-url`,
+     `--llm-model`, `--embedding-model`, `--embedding-url`, `--max-ram-mb`,
+     `--min-free-ram-mb`) masquées du help (`argparse.SUPPRESS`) mais
+     pleinement fonctionnelles ;
+  2. `--help-all` traité en pré-parse dans `main()` (retrait du flag +
+     reconstruction `full_help=True` + `-h`) — fonctionne y compris sur
+     `search`/`analyze` (arguments positionnels obligatoires) ; note
+     découvrable via epilog sur le parser principal et chaque sous-commande ;
+  3. +9 tests `tests/test_cli_help.py` (masquage défaut, full_help,
+     regroupement, epilog, zéro rupture parsing réel, `main --help-all` × 4)
+     — 393/393 ;
+  4. docs : `docs/USAGE.md` (section options globales + compte de tests),
+     README (compte). Vérifié live : `index --help` épuré,
+     `search --help-all` complet, `stats --max-ram-mb 2048` parsé.
+- Programme d'évolutions terminé : E1→E5 ✅.
+- État : **393/393 tests** (skipped=1), ruff OK, intégrations 5/5 (+6e étape
+  E2E opt-in). Commits P0-1→E5 **non poussés** (push sur demande utilisateur).
 
 ## Décisions prises & contraintes
 
