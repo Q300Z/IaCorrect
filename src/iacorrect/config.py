@@ -55,6 +55,47 @@ def _env_int(name: str, default: int | None) -> int | None:
     return int(raw)
 
 
+#: Variables d'environnement legacy (sans préfixe) déjà signalées en dépréciation.
+_legacy_env_warned: set[str] = set()
+
+
+def _env_raw(name: str) -> str | None:
+    """Lit ``IACORRECT_<name>``, avec repli sur l'ancien nom ``<name>`` (déprécié).
+
+    E1 : toutes les variables d'environnement iacorrect sont préfixées
+    ``IACORRECT_`` afin d'éviter toute collision avec l'environnement shell
+    d'autres outils (``LLM_MODEL`` etc.). Les anciens noms sans préfixe restent
+    acceptés pour la rétrocompatibilité mais déclenchent un warning de
+    dépréciation (une seule fois par processus).
+    """
+    prefixed = os.getenv(f"IACORRECT_{name}")
+    if prefixed is not None:
+        return prefixed
+    legacy = os.getenv(name)
+    if legacy is not None and name not in _legacy_env_warned:
+        _legacy_env_warned.add(name)
+        import logging
+
+        logging.getLogger(__name__).warning(
+            "Variable d'environnement %s est dépréciée — utilisez IACORRECT_%s "
+            "(rétrocompatibilité temporaire).",
+            name,
+            name,
+        )
+    return legacy
+
+
+def _env(name: str, default: str) -> str:
+    """``_env_raw`` avec défaut garanti non-None (champs ``str`` de Settings)."""
+    value = _env_raw(name)
+    return default if value is None else value
+
+
+def _env_opt(name: str) -> str | None:
+    """``_env_raw`` conservant ``None`` quand aucune des deux formes n'est définie."""
+    return _env_raw(name)
+
+
 @dataclass
 class Settings:
     """Central configuration for indexing, retrieval, and LLM analysis.
@@ -75,29 +116,26 @@ class Settings:
 
     # --- LLM (analysis + class summaries) ---
     llm_base_url: str = field(
-        default_factory=lambda: os.getenv("LLM_BASE_URL", "http://localhost:11434/v1")
+        default_factory=lambda: _env("LLM_BASE_URL", "http://localhost:11434/v1")
     )
-    llm_model: str = field(default_factory=lambda: os.getenv("LLM_MODEL", "qwen4:32b"))
+    llm_model: str = field(default_factory=lambda: _env("LLM_MODEL", "qwen4:32b"))
     summary_llm_base_url: str = field(
-        default_factory=lambda: os.getenv(
-            "SUMMARY_LLM_BASE_URL", os.getenv("LLM_BASE_URL", "http://localhost:11434/v1")
+        default_factory=lambda: _env(
+            "SUMMARY_LLM_BASE_URL", _env("LLM_BASE_URL", "http://localhost:11434/v1")
         )
     )
     summary_llm_model: str = field(
-        default_factory=lambda: os.getenv("SUMMARY_LLM_MODEL", "qwen2.5-coder:7b")
+        default_factory=lambda: _env("SUMMARY_LLM_MODEL", "qwen2.5-coder:7b")
     )
-    summary_workers: int = field(default_factory=lambda: int(os.getenv("SUMMARY_WORKERS", "4")))
+    summary_workers: int = field(default_factory=lambda: int(_env("SUMMARY_WORKERS", "4")))
 
     # --- Embeddings ---
     embedding_model: str = field(
-        default_factory=lambda: os.getenv(
-            "EMBEDDING_MODEL",
-            "jinaai/jina-embeddings-v2-base-code",
-        )
+        default_factory=lambda: _env("EMBEDDING_MODEL", "jinaai/jina-embeddings-v2-base-code")
     )
     # OpenAI-compatible embeddings server (e.g. llama.cpp Vulkan GPU). When set,
     # embeddings run remotely instead of fastembed on CPU.
-    embedding_url: str | None = field(default_factory=lambda: os.getenv("EMBEDDING_URL") or None)
+    embedding_url: str | None = field(default_factory=lambda: _env_opt("EMBEDDING_URL") or None)
     embedding_dim: int = 768
 
     # --- Indexing limits & memory guard ---
@@ -299,21 +337,20 @@ class WorkspaceConfig:
             cache_dir = _default_cache_dir()
 
         llm_base_url = str(
-            llm_sec.get("base_url") or os.getenv("LLM_BASE_URL", "http://localhost:11434/v1")
+            llm_sec.get("base_url") or _env("LLM_BASE_URL", "http://localhost:11434/v1")
         )
-        llm_model = str(llm_sec.get("model") or os.getenv("LLM_MODEL", "qwen4:32b"))
+        llm_model = str(llm_sec.get("model") or _env("LLM_MODEL", "qwen4:32b"))
         summary_llm_base_url = str(
-            llm_sec.get("summary_base_url") or os.getenv("SUMMARY_LLM_BASE_URL", llm_base_url)
+            llm_sec.get("summary_base_url") or _env("SUMMARY_LLM_BASE_URL", llm_base_url)
         )
         summary_llm_model = str(
-            llm_sec.get("summary_model") or os.getenv("SUMMARY_LLM_MODEL", "qwen2.5-coder:7b")
+            llm_sec.get("summary_model") or _env("SUMMARY_LLM_MODEL", "qwen2.5-coder:7b")
         )
-        summary_workers = int(llm_sec.get("summary_workers") or os.getenv("SUMMARY_WORKERS", "4"))
+        summary_workers = int(llm_sec.get("summary_workers") or _env("SUMMARY_WORKERS", "4"))
         embedding_model = str(
-            emb_sec.get("model")
-            or os.getenv("EMBEDDING_MODEL", "jinaai/jina-embeddings-v2-base-code")
+            emb_sec.get("model") or _env("EMBEDDING_MODEL", "jinaai/jina-embeddings-v2-base-code")
         )
-        embedding_url = emb_sec.get("base_url") or os.getenv("EMBEDDING_URL") or None
+        embedding_url = emb_sec.get("base_url") or _env_opt("EMBEDDING_URL") or None
         if embedding_url:
             embedding_url = str(embedding_url)
         raw_max_ram = mem_sec.get("max_ram_mb")

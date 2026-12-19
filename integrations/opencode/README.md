@@ -72,7 +72,7 @@ cd ~/.config/opencode && bun install
 | `IACORRECT_ROOT` | Explicit project root — **takes priority over worktree/marker detection** when set (escape hatch for Code Mode, subagents, headless); also pinned into every CLI subprocess by the runner | none (worktree detection) |
 | `IACORRECT_DB_PATH` | CLI-level database override, inherited by every subprocess (priority `--db` > env > toml) | none (auto-discovery) |
 | `IACORRECT_TIMEOUT_MS` | Per-invocation CLI timeout, in milliseconds | `600000` (10 min) |
-| `EMBEDDING_URL` | Optional OpenAI-compatible embeddings server (GPU) used for vectorization instead of local CPU `fastembed` (priority `--embedding-url` > toml `[embeddings].base_url` > env) | none (CPU `fastembed`) |
+| `IACORRECT_EMBEDDING_URL` | Optional OpenAI-compatible embeddings server (GPU) used for vectorization instead of local CPU `fastembed` (priority `--embedding-url` > toml `[embeddings].base_url` > env) | none (CPU `fastembed`) |
 
 ## Examples
 

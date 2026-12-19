@@ -282,8 +282,9 @@ def make_embedder(
 ) -> Embedder | RemoteEmbedder:
     """Build the embedder for a settings pair.
 
-    Backend selection (P1-4) : an explicitly configured URL (``EMBEDDING_URL``
-    or ``[embeddings].base_url``) always wins; otherwise the well-known GPU
+    Backend selection (P1-4) : an explicitly configured URL
+    (``IACORRECT_EMBEDDING_URL`` or ``[embeddings].base_url``) always wins;
+    otherwise the well-known GPU
     embedding server is auto-detected (see :func:`detect_gpu_embedding_url`)
     and used when reachable, with a local fastembed CPU fallback.
     """

@@ -217,7 +217,7 @@ def _assert_index_embedding_matches(s: Settings) -> None:
             f"que celui actuellement configuré ({expected}).\n"
             "  Les vecteurs seraient comparés entre deux espaces différents.\n"
             "  → Reconstruisez avec la même configuration d'embedding "
-            "(EMBEDDING_URL / --embedding-url / --embedding-model) :\n"
+            "(IACORRECT_EMBEDDING_URL / --embedding-url / --embedding-model) :\n"
             "    iacorrect index --full (ou --force-reembed)."
         )
 
@@ -685,12 +685,20 @@ def _cmd_config_show(args: argparse.Namespace, ws: WorkspaceConfig | None) -> No
         (
             "LLM — base URL",
             shown(s.llm_base_url),
-            origin("llm_url", llm_sec.get("base_url") is not None, ("LLM_BASE_URL",)),
+            origin(
+                "llm_url",
+                llm_sec.get("base_url") is not None,
+                ("IACORRECT_LLM_BASE_URL", "LLM_BASE_URL"),
+            ),
         ),
         (
             "LLM — modèle",
             shown(s.llm_model),
-            origin("llm_model", llm_sec.get("model") is not None, ("LLM_MODEL",)),
+            origin(
+                "llm_model",
+                llm_sec.get("model") is not None,
+                ("IACORRECT_LLM_MODEL", "LLM_MODEL"),
+            ),
         ),
         (
             "Résumés LLM — base URL",
@@ -698,7 +706,12 @@ def _cmd_config_show(args: argparse.Namespace, ws: WorkspaceConfig | None) -> No
             origin(
                 "summary_url",
                 llm_sec.get("summary_base_url") is not None,
-                ("SUMMARY_LLM_BASE_URL", "LLM_BASE_URL"),
+                (
+                    "IACORRECT_SUMMARY_LLM_BASE_URL",
+                    "SUMMARY_LLM_BASE_URL",
+                    "IACORRECT_LLM_BASE_URL",
+                    "LLM_BASE_URL",
+                ),
             ),
         ),
         (
@@ -707,18 +720,26 @@ def _cmd_config_show(args: argparse.Namespace, ws: WorkspaceConfig | None) -> No
             origin(
                 "summary_model",
                 llm_sec.get("summary_model") is not None,
-                ("SUMMARY_LLM_MODEL",),
+                ("IACORRECT_SUMMARY_LLM_MODEL", "SUMMARY_LLM_MODEL"),
             ),
         ),
         (
             "Embeddings — modèle",
             shown(s.embedding_model),
-            origin("embedding_model", emb_sec.get("model") is not None, ("EMBEDDING_MODEL",)),
+            origin(
+                "embedding_model",
+                emb_sec.get("model") is not None,
+                ("IACORRECT_EMBEDDING_MODEL", "EMBEDDING_MODEL"),
+            ),
         ),
         (
             "Embeddings — serveur URL",
             shown(s.embedding_url) if s.embedding_url else "(auto-détection / CPU)",
-            origin("embedding_url", emb_sec.get("base_url") is not None, ("EMBEDDING_URL",)),
+            origin(
+                "embedding_url",
+                emb_sec.get("base_url") is not None,
+                ("IACORRECT_EMBEDDING_URL", "EMBEDDING_URL"),
+            ),
         ),
         (
             "Embeddings — identité (contrat de l'index)",
@@ -1054,8 +1075,8 @@ def _cmd_doctor(args: argparse.Namespace, ws: WorkspaceConfig | None) -> None:
                 "WARN",
                 label,
                 f"{url} — INJOIGNABLE (analyze / --summarize indisponibles)",
-                "Vérifiez le serveur (Ollama, llama-server) ou LLM_BASE_URL / "
-                "SUMMARY_LLM_BASE_URL.",
+                "Vérifiez le serveur (Ollama, llama-server) ou IACORRECT_LLM_BASE_URL / "
+                "IACORRECT_SUMMARY_LLM_BASE_URL.",
             )
 
     # --- 4. Environnement ---
@@ -1144,7 +1165,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=_http_url,
         default=None,
         help="OpenAI-compatible embeddings server URL for GPU embeddings "
-        "(ex. : http://localhost:8090/v1). Overrides EMBEDDING_URL env var.",
+        "(ex. : http://localhost:8090/v1). Overrides IACORRECT_EMBEDDING_URL env var.",
     )
     common.add_argument(
         "--max-ram-mb",
@@ -1191,18 +1212,21 @@ def build_parser() -> argparse.ArgumentParser:
         "--summary-url",
         type=_http_url,
         default=None,
-        help="Override LLM base URL for --summarize (default: SUMMARY_LLM_BASE_URL or LLM_BASE_URL)",
+        help="Override LLM base URL for --summarize "
+        "(default: IACORRECT_SUMMARY_LLM_BASE_URL or IACORRECT_LLM_BASE_URL)",
     )
     p_idx.add_argument(
         "--summary-model",
         default=None,
-        help="Override LLM model for --summarize (default: SUMMARY_LLM_MODEL or qwen2.5-coder:7b)",
+        help="Override LLM model for --summarize "
+        "(default: IACORRECT_SUMMARY_LLM_MODEL or qwen2.5-coder:7b)",
     )
     p_idx.add_argument(
         "--workers",
         type=_bounded_int(1, 64, "--workers"),
         default=None,
-        help="Parallel workers for --summarize (default: SUMMARY_WORKERS or 4, ex. : 4)",
+        help="Parallel workers for --summarize "
+        "(default: IACORRECT_SUMMARY_WORKERS or 4, ex. : 4)",
     )
     p_idx.add_argument(
         "--max-cochange-files",

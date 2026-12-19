@@ -33,7 +33,7 @@ uv sync
 > Windows (documenté dans les notes du workspace de production) ; voir la
 > section dépannage de ce guide.
 
-> Les embeddings (`jinaai/jina-embeddings-v2-base-code`, 768 dimensions, 8 192 tokens de contexte) tournent **100 % sur CPU** via `fastembed` : aucune VRAM n'est consommée pour la vectorisation. Un **serveur d'embeddings GPU** (llama.cpp Vulkan, voir la section « Serveur d'embeddings GPU » plus bas) est **détecté automatiquement** s'il tourne sur `localhost:8090` — vectorisation ~5× plus rapide ; sinon `EMBEDDING_URL` permet de le brancher explicitement (même modèle de sortie côté index).
+> Les embeddings (`jinaai/jina-embeddings-v2-base-code`, 768 dimensions, 8 192 tokens de contexte) tournent **100 % sur CPU** via `fastembed` : aucune VRAM n'est consommée pour la vectorisation. Un **serveur d'embeddings GPU** (llama.cpp Vulkan, voir la section « Serveur d'embeddings GPU » plus bas) est **détecté automatiquement** s'il tourne sur `localhost:8090` — vectorisation ~5× plus rapide ; sinon `IACORRECT_EMBEDDING_URL` permet de le brancher explicitement (même modèle de sortie côté index).
 
 ---
 
@@ -103,12 +103,19 @@ cp .env.example .env
 
 Variables principales dans `.env` (centralisables aussi dans `iacorrect.toml` via `[llm]` et `[index]`, chargés par `Settings.from_toml()`) :
 
-- `LLM_BASE_URL=http://localhost:11434/v1` (ou `http://localhost:8080/v1` pour `llama-server`)
-- `LLM_MODEL=qwen4:32b`
-- `EMBEDDING_MODEL=jinaai/jina-embeddings-v2-base-code`
-- `EMBEDDING_URL=http://localhost:8090/v1` : **optionnel** — active un serveur d'embeddings OpenAI-compatible (GPU) à la place de `fastembed` CPU. surchargeable par `--embedding-url` (CLI) ; équivalent toml : `[embeddings].base_url` (priorité toml > env, comme pour `LLM_BASE_URL`). **S'il n'est pas défini, le serveur GPU est désormais détecté automatiquement** (sonde de `http://localhost:8090/v1` ; repli CPU sinon — voir « Serveur d'embeddings GPU » ci-dessous).
+> **E1 — toutes les variables d'environnement sont préfixées `IACORRECT_`** (anti-collision
+> avec l'environnement shell d'autres outils). Les anciens noms sans préfixe
+> (`LLM_BASE_URL`, `LLM_MODEL`, `EMBEDDING_URL`, `EMBEDDING_MODEL`,
+> `SUMMARY_LLM_BASE_URL`, `SUMMARY_LLM_MODEL`, `SUMMARY_WORKERS`) restent acceptés
+> temporairement mais déclenchent un warning de dépréciation ; migratez vers les
+> noms préfixés.
+
+- `IACORRECT_LLM_BASE_URL=http://localhost:11434/v1` (ou `http://localhost:8080/v1` pour `llama-server`)
+- `IACORRECT_LLM_MODEL=qwen4:32b`
+- `IACORRECT_EMBEDDING_MODEL=jinaai/jina-embeddings-v2-base-code`
+- `IACORRECT_EMBEDDING_URL=http://localhost:8090/v1` : **optionnel** — active un serveur d'embeddings OpenAI-compatible (GPU) à la place de `fastembed` CPU. surchargeable par `--embedding-url` (CLI) ; équivalent toml : `[embeddings].base_url` (priorité toml > env, comme pour `IACORRECT_LLM_BASE_URL`). **S'il n'est pas défini, le serveur GPU est désormais détecté automatiquement** (sonde de `http://localhost:8090/v1` ; repli CPU sinon — voir « Serveur d'embeddings GPU » ci-dessous).
 - `IACORRECT_EMBEDDING_AUTO_URL` : cible de la détection automatique du serveur d'embeddings GPU (défaut `http://localhost:8090/v1`). Définie à une chaîne vide (`""`) elle **désactive** la détection (repli CPU garanti).
-- `SUMMARY_LLM_BASE_URL` / `SUMMARY_LLM_MODEL` / `SUMMARY_WORKERS` : modèle léger et nombre de workers parallèles pour `index --summarize`
+- `IACORRECT_SUMMARY_LLM_BASE_URL` / `IACORRECT_SUMMARY_LLM_MODEL` / `IACORRECT_SUMMARY_WORKERS` : modèle léger et nombre de workers parallèles pour `index --summarize`
 - `IACORRECT_CONFIG=./iacorrect.toml` (pour le mode multi-projets)
 - **Priorité d'inférence** (`--llm-url`, `--llm-model`, `--embedding-url`, `--embedding-model`) :
   flags CLI > `iacorrect.toml` (`[llm]`, `[embeddings]`) > variables d'environnement > défauts.
@@ -174,7 +181,7 @@ curl -s http://localhost:8090/v1/embeddings -H 'Content-Type: application/json' 
 iacorrect index --embedding-url http://localhost:8090/v1
 # ou dans iacorrect.toml : [embeddings].base_url = "http://localhost:8090/v1"
 # ou par variable d'environnement :
-EMBEDDING_URL=http://localhost:8090/v1 iacorrect index
+IACORRECT_EMBEDDING_URL=http://localhost:8090/v1 iacorrect index
 ```
 
 Notes :
@@ -223,7 +230,7 @@ Contrôles :
   fichier GGUF personnalisés ;
 - `IACORRECT_EMBEDDING_AUTO_URL` (partagé avec la détection P1-4) : chaîne vide
   = détection **et** sidecar désactivés ;
-- configuration explicite (`--embedding-url`, `EMBEDDING_URL`,
+- configuration explicite (`--embedding-url`, `IACORRECT_EMBEDDING_URL`,
   `[embeddings].base_url`) : le sidecar ne fait jamais rien si une URL est déjà
   configurée ;
 - `iacorrect doctor` ne lance **jamais** le sidecar (diagnostic pur) — il se

@@ -62,7 +62,7 @@ class EmbeddingModelMismatchError(RuntimeError):
             "l'index actuel obsolète.\n"
             "  Options :\n"
             "    - réaligner la configuration sur le modèle de l'index "
-            "(--embedding-url / [embeddings].base_url / EMBEDDING_MODEL) ;\n"
+            "(--embedding-url / [embeddings].base_url / IACORRECT_EMBEDDING_MODEL) ;\n"
             "    - reconstruire explicitement : iacorrect index --force-reembed "
             "(ou --full)."
         )

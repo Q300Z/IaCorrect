@@ -136,10 +136,28 @@ item**). Avancement :
   pas le plugin (contexte Code Mode → racine par défaut du service) — d'où le
   `repo` explicite dans le prompt ; les outils du plugin sont bien exposés au
   runtime Code Mode avec les signatures de `tool-spec.json`.
-- **Prochain** : aucun — programme P0/P1/P2/D terminé (11/11). Push des commits
-  sur demande utilisateur.
-- État : **346/346 tests** (skipped=1), ruff OK, intégrations 5/5 (+6e étape E2E
-  opt-in). Commits P0-1→D-11 **non poussés** (push sur demande utilisateur).
+- **E1 ✅** (commit signé, hash backfillé au commit suivant) — toutes les
+  variables d'environnement préfixées `IACORRECT_` (anti-collision shell) :
+  1. helper `_env_raw`/`_env`/`_env_opt` dans `config.py` : lecture de
+     `IACORRECT_<nom>` d'abord, repli sur l'ancien nom sans préfixe avec
+     warning de dépréciation **une fois par processus** ;
+  2. 7 variables migrées (dataclass + `from_toml`) : `IACORRECT_LLM_BASE_URL`,
+     `IACORRECT_LLM_MODEL`, `IACORRECT_SUMMARY_LLM_BASE_URL`,
+     `IACORRECT_SUMMARY_LLM_MODEL`, `IACORRECT_SUMMARY_WORKERS`,
+     `IACORRECT_EMBEDDING_MODEL`, `IACORRECT_EMBEDDING_URL` ;
+  3. origines `config show` mise à jour (noms préfixés listés en premier,
+     legacy après) ; messages d'erreur/aides `cli.py`, `indexer.py`,
+     `embeddings.py`, `docs/CONFIGURATION.md`, `.env.example`, README,
+     `integrations/opencode/` (README + parameters.md) alignés ;
+  4. `tests/test_env_prefix.py` (10 tests) : lecture préfixée, rétrocompat
+     legacy + warning, précédence du préfixé, warning unique, chaîne
+     summary→llm, toml > env, chemin `from_toml`.
+  Rétrocompatibilité assurée : anciens noms toujours acceptés (warning).
+- **Prochain** : E4 (compléter `config`), puis E3 (feedback E2E OpenCode),
+  E2 (sidecar docker→podman→natif), E5 (simplification CLI). Programme
+  d'évolutions validé par l'utilisateur le 2026-12-19.
+- État : **356/356 tests** (skipped=1), ruff OK, intégrations 5/5 (+6e étape E2E
+  opt-in). Commits P0-1→E1 **non poussés** (push sur demande utilisateur).
 
 ## Décisions prises & contraintes
 
