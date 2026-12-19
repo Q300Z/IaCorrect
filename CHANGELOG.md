@@ -10,6 +10,36 @@ le hash du commit correspondant.
 
 ## [Non publié]
 
+### Lot H0 — Benchmark en gate de non-régression (hash à backfiller)
+
+**Ajouté**
+
+- **Harness benchmark étendu** (`src/iacorrect/benchmark.py`) : requêtes
+  naturelles curées (`NlQuery`, `load_nl_queries`, CLI `benchmark --queries
+  FILE` — section `nl_queries` de la sortie **absente** sans le flag, zéro
+  rupture), évaluation factorisée par mode (`_evaluate_mode` +
+  `_commit_items`, règles leak-free inchangées), logique de planchers
+  (`GATE_FLOOR_METRICS` = recall@10 + MRR, `baseline_violations` ; une
+  section/métrique absente des résultats compte comme violation).
+- **Fixture Git déterministe** (`scripts/make_benchmark_fixture.py`) :
+  dépôt synthétique « payments » de 26 commits à historique fixe (dates et
+  identité fixes ; `commit.gpgsign`/`tag.gpgsign`/`core.autocrlf` neutralisés
+  pour que la config de la machine hôte ne casse pas le déterminisme),
+  fichiers ajoutés puis modifiés (le minage ne retient que les `M`), et jeu
+  curé de 12 requêtes naturelles (`queries.json`).
+- **Gate CI** (`scripts/check_benchmark.sh` + job `benchmark-gate` dans
+  `.github/workflows/ci.yml` avec cache `~/.cache/iacorrect`) : fixture →
+  `iacorrect index` → `benchmark --json --limit ${IACORRECT_BENCH_LIMIT:-25}
+  --queries` → comparaison aux planchers ; violation ⇒ exit 1. Le défaut CLI
+  `--limit` reste 40 : la limite élargie n'existe que dans le script.
+- **Baseline de planchers** (`tests/baseline_benchmark.json`) : générée
+  depuis un run réel (plancher = mesuré − 0,05, clampé ≥ 0) ; toute remontée
+  de seuil se fait par commit dédié et explicite.
+
+**Tests** : `tests/test_benchmark_gate.py` (12 : violations de planchers,
+chargement des requêtes, déterminisme du fixture entre deux builds) — 657 au
+total.
+
 ### Lot G — Corpus « tout format » + seuils de score (`810d78b`)
 
 **Ajouté**

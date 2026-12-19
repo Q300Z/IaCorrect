@@ -392,6 +392,16 @@ def build_parser(*, full_help: bool = False) -> argparse.ArgumentParser:
         help="Output the full benchmark results (cases_count, per-mode metrics, "
         "sample_cases) as JSON instead of the text table",
     )
+    # Lot H0 : jeu curé de requêtes naturelles en complément des messages de
+    # commit (proxy imparfait du langage utilisateur réel). Défaut : absent,
+    # la sortie reste identique à l'exécution sans ce flag (zéro rupture).
+    p_bench.add_argument(
+        "--queries",
+        default=None,
+        metavar="FILE",
+        help="Evaluate also a curated set of natural-language queries (JSON list "
+        'of {"query": ..., "files": [...]}) under the "nl_queries" key',
+    )
 
     p_cmp = sub.add_parser(
         "compare",

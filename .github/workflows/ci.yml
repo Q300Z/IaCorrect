@@ -27,3 +27,30 @@ jobs:
 
       - name: mypy
         run: uv run mypy src/iacorrect
+
+  benchmark-gate:
+    # H0 : non-régression du benchmark sur le fixture déterministe.
+    # Planchers versionnés dans tests/baseline_benchmark.json ;
+    # remontée de seuil = commit explicite dédié.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Sync dependencies
+        run: uv sync
+
+      - name: Cache embedding models
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/iacorrect
+          key: iacorrect-models-${{ runner.os }}-jina-embeddings-v2-base-code
+          restore-keys: |
+            iacorrect-models-${{ runner.os }}-
+
+      - name: Benchmark gate (fixture + floor comparison)
+        run: ./scripts/check_benchmark.sh

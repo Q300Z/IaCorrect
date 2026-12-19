@@ -1,0 +1,65 @@
+{
+  "_comment": "Planchers du gate H0 (consumés par scripts/check_benchmark.sh et tests/test_benchmark_gate.py). Générés depuis un run réel du fixture déterministe : scripts/make_benchmark_fixture.py -> iacorrect index -> iacorrect benchmark --limit 25 --queries. Plancher = mesuré - slack, clampé >= 0. Remontée de seuil = commit explicite dédié.",
+  "metadata": {
+    "generated_from": "run réel du fixture (26 commits) le 2026-12-19",
+    "limit": 25,
+    "embedding_model": "jinaai/jina-embeddings-v2-base-code",
+    "slack": 0.05,
+    "cases_count": 15,
+    "nl_queries_count": 12
+  },
+  "floors": {
+    "modes": {
+      "fts": {
+        "recall_at_10": 0.8167,
+        "mrr": 0.8167
+      },
+      "vector": {
+        "recall_at_10": 0.95,
+        "mrr": 0.7762
+      },
+      "hybrid_rrf": {
+        "recall_at_10": 0.95,
+        "mrr": 0.8429
+      },
+      "hybrid_graph": {
+        "recall_at_10": 0.95,
+        "mrr": 0.85
+      },
+      "intent": {
+        "recall_at_10": 0.95,
+        "mrr": 0.8667
+      },
+      "sym_hybrid": {
+        "recall_at_10": 0.95,
+        "mrr": 0.8074
+      }
+    },
+    "nl_queries": {
+      "fts": {
+        "recall_at_10": 0.95,
+        "mrr": 0.9083
+      },
+      "vector": {
+        "recall_at_10": 0.95,
+        "mrr": 0.95
+      },
+      "hybrid_rrf": {
+        "recall_at_10": 0.95,
+        "mrr": 0.95
+      },
+      "hybrid_graph": {
+        "recall_at_10": 0.95,
+        "mrr": 0.95
+      },
+      "intent": {
+        "recall_at_10": 0.95,
+        "mrr": 0.9083
+      },
+      "sym_hybrid": {
+        "recall_at_10": 0.95,
+        "mrr": 0.95
+      }
+    }
+  }
+}

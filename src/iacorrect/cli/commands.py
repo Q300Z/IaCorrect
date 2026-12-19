@@ -680,7 +680,11 @@ def _handle_benchmark(
     """Handler de la sous-commande ``benchmark`` (ex-branche de ``_dispatch``)."""
 
     settings = Settings()
-    res = run_benchmark(settings, limit=args.limit)
+    res = run_benchmark(
+        settings,
+        limit=args.limit,
+        queries_file=Path(args.queries) if args.queries else None,
+    )
     if args.json:
         # Lot D : export machine complet (zéro rupture : le tableau texte
         # reste le défaut sans --json).

@@ -2,8 +2,8 @@
 
 > Fichier de suivi des améliorations validées mais non implémentées.
 > État vérifié dans le code le 2026-12-19. Lots A–G commités et signés ;
-> **Lot H (programme algorithmique) planifié et détaillé ci-dessous**
-> (source : `docs/ANALYSE_ALGORITHMES.md` +
+> **Lot H : H0 (gate benchmark) implémenté, H1–H5 planifiés et détaillés
+> ci-dessous** (source : `docs/ANALYSE_ALGORITHMES.md` +
 > `docs/research/ALGORITHMES_INDEXATION_RETRIEVAL.md`). Historique P1→P3-8/GPU-1/URL/TOML
 > commité (`dc434da`, `f084e6e`). Baseline origin/main = `a3fad0d` ; le reste
 > est en attente de push (push uniquement sur demande explicite).
@@ -18,7 +18,7 @@
 | D | `--json` benchmark/compare + `CHANGELOG.md` + `ARCHITECTURE.md` | ✅ commité `6a67670` |
 | E | Défauts recherche/index + flags + `config init` complet (demande utilisateur 2026-12-19) | ✅ commité `1931464` |
 | F | Documentation externe : frontmatter, index de corpus, recherche multi-corpus (analyse utilisateur 2026-12-19) | ✅ commité `8cd7920` (F1–F4 ; F5 différé) — détails ci-dessous |
-| H | Programme algorithmique : contextualisation H1, reranker H2, gate H0, modèle H3, LTR H4, quantification H5 (détail complet ci-dessous, planifié 2026-12-19) | 📋 planifié — rien d'implémenté |
+| H | Programme algorithmique : contextualisation H1, reranker H2, gate H0, modèle H3, LTR H4, quantification H5 (détail complet ci-dessous, planifié 2026-12-19) | 🔶 **H0 ✅** (gate benchmark non-régression) — H1–H5 planifiés |
 
 **Ordre d'attaque : E ✅ → C ✅ → D ✅ → F ✅ → H** (H0 = prerequis de H1/H2/H4 ;
 détail par étape dans « Lot H » ci-dessous).
@@ -239,11 +239,12 @@ silencieusement ignoré.
 > Source : [`docs/ANALYSE_ALGORITHMES.md`](ANALYSE_ALGORITHMES.md) (critique
 > consolidée, gaps vérifiés contre le code) + rapport de recherche sourcé
 > [`docs/research/ALGORITHMES_INDEXATION_RETRIEVAL.md`](research/ALGORITHMES_INDEXATION_RETRIEVAL.md).
-> Ce lot est un **plan documenté, pas du code** : chaque étape détaille
-> l'algorithme, le pourquoi, le comment et les garde-fous, pour persistance
-> dans le temps. Aucun changement de comportement par défaut (garde-fou
-> permanent du dépôt) : tout est derrière des flags/config désactivés par
-> défaut, sauf le gate CI (H0) qui est additif.
+> **H0 est implémenté** (gate benchmark en CI) ; les étapes H1 à H5 restent
+> un **plan documenté** : chaque étape détaille l'algorithme, le pourquoi, le
+> comment et les garde-fous, pour persistance dans le temps. Aucun changement
+> de comportement par défaut (garde-fou permanent du dépôt) : tout est
+> derrière des flags/config désactivés par défaut, sauf le gate CI (H0) qui
+> est additif.
 >
 > **Ordre d'attaque : H0 → H1 → H2 → puis H3/H4/H5 conditionnels.**
 > H0 (harness en gate) est le prérequis de tout le reste : sans lui, chaque
@@ -288,7 +289,18 @@ silencieusement ignoré.
 - **Risques** : durée CI (→ fixture petit dépôt + `limit` réduit) ;
   dérive du dépôt fixture (→ le figer volontairement, mise à jour par
   commit explicite).
-- **Statut** : planifié — **prérequis de H1, H2, H4**.
+- **Statut** : ✅ **implémenté** — `scripts/check_benchmark.sh` (job CI
+  `benchmark-gate` avec cache des modèles) enchaîne : fixture Git
+  déterministe (`scripts/make_benchmark_fixture.py`, 26 commits,
+  `commit.gpgsign=false` forcé) → `iacorrect index` → `benchmark --json
+  --limit 25 --queries queries.json` → comparaison aux planchers de
+  `tests/baseline_benchmark.json` (recall@10 + MRR par mode ; plancher =
+  mesuré − 0,05 clampé ≥ 0, remontée = commit dédié explicite). Harness :
+  `NlQuery`/`load_nl_queries`/`baseline_violations`/`_evaluate_mode`,
+  section `nl_queries` optionnelle (12 requêtes naturelles curées, zéro
+  rupture sans `--queries`). Tests : `tests/test_benchmark_gate.py` (12 :
+  violations, chargement, déterminisme du fixture). **Prérequis de H1, H2,
+  H4 : satisfait.**
 
 ### H1 — Contextualisation structurelle des textes embedés (P1.1)
 

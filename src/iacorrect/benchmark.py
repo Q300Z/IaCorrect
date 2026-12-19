@@ -29,6 +29,18 @@ class CommitCase:
     prior_cochanges: dict[str, list[tuple[str, int]]]
 
 
+@dataclass
+class NlQuery:
+    """H0 : requête naturelle curée (question en langage courant -> fichiers attendus).
+
+    Complète les messages de commit (proxy imparfait du langage utilisateur) ;
+    évaluée par les mêmes modes de recherche que ``CommitCase``.
+    """
+
+    query: str
+    files: list[str]
+
+
 def _load_commit_history(
     repo_dir: Path, existing_code: set[str]
 ) -> list[tuple[str, str, list[str], list[str]]]:
@@ -149,8 +161,181 @@ def mine_commit_cases(settings: Settings, limit: int = 40) -> list[CommitCase]:
     return cases
 
 
-def run_benchmark(settings: Settings, limit: int = 40) -> dict:
-    """Evaluate fts, vector, hybrid_rrf, hybrid_graph, intent (all leak-free), and sym_hybrid."""
+def load_nl_queries(path: Path) -> list[NlQuery]:
+    """Charge un jeu de requêtes naturelles curées (H0).
+
+    Format JSON : ``[{"query": "...", "files": ["chemin/un.py", ...]}, ...]``.
+    Chaque entrée exige une ``query`` non vide et au moins un fichier attendu.
+    """
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(raw, list):
+        raise ValueError("Le fichier de requêtes doit être une liste JSON.")
+    queries: list[NlQuery] = []
+    for i, entry in enumerate(raw):
+        if not isinstance(entry, dict):
+            raise ValueError(f"Requête n°{i + 1} : chaque entrée doit être un objet JSON.")
+        query = str(entry.get("query", "")).strip()
+        files = [str(f).strip() for f in entry.get("files", []) if str(f).strip()]
+        if not query or not files:
+            raise ValueError(f"Requête n°{i + 1} : les clés 'query' et 'files' sont requises.")
+        queries.append(NlQuery(query=query, files=files))
+    return queries
+
+
+@dataclass
+class _BenchItem:
+    """Un item évalué : requête -> fichiers attendus (+ hints graphe optionnels)."""
+
+    query: str
+    truth: set[str]
+    cochange_override: dict[str, list[tuple[str, int]]] | None = None
+    exclude_commit: str | None = None
+
+
+def _commit_items(cases: list[CommitCase], mode: str) -> list[_BenchItem]:
+    """Projette les cas commit en items d'évaluation, règles leak-free par mode.
+
+    - ``sym_hybrid`` : co-changes antérieurs injectés, pas d'exclusion de commit
+      (``search_symbols`` n'a pas de canal message) ;
+    - ``hybrid_graph`` : co-changes antérieurs injectés + leave-one-out ;
+    - autres modes : pas de co-changes, leave-one-out (la requête == message du
+      commit du cas, son propre commit ne doit pas répondre dans le canal intent).
+    """
+    items: list[_BenchItem] = []
+    for case in cases:
+        if mode == "sym_hybrid":
+            cochange: dict[str, list[tuple[str, int]]] | None = case.prior_cochanges
+            exclude: str | None = None
+        elif mode == "hybrid_graph":
+            cochange = case.prior_cochanges
+            exclude = case.commit
+        else:
+            cochange = None
+            exclude = case.commit
+        items.append(_BenchItem(case.message, set(case.files), cochange, exclude))
+    return items
+
+
+def _evaluate_mode(retriever: HybridRetriever, mode: str, items: list[_BenchItem]) -> dict:
+    """Passe chaque item dans un mode de recherche ; retourne les métriques moyennées."""
+    r5_sum = 0.0
+    r10_sum = 0.0
+    r20_sum = 0.0
+    p5_sum = 0.0
+    p10_sum = 0.0
+    any10_sum = 0
+    mrr_sum = 0.0
+    lat_ms_sum = 0.0
+
+    for item in items:
+        t0 = time.perf_counter()
+        if mode == "sym_hybrid":
+            sym_hits = retriever.search_symbols(
+                lexical_query=item.query,
+                semantic_query=item.query,
+                top_k=40,
+                roles=("code",),
+                max_per_file=2,
+                cochange_override=item.cochange_override,
+            )
+            pred_files: list[str] = []
+            seen_pf: set[str] = set()
+            for h in sym_hits:
+                if h.file_path not in seen_pf:
+                    seen_pf.add(h.file_path)
+                    pred_files.append(h.file_path)
+                    if len(pred_files) >= 20:
+                        break
+        else:
+            hits = retriever.search_files(
+                lexical_query=item.query,
+                semantic_query=item.query,
+                mode=mode,
+                top_k=20,
+                roles=("code",),
+                cochange_override=item.cochange_override,
+                exclude_commit=item.exclude_commit,
+            )
+            pred_files = [h.file_path for h in hits]
+        lat_ms_sum += (time.perf_counter() - t0) * 1000.0
+
+        truth = item.truth
+        r5_sum += len(truth & set(pred_files[:5])) / len(truth)
+        r10_sum += len(truth & set(pred_files[:10])) / len(truth)
+        r20_sum += len(truth & set(pred_files[:20])) / len(truth)
+        # Precision@K: standard definition (hits in top-K / K), complements recall
+        # to expose the precision/recall trade-off of each mode.
+        p5_sum += len(truth & set(pred_files[:5])) / 5
+        p10_sum += len(truth & set(pred_files[:10])) / 10
+        if truth & set(pred_files[:10]):
+            any10_sum += 1
+
+        rr = 0.0
+        for idx, fp in enumerate(pred_files, start=1):
+            if fp in truth:
+                rr = 1.0 / idx
+                break
+        mrr_sum += rr
+
+    n = len(items)
+    return {
+        "recall_at_5": round(r5_sum / n, 4),
+        "recall_at_10": round(r10_sum / n, 4),
+        "recall_at_20": round(r20_sum / n, 4),
+        "precision_at_5": round(p5_sum / n, 4),
+        "precision_at_10": round(p10_sum / n, 4),
+        "any_hit_at_10": round(any10_sum / n, 4),
+        "mrr": round(mrr_sum / n, 4),
+        "avg_ms": round(lat_ms_sum / n, 2),
+    }
+
+
+# Métriques soumises au gate de non-régression H0 (planchers dans
+# tests/baseline_benchmark.json ; toute remontée = commit explicite dédié).
+GATE_FLOOR_METRICS: tuple[str, ...] = ("recall_at_10", "mrr")
+
+
+def baseline_violations(result: dict, baseline: dict) -> list[str]:
+    """Compare des résultats de benchmark aux planchers d'une baseline ; retourne les violations.
+
+    La baseline déclare, par section (``modes`` / ``nl_queries``), par mode, les
+    métriques qui ne doivent pas descendre sous leur plancher. Une section ou
+    une métrique absente des résultats compte comme violation : le gate ne doit
+    jamais passer silencieusement sur une sortie incomplète.
+    """
+    floors = baseline.get("floors")
+    if not isinstance(floors, dict):
+        raise ValueError("Clé 'floors' absente ou invalide dans la baseline.")
+    violations: list[str] = []
+    for section, floor_modes in floors.items():
+        actual_section = result.get(section)
+        # Section ``nl_queries`` : les métriques sont imbriquées sous "modes"
+        # (à côté de "count") dans la sortie du benchmark.
+        if isinstance(actual_section, dict) and "modes" in actual_section:
+            actual_section = actual_section["modes"]
+        for mode, floor_metrics in floor_modes.items():
+            actual_mode = actual_section.get(mode) if isinstance(actual_section, dict) else None
+            if not isinstance(actual_mode, dict):
+                violations.append(f"{section}.{mode}: absent des résultats du benchmark")
+                continue
+            for metric, floor in floor_metrics.items():
+                value = actual_mode.get(metric)
+                if not isinstance(value, (int, float)):
+                    violations.append(f"{section}.{mode}.{metric}: métrique absente")
+                elif float(value) < float(floor):
+                    violations.append(f"{section}.{mode}.{metric}: {value} < plancher {floor}")
+    return violations
+
+
+def run_benchmark(
+    settings: Settings, limit: int = 40, queries_file: Path | None = None
+) -> dict:
+    """Evaluate fts, vector, hybrid_rrf, hybrid_graph, intent (all leak-free), and sym_hybrid.
+
+    H0 : quand ``queries_file`` est fourni, le jeu curé de requêtes naturelles
+    est évalué dans les mêmes modes et rapporté sous la clé ``nl_queries``
+    (absente sinon — zéro rupture sur la sortie existante).
+    """
     assert settings.db_path is not None
     assert settings.cache_dir is not None
     assert settings.project_root is not None
@@ -167,78 +352,18 @@ def run_benchmark(settings: Settings, limit: int = 40) -> dict:
     summary: dict[str, dict] = {}
 
     for mode in modes:
-        r5_sum = 0.0
-        r10_sum = 0.0
-        r20_sum = 0.0
-        p5_sum = 0.0
-        p10_sum = 0.0
-        any10_sum = 0
-        mrr_sum = 0.0
-        lat_ms_sum = 0.0
+        summary[mode] = _evaluate_mode(retriever, mode, _commit_items(cases, mode))
 
-        for case in cases:
-            t0 = time.perf_counter()
-            if mode == "sym_hybrid":
-                sym_hits = retriever.search_symbols(
-                    lexical_query=case.message,
-                    semantic_query=case.message,
-                    top_k=40,
-                    roles=("code",),
-                    max_per_file=2,
-                    cochange_override=case.prior_cochanges,
-                )
-                pred_files: list[str] = []
-                seen_pf: set[str] = set()
-                for h in sym_hits:
-                    if h.file_path not in seen_pf:
-                        seen_pf.add(h.file_path)
-                        pred_files.append(h.file_path)
-                        if len(pred_files) >= 20:
-                            break
-            else:
-                hits = retriever.search_files(
-                    lexical_query=case.message,
-                    semantic_query=case.message,
-                    mode=mode,
-                    top_k=20,
-                    roles=("code",),
-                    cochange_override=case.prior_cochanges if mode == "hybrid_graph" else None,
-                    # Leave-one-out: the case's own commit must not answer in
-                    # the message-intent channel (query == its message).
-                    exclude_commit=case.commit,
-                )
-                pred_files = [h.file_path for h in hits]
-            lat_ms_sum += (time.perf_counter() - t0) * 1000.0
-
-            truth = set(case.files)
-            r5_sum += len(truth & set(pred_files[:5])) / len(truth)
-            r10_sum += len(truth & set(pred_files[:10])) / len(truth)
-            r20_sum += len(truth & set(pred_files[:20])) / len(truth)
-            # Precision@K: standard definition (hits in top-K / K), complements recall
-            # to expose the precision/recall trade-off of each mode.
-            p5_sum += len(truth & set(pred_files[:5])) / 5
-            p10_sum += len(truth & set(pred_files[:10])) / 10
-            if truth & set(pred_files[:10]):
-                any10_sum += 1
-
-            rr = 0.0
-            for idx, fp in enumerate(pred_files, start=1):
-                if fp in truth:
-                    rr = 1.0 / idx
-                    break
-            mrr_sum += rr
-
-        n = len(cases)
-        summary[mode] = {
-            "recall_at_5": round(r5_sum / n, 4),
-            "recall_at_10": round(r10_sum / n, 4),
-            "recall_at_20": round(r20_sum / n, 4),
-            "precision_at_5": round(p5_sum / n, 4),
-            "precision_at_10": round(p10_sum / n, 4),
-            "any_hit_at_10": round(any10_sum / n, 4),
-            "mrr": round(mrr_sum / n, 4),
-            "avg_ms": round(lat_ms_sum / n, 2),
-        }
+    nl_summary: dict[str, dict] = {}
+    nl_count = 0
+    if queries_file is not None:
+        queries = load_nl_queries(queries_file)
+        if not queries:
+            raise RuntimeError("No usable natural-language queries found for benchmark.")
+        nl_count = len(queries)
+        nl_items = [_BenchItem(q.query, set(q.files)) for q in queries]
+        for mode in modes:
+            nl_summary[mode] = _evaluate_mode(retriever, mode, nl_items)
 
     conn.close()
 
@@ -251,6 +376,8 @@ def run_benchmark(settings: Settings, limit: int = 40) -> dict:
         ],
         "modes": summary,
     }
+    if queries_file is not None:
+        result["nl_queries"] = {"count": nl_count, "modes": nl_summary}
     out_path = settings.project_root / "data" / "benchmark_results.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(result, indent=2, ensure_ascii=False))

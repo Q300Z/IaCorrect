@@ -18,11 +18,16 @@ correctif fallback `git grep -F` `returncode not in (0, 1)` — git grep sort
 `tests/test_cli_json_exports.py` (5 tests), `CHANGELOG.md` +
 `ARCHITECTURE.md` créés. Gates verts : ruff OK, mypy **0 erreur/52
 fichiers**, **559/559 tests OK (skipped=1)**, `check_integrations.sh` vert.
-**9 commits non poussés** (`1931464`, `54be725`, `6a67670`, `73e7dcc` backfill
+**10 commits non poussés** (`1931464`, `54be725`, `6a67670`, `73e7dcc` backfill
 D, `8cd7920` Lot F, `4d311b6` backfill F, `810d78b` Lot G, `3c4bb31` backfill
-G, `db3d035` docs critique algorithmes — origin/main = `a3fad0d`) — **push
-uniquement sur demande explicite**. Hash du commit Lot G backfillé dans ce
-fichier (commit docs autonome, précédé par `810d78b`).
+G, `db3d035` docs critique algorithmes, `ae8c5e5` Lot H planifié —
+origin/main = `a3fad0d`) — **push uniquement sur demande explicite**. Hash du
+commit Lot G backfillé dans ce fichier (commit docs autonome, précédé par
+`810d78b`).
+
+**Lot H0 (benchmark en gate de non-régression) FAIT** : voir entrée 11 sous
+« Prochaines étapes » (harness + `--queries` + fixture déterministe +
+baseline de planchers + script gate + job CI + 12 tests ; 657/657 tests).
 
 **Lot F (documentation externe) — F1/F2/F3/F4 FAITS, commit signé `8cd7920`** :
 - **F1 frontmatter** : `src/iacorrect/frontmatter.py` (parseur YAML minimal,
@@ -473,8 +478,24 @@ si pertinent.
     d'embedding en config seule ; H4 LTR auto-labelé ; H5 quantification
     conditionnelle) + tableau des refus P4 + ordre d'attaque H0→H1→H2→H3/H4/H5
     + renvoi croisé depuis `docs/ANALYSE_ALGORITHMES.md` § 4. Aucun code
-    implémenté — plan sur papier pour persistance. Hash à backfiller au
-    commit suivant.
+    implémenté — plan sur papier pour persistance. Commit signé `ae8c5e5`
+    (backfillé ici).
+  11. **H0 — benchmark en gate de non-régression (FAIT)** : harness étendu
+    (`NlQuery` + `load_nl_queries` + `baseline_violations` +
+    `GATE_FLOOR_METRICS`, évaluation factorisée `_evaluate_mode`, section
+    optionnelle `nl_queries`) ; CLI `benchmark --queries FILE` (défaut
+    absent, zéro rupture) ; `scripts/make_benchmark_fixture.py` (dépôt Git
+    synthétique déterministe, 26 commits « payments », `gpgsign=false`
+    forcé sinon la signature GPG de la machine hôte casse le
+    déterminisme) ; `scripts/check_benchmark.sh` (fixture → index →
+    benchmark `--limit 25` → comparaison aux planchers) ;
+    `tests/baseline_benchmark.json` (planchers = mesuré − 0,05 clampé ≥ 0,
+    généré depuis un run réel) ; job CI `benchmark-gate` avec cache
+    `~/.cache/iacorrect` ; `tests/test_benchmark_gate.py` (12 tests).
+    Mesures fixture : r@10 = 0.87–1.0 selon mode, mrr = 0.83–0.92 (cas
+    commit) ; 1.0/0.96–1.0 (requêtes naturelles). Gates : 657/657 tests,
+    ruff/mypy/check_integrations/check_benchmark verts. Hash à backfiller
+    au commit suivant.
 
 **ROADMAP réécrite (2026-12-19)** : `docs/ROADMAP.md` ne dit plus « rien n'est
 commité » ; tableau des lots A–F (A–E ✅, F ⏳), détails E1-E6/F1-F5
