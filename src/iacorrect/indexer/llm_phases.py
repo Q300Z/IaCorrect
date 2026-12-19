@@ -27,18 +27,57 @@ def _ix():
 
 logger = logging.getLogger(__name__)
 
+#: Lot H1 — version du contexte structurel préfixé aux textes embedés.
+#: Tout changement de sortie de :func:`_build_symbol_embed_text` DOIT bump
+#: cette constante : les index dont la clé méta ``embed_context_version``
+#: porte une version antérieure (ou absente — version 1 implicite) voient
+#: tous leurs vecteurs de symboles re-embedés au run suivant, résumés et
+#: vecteurs de fichier préservés (voir ``pipeline._finalize_index``).
+#: Ne pas confondre avec ``OUTPUT_VERSIONS`` : la sortie d'extraction, elle,
+#: ne change pas — seul le texte envoyé à l'embedder change.
+EMBED_CONTEXT_VERSION = 2
+
+#: Version implicitement portée par les index antérieurs à la clé méta
+#: ``embed_context_version`` (textes sans contexte structurel).
+_LEGACY_EMBED_CONTEXT_VERSION = "1"
+
+#: Plafond global en caractères du texte embedé : le contexte structurel
+#: préfixe le texte (il survit toujours à la troncature) et la fenêtre de
+#: l'embedder est bornée (~512 tokens).
+_EMBED_TEXT_MAX_CHARS = 2000
+
+
 def _build_symbol_embed_text(ext: FileExtraction, sym: ExtractedSymbol) -> str:
-    """Compact header so Javadoc and code body fit cleanly inside embedding window."""
-    file_name = Path(ext.path).name
+    """Compact header with structural context so Javadoc and code body fit.
+
+    Lot H1 (*Contextual Retrieval* sans LLM) : le texte embedé est préfixé
+    par le contexte structurel du symbole — chemin relatif **complet**,
+    hiérarchie (``package_name``) et ``title``/``description`` du
+    frontmatter pour les chunks doc — afin que des symboles homonymes
+    (deux ``Parser.java`` dans des répertoires distincts) deviennent
+    distinguables. Le préfixe vient en premier : il survit toujours à la
+    troncature globale ``_EMBED_TEXT_MAX_CHARS``.
+    """
+    header = [ext.path]
+    if ext.package_name:
+        header.append(ext.package_name)
     qual = f"{sym.parent_name}.{sym.name}".strip(".")
-    parts = [f"{file_name} | {qual} ({sym.symbol_type})"]
+    header.append(f"{qual} ({sym.symbol_type})")
+    parts = [" | ".join(header)]
+    front = ext.frontmatter or {}
+    fm_title = str(front.get("title") or "").strip()
+    if fm_title:
+        parts.append(f"Title: {fm_title[:200]}")
+    fm_desc = str(front.get("description") or "").strip()
+    if fm_desc:
+        parts.append(f"Description: {fm_desc[:300]}")
     if sym.signature:
         parts.append(sym.signature[:260])
     if sym.doc:
         parts.append(f"Doc: {sym.doc[:400]}")
     if sym.body_preview:
         parts.append(sym.body_preview[:1400])
-    return "\n".join(parts)
+    return "\n".join(parts)[:_EMBED_TEXT_MAX_CHARS]
 
 
 def _build_summary_embed_text(

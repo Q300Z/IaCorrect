@@ -22,7 +22,13 @@ from iacorrect.protocols import EmbedderProtocol, LLMClientProtocol
 from iacorrect.vcs import VcsBackend, detect_vcs
 
 from .errors import EmbeddingModelMismatchError
-from .llm_phases import _build_symbol_embed_text, _generate_class_summaries, _sync_commit_messages
+from .llm_phases import (
+    _LEGACY_EMBED_CONTEXT_VERSION,
+    EMBED_CONTEXT_VERSION,
+    _build_symbol_embed_text,
+    _generate_class_summaries,
+    _sync_commit_messages,
+)
 from .rebuild import (
     _cleanup_stale_rebuilds,
     _discard_rebuild,
@@ -206,14 +212,49 @@ def _run_index_pipeline(
         settings, vcs, head_rev, full, emb_dim, force_reembed
     )
 
+    # Lot H1 : détection du re-embed global. L'index porte une clé méta
+    # ``embed_context_version`` ; absente sur les index hérités (texte embedé
+    # sans contexte structurel = version "1" implicite). Tant que la version
+    # stockée est antérieure, TOUS les vecteurs de symboles sont re-embedés
+    # (one-shot) au prochain run incrémental — un index neuf (``full``) ou
+    # sans historique n'a rien à re-embeder.
+    stored_ctx_row = conn.execute(
+        "SELECT value FROM meta WHERE key = ?", (EMBED_CONTEXT_META_KEY,)
+    ).fetchone()
+    stored_ctx_version = (
+        stored_ctx_row["value"] if stored_ctx_row else _LEGACY_EMBED_CONTEXT_VERSION
+    )
+    reembed_all = (
+        not full
+        and last_rev is not None
+        and stored_ctx_version != str(EMBED_CONTEXT_VERSION)
+    )
+
     candidate_paths, deleted_paths, current_dirty, fingerprint = _compute_change_set(
         conn, settings, vcs, last_rev, head_rev, prev_dirty
     )
 
     actually_deleted = _purge_deleted_and_stale(conn, settings, deleted_paths)
 
+    if reembed_all:
+        # Le court-circuit du fingerprint (E2) peut avoir vidé les candidats :
+        # toutes les lignes encore en base sont des candidats au re-embed,
+        # indépendamment du jeu de modifications.
+        candidate_paths.update(r["path"] for r in conn.execute("SELECT path FROM files"))
+        logger.info(
+            "Embed context v%s -> v%s : re-embed global des vecteurs de symboles (one-shot).",
+            stored_ctx_version,
+            EMBED_CONTEXT_VERSION,
+        )
+
     batch = _ix()._index_candidate_batches(
-        conn, settings, active_embedder, sorted(candidate_paths), full, memory_guard
+        conn,
+        settings,
+        active_embedder,
+        sorted(candidate_paths),
+        full,
+        memory_guard,
+        reembed_all=reembed_all,
     )
 
     co_pairs = _finalize_index(
@@ -263,6 +304,9 @@ def _run_index_pipeline(
         "deleted_files": actually_deleted,
         "embedded_symbols": batch.embedded_symbols,
         "reused_symbols": batch.reused_symbols,
+        # Lot H1 : True quand ce run re-embed tous les vecteurs de symboles
+        # parce que l'index portait une version de contexte embedé antérieure.
+        "embed_context_reembedded": reembed_all,
         "cochange_pairs_updated": co_pairs,
         "commits_stored": commits_stored,
         "commit_vectors_embedded": commit_vectors,
@@ -374,6 +418,16 @@ def _open_index_db(
 #: for (head_rev, dirty working-tree set, extractor versions) so a later
 #: ``iacorrect index`` can skip the stale_rows scan and dirty re-verification.
 FINGERPRINT_META_KEY = "reindex_fingerprint"
+
+#: Lot H1 — meta key portant la version du contexte structurel embedé avec
+#: laquelle l'index a été construit. Absente sur les index hérités (version
+#: "1" implicite, texte sans préfixe de chemin/hiérarchie) ; toute valeur
+#: antérieure à ``EMBED_CONTEXT_VERSION`` déclenche un re-embed one-shot de
+#: tous les vecteurs de symboles au run incrémental suivant. Écrit par
+#: ``_finalize_index`` de façon inconditionnelle (même patron que le
+#: fingerprint). Ne pas confondre avec les versions d'extraction
+#: (``expected_version_for``) : la sortie d'extraction, elle, est inchangée.
+EMBED_CONTEXT_META_KEY = "embed_context_version"
 
 
 def _version_fingerprint() -> str:
@@ -621,8 +675,17 @@ def _index_candidate_batches(
     sorted_candidates: list[str],
     full: bool,
     memory_guard: MemoryGuard | None,
+    reembed_all: bool = False,
 ) -> _BatchStats:
-    """Stream extraction, embedding, and SQLite writes in bounded file batches."""
+    """Stream extraction, embedding, and SQLite writes in bounded file batches.
+
+    ``reembed_all`` (Lot H1) : contourne le skip par hash de contenu et le
+    cache de vecteurs de symboles — chaque candidat est re-extrait et tous
+    ses symboles sont re-embedés avec le contexte embedé courant. Les
+    résumés de fichiers et leurs vecteurs ``file_summary`` restent préservés
+    quand le contenu est inchangé (``preserved_meta``), comme pour un bump
+    ``extractor_version`` : pas de régénération LLM inutile.
+    """
     batch_files = max(1, settings.index_batch_files)
     embed_bs = max(1, settings.embed_batch_size)
     total_upserted = 0
@@ -668,6 +731,7 @@ def _index_candidate_batches(
                 and existing["content_hash"] == ext.content_hash
                 and existing["extractor_version"] == expected_version_for(existing["language"])
                 and not full
+                and not reembed_all
             ):
                 continue
 
@@ -687,16 +751,19 @@ def _index_candidate_batches(
                 )
 
             cached: dict[str, bytes] = {}
-            for vr in conn.execute(
-                """
-                SELECT m.content_hash, v.embedding
-                FROM vec_item_map m
-                JOIN vec_symbols v ON v.item_id = m.item_id
-                WHERE m.file_path = ? AND m.item_type = 'symbol'
-                """,
-                (rel_path,),
-            ):
-                cached[vr["content_hash"]] = vr["embedding"]
+            if not reembed_all:
+                # Lot H1 : pas de réutilisation des vecteurs existants — le
+                # texte embedé porte désormais le contexte structurel.
+                for vr in conn.execute(
+                    """
+                    SELECT m.content_hash, v.embedding
+                    FROM vec_item_map m
+                    JOIN vec_symbols v ON v.item_id = m.item_id
+                    WHERE m.file_path = ? AND m.item_type = 'symbol'
+                    """,
+                    (rel_path,),
+                ):
+                    cached[vr["content_hash"]] = vr["embedding"]
             cached_vecs_by_file[rel_path] = cached
             extractions.append(ext)
         t_extract_s += time.perf_counter() - t0
@@ -1039,6 +1106,20 @@ def _finalize_index(
                 """,
                 (FINGERPRINT_META_KEY, reindex_fingerprint),
             )
+
+    # Lot H1 : même patron que le fingerprint — écriture inconditionnelle et
+    # après le travail, pour qu'un run interrompu ne marque jamais un index
+    # hérité comme « à jour » côté contexte embedé. Un index hérité (clé
+    # absente) re-embed ses vecteurs de symboles au run suivant ; celui-ci
+    # enregistre alors la version courante (migration one-shot).
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO meta(key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (EMBED_CONTEXT_META_KEY, str(EMBED_CONTEXT_VERSION)),
+        )
     return co_pairs
 
 

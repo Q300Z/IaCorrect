@@ -10,6 +10,39 @@ le hash du commit correspondant.
 
 ## [Non publié]
 
+### Lot H1 — Contextualisation structurelle des textes embedés (`À BACKFILLER`)
+
+**Ajouté**
+
+- **Contexte structurel dans le texte embedé** (`indexer/llm_phases.py`) :
+  `_build_symbol_embed_text` préfixe chaque symbole par son chemin relatif
+  **complet** (`ext.path`), son `package_name` et — pour les chunks
+  `doc_section` — le `title`/`description` du frontmatter YAML (lot F1).
+  Deux `Parser.java` homonymes dans des répertoires distincts deviennent
+  distinguishables pour la recherche vectorielle. Cap global de 2 000
+  caractères : le préfixe vient en premier et survit à la troncature.
+- **Migration one-shot** (`indexer/pipeline.py`) : nouvelle constante
+  `EMBED_CONTEXT_VERSION = 2` + clé méta `embed_context_version` (écrite par
+  `_finalize_index`, absente sur les index hérités = version « 1 » implicite).
+  Un index dont la version stockée est antérieure re-embed **tous** ses
+  vecteurs de symboles au prochain run incrémental — y compris quand le
+  fingerprint E2 « à jour » vide les candidats. Les résumés de fichiers
+  et leurs vecteurs `file_summary` sont préservés (pas de régénération LLM),
+  le canal FTS5/BM25 et `OUTPUT_VERSIONS` sont inchangés. Le résultat
+  d'`index` expose `embed_context_reembedded` (le CLI JSON l'annonce).
+
+**⚠️ Coût unique** : après mise à jour, le premier `iacorrect index`
+incrémental re-vectorise **tous** les symboles de l'index (y compris les
+corpus `[docs]` via `index_corpus`). Runs suivants : aucun surcoût.
+
+**Mesures** : harness H0 (`scripts/check_benchmark.sh`) avant/après — dans
+les plages de la baseline (r@10 0,87–1,0 / mrr 0,87–0,92 cas commit ; 1,0 /
+0,96–1,0 requêtes naturelles), aucune violation de plancher.
+
+**Tests** : `tests/test_embed_context.py` (9 : construction du texte —
+préfixes/ordre/plafond, migration depuis clé absente ou « 1 », survie au
+fingerprint E2, état stationnaire) — 666 au total.
+
 ### Lot H0 — Benchmark en gate de non-régression (`0d9db60`)
 
 **Ajouté**

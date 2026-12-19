@@ -2,7 +2,8 @@
 
 > Fichier de suivi des améliorations validées mais non implémentées.
 > État vérifié dans le code le 2026-12-19. Lots A–G commités et signés ;
-> **Lot H : H0 (gate benchmark) implémenté, H1–H5 planifiés et détaillés
+> **Lot H : H0 (gate benchmark) et H1 (contextualisation structurelle)
+> implémentés, H2–H5 planifiés et détaillés
 > ci-dessous** (source : `docs/ANALYSE_ALGORITHMES.md` +
 > `docs/research/ALGORITHMES_INDEXATION_RETRIEVAL.md`). Historique P1→P3-8/GPU-1/URL/TOML
 > commité (`dc434da`, `f084e6e`). Baseline origin/main = `a3fad0d` ; le reste
@@ -18,7 +19,7 @@
 | D | `--json` benchmark/compare + `CHANGELOG.md` + `ARCHITECTURE.md` | ✅ commité `6a67670` |
 | E | Défauts recherche/index + flags + `config init` complet (demande utilisateur 2026-12-19) | ✅ commité `1931464` |
 | F | Documentation externe : frontmatter, index de corpus, recherche multi-corpus (analyse utilisateur 2026-12-19) | ✅ commité `8cd7920` (F1–F4 ; F5 différé) — détails ci-dessous |
-| H | Programme algorithmique : contextualisation H1, reranker H2, gate H0, modèle H3, LTR H4, quantification H5 (détail complet ci-dessous, planifié 2026-12-19) | 🔶 **H0 ✅** (gate benchmark non-régression) — H1–H5 planifiés |
+| H | Programme algorithmique : contextualisation H1, reranker H2, gate H0, modèle H3, LTR H4, quantification H5 (détail complet ci-dessous, planifié 2026-12-19) | 🔶 **H0 ✅, H1 ✅** (gate benchmark + contextualisation structurelle) — H2–H5 planifiés |
 
 **Ordre d'attaque : E ✅ → C ✅ → D ✅ → F ✅ → H** (H0 = prerequis de H1/H2/H4 ;
 détail par étape dans « Lot H » ci-dessous).
@@ -239,12 +240,14 @@ silencieusement ignoré.
 > Source : [`docs/ANALYSE_ALGORITHMES.md`](ANALYSE_ALGORITHMES.md) (critique
 > consolidée, gaps vérifiés contre le code) + rapport de recherche sourcé
 > [`docs/research/ALGORITHMES_INDEXATION_RETRIEVAL.md`](research/ALGORITHMES_INDEXATION_RETRIEVAL.md).
-> **H0 est implémenté** (gate benchmark en CI) ; les étapes H1 à H5 restent
-> un **plan documenté** : chaque étape détaille l'algorithme, le pourquoi, le
-> comment et les garde-fous, pour persistance dans le temps. Aucun changement
-> de comportement par défaut (garde-fou permanent du dépôt) : tout est
-> derrière des flags/config désactivés par défaut, sauf le gate CI (H0) qui
-> est additif.
+> **H0 et H1 sont implémentés** (gate benchmark en CI ; contextualisation
+> structurelle des textes embedés + migration one-shot) ; les étapes H2 à H5
+> restent un **plan documenté** : chaque étape détaille l'algorithme, le
+> pourquoi, le comment et les garde-fous, pour persistance dans le temps.
+> Aucun changement de comportement par défaut (garde-fou permanent du dépôt) :
+> tout est derrière des flags/config désactivés par défaut, sauf le gate CI
+> (H0) qui est additif — H1 modifie le texte embedé (mieux : disambiguïté
+> chemin/package) avec re-embed one-shot annoncé.
 >
 > **Ordre d'attaque : H0 → H1 → H2 → puis H3/H4/H5 conditionnels.**
 > H0 (harness en gate) est le prérequis de tout le reste : sans lui, chaque
@@ -349,7 +352,16 @@ silencieusement ignoré.
 - **Risques** : quasi nuls (texte plus long dans la fenêtre d'embedding →
   tronquer proprement si dépassement ; les textes actuels sont déjà bornés
   ~2 000 car.).
-- **Statut** : planifié — première implémentation du lot.
+- **Statut** : ✅ fait (2026-12-19) — `_build_symbol_embed_text` préfixe
+  chemin complet + `package_name` + `title`/`description` du frontmatter,
+  cap global 2 000 car. ; `EMBED_CONTEXT_VERSION = 2` + clé méta
+  `embed_context_version` (absente = v1 héritée) → re-embed one-shot de tous
+  les vecteurs de symboles au run incrémental suivant (résumés et vecteurs
+  `file_summary` préservés, canal FTS inchangé, `OUTPUT_VERSIONS` intouchés) ;
+  annonce `embed_context_reembedded` dans le résultat JSON. Mesures harness
+  H0 avant/après : dans les plages de la baseline (r@10 0,87–1,0 /
+  mrr 0,87–0,92 cas commit ; 1,0 / 0,96–1,0 requêtes naturelles), gate de
+  non-régression verte. Tests : `tests/test_embed_context.py` (9).
 
 ### H2 — Reranker cross-encoder ONNX sur top-N (P1.2)
 

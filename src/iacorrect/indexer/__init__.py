@@ -26,6 +26,7 @@ from iacorrect.llm import LLMClient
 from . import errors, llm_phases, pipeline, rebuild, scan
 from .errors import EmbeddingModelMismatchError
 from .llm_phases import (
+    EMBED_CONTEXT_VERSION,
     _build_summary_embed_text,
     _build_symbol_embed_text,
     _commit_message_material,
@@ -76,6 +77,7 @@ from .scan import (
 )
 
 __all__ = [
+    "EMBED_CONTEXT_VERSION",
     "_SVN_IGNORE_CACHE",
     "EmbeddingModelMismatchError",
     "LLMClient",
