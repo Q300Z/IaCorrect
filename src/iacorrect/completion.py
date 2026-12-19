@@ -61,7 +61,8 @@ _iacorrect() {
     case "$cmd" in
         index) opts="$opts --full --summarize --max-summaries --summary-url --summary-model"
                opts="$opts --workers --max-cochange-files -y --yes" ;;
-        search) opts="$opts --mode --top --include-tests --all-roles --json --explain" ;;
+        search) opts="$opts --mode --top --include-tests --include-docs --all-roles"
+               opts="$opts --scope --min-sim --reindex --no-reindex --json --explain" ;;
         query) opts="$opts --sql --json --max-rows" ;;
         analyze) opts="$opts --top --max-tool-turns" ;;
         benchmark) opts="$opts --limit" ;;

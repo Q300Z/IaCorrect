@@ -12,6 +12,25 @@ from iacorrect.embeddings import pack_vector
 from iacorrect.protocols import EmbedderProtocol
 
 
+def resolve_allowed_roles(
+    include_tests: bool, include_docs: bool, roles: tuple[str, ...] | None
+) -> tuple[str, ...]:
+    """Résout le jeu de rôles ``file_role`` autorisé pour une recherche.
+
+    Défaut : ``code`` seul. ``--include-tests`` ajoute ``test``, ``--include-docs``
+    ajoute ``doc`` (``--all-roles`` pose les deux). Un tuple ``roles`` explicite
+    court-circuite le calcul (appelants internes : analyzer, benchmark, tests).
+    """
+    if roles is not None:
+        return roles
+    allowed = ["code"]
+    if include_tests:
+        allowed.append("test")
+    if include_docs:
+        allowed.append("doc")
+    return tuple(allowed)
+
+
 @dataclass
 class RetrievalHit:
     file_path: str
@@ -108,10 +127,10 @@ class HybridRetriever:
         self._simple_to_files = simple_map
         self._pkg_to_files = pkg_map
 
-    def _allowed_roles(self, include_tests: bool, roles: tuple[str, ...] | None) -> tuple[str, ...]:
-        if roles is not None:
-            return roles
-        return ("code", "test", "doc", "config") if include_tests else ("code",)
+    def _allowed_roles(
+        self, include_tests: bool, include_docs: bool, roles: tuple[str, ...] | None
+    ) -> tuple[str, ...]:
+        return resolve_allowed_roles(include_tests, include_docs, roles)
 
     def _cochange_degree(self, file_path: str) -> int:
         if file_path not in self._cochange_deg_cache:
@@ -592,6 +611,7 @@ class HybridRetriever:
         mode: str = "hybrid_graph",
         top_k: int = 20,
         include_tests: bool = False,
+        include_docs: bool = False,
         roles: tuple[str, ...] | None = None,
         likely_paths: list[str] | None = None,
         cochange_override: dict[str, list[tuple[str, int]]] | None = None,
@@ -611,7 +631,7 @@ class HybridRetriever:
         (leave-one-out for the benchmark: the case's own commit message would
         trivially self-match the query).
         """
-        active_roles = self._allowed_roles(include_tests, roles)
+        active_roles = self._allowed_roles(include_tests, include_docs, roles)
         sem_q = semantic_query or lexical_query
         scores: dict[str, float] = {}
         sources: dict[str, set[str]] = {}
@@ -753,6 +773,7 @@ class HybridRetriever:
         semantic_query: str | None = None,
         top_k: int = 12,
         include_tests: bool = False,
+        include_docs: bool = False,
         roles: tuple[str, ...] | None = None,
         likely_paths: list[str] | None = None,
         max_per_file: int = 3,
@@ -768,7 +789,7 @@ class HybridRetriever:
         global fallback when fewer than ``scope_min_results`` symbols match (see
         ``search_files``).
         """
-        active_roles = self._allowed_roles(include_tests, roles)
+        active_roles = self._allowed_roles(include_tests, include_docs, roles)
         sem_q = semantic_query or lexical_query
         rrf_k = 60.0
         scores: dict[int, float] = {}

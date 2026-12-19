@@ -125,6 +125,30 @@ class TestConfigInit(_ConfigTestBase):
         self.assertTrue((other / "iacorrect.toml").is_file())
         self.assertFalse((self.repo / "iacorrect.toml").exists())
 
+    def test_init_template_e5_explicit_defaults_all_sections(self) -> None:
+        """Lot E5 : le modèle écrit TOUTES les valeurs par défaut explicitement,
+        avec [memory] et [docs] (commentée, lot F)."""
+        code, _out, err = _run_cli(["config", "init"])
+        self.assertEqual(code, 0, err)
+        raw = (self.repo / "iacorrect.toml").read_text(encoding="utf-8")
+        data = tomllib.loads(raw)
+        # Note d'en-tête : retirer une clé pour suivre les défauts futurs.
+        self.assertIn("retirez une clé", raw)
+        # Sections complètes — [memory] présente, [docs] uniquement commentée.
+        for section in ("llm", "embeddings", "storage", "memory", "index", "search", "analyze", "query"):
+            self.assertIn(section, data)
+        self.assertNotIn("docs", data, "[docs] doit rester commentée (lot F)")
+        self.assertIn("# [docs]", raw)
+        # [search] : défauts Lot E explicites (code seul, pas de réindex).
+        self.assertFalse(data["search"]["include_tests"])
+        self.assertFalse(data["search"]["include_docs"])
+        self.assertTrue(data["search"]["no_reindex"])
+        # [memory] : clés anti-OOM explicites.
+        for key in ("max_ram_percent", "min_free_ram_mb", "embed_batch_size", "index_batch_files"):
+            self.assertIn(key, data["memory"])
+        # Le projet est bien déclaré avec son path.
+        self.assertIn("repo", data["projects"])
+
 
 # ------------------------------------------------------------------ validate
 

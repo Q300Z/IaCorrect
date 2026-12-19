@@ -231,7 +231,10 @@ class Settings:
     search_scope: str | None = None
     search_min_sim: float | None = None
     search_include_tests: bool = False
-    search_no_reindex: bool = False
+    search_include_docs: bool = False
+    #: Défaut : la recherche ne réindexe PAS (E1) — ``--reindex`` force une
+    #: ponctuelle ; ``[search].no_reindex = false`` rétablit l'auto-réindexation.
+    search_no_reindex: bool = True
     analyze_top: int = 12
     analyze_max_tool_turns: int = 3
     query_max_rows: int = 100
@@ -325,6 +328,7 @@ class Settings:
                 search_scope=ws.search_scope,
                 search_min_sim=ws.search_min_sim,
                 search_include_tests=ws.search_include_tests,
+                search_include_docs=ws.search_include_docs,
                 search_no_reindex=ws.search_no_reindex,
                 analyze_top=ws.analyze_top,
                 analyze_max_tool_turns=ws.analyze_max_tool_turns,
@@ -402,7 +406,8 @@ class WorkspaceConfig:
     search_scope: str | None = None
     search_min_sim: float | None = None
     search_include_tests: bool = False
-    search_no_reindex: bool = False
+    search_include_docs: bool = False
+    search_no_reindex: bool = True
     analyze_top: int = 12
     analyze_max_tool_turns: int = 3
     query_max_rows: int = 100
@@ -554,7 +559,8 @@ class WorkspaceConfig:
         search_scope = str(raw_scope).strip() or None if raw_scope is not None else None
         search_min_sim = _toml_float("[search]", search_sec, "min_sim", None, 0.0, 1.0)
         search_include_tests = _toml_bool("[search]", search_sec, "include_tests", False)
-        search_no_reindex = _toml_bool("[search]", search_sec, "no_reindex", False)
+        search_include_docs = _toml_bool("[search]", search_sec, "include_docs", False)
+        search_no_reindex = _toml_bool("[search]", search_sec, "no_reindex", True)
 
         analyze_sec = data.get("analyze") or {}
         analyze_top = _toml_int("[analyze]", analyze_sec, "top", 12, 1, 200)
@@ -637,6 +643,7 @@ class WorkspaceConfig:
             search_scope=search_scope,
             search_min_sim=search_min_sim,
             search_include_tests=search_include_tests,
+            search_include_docs=search_include_docs,
             search_no_reindex=search_no_reindex,
             analyze_top=analyze_top,
             analyze_max_tool_turns=analyze_max_tool_turns,
@@ -718,6 +725,7 @@ class WorkspaceConfig:
             search_scope=self.search_scope,
             search_min_sim=self.search_min_sim,
             search_include_tests=self.search_include_tests,
+            search_include_docs=self.search_include_docs,
             search_no_reindex=self.search_no_reindex,
             analyze_top=self.analyze_top,
             analyze_max_tool_turns=self.analyze_max_tool_turns,

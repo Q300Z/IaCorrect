@@ -289,6 +289,11 @@ def _cmd_config_show(args: argparse.Namespace, ws: WorkspaceConfig | None) -> No
             origin(None, search_sec.get("include_tests") is not None, ()),
         ),
         (
+            "Réglages — search : inclure la documentation",
+            "activé" if s.search_include_docs else "désactivé",
+            origin(None, search_sec.get("include_docs") is not None, ()),
+        ),
+        (
             "Réglages — search : pas de ré-indexation",
             "activé" if s.search_no_reindex else "désactivé",
             origin(None, search_sec.get("no_reindex") is not None, ()),
@@ -379,15 +384,20 @@ _INIT_TOML_TEMPLATE = """\
 # Documentation : docs/CONFIGURATION.md.
 # Priorité de résolution : CLI > ce fichier > variables d'environnement
 # IACORRECT_* > défauts.
+# Toutes les valeurs par défaut sont écrites explicitement : retirez une clé
+# (ou commentez-la) pour suivre les défauts des versions futures.
 
 [llm]
-# base_url = "http://localhost:11434/v1"   # Ollama ou serveur OpenAI-compatible
-# model = "qwen4:32b"
+base_url = "http://localhost:11434/v1"   # serveur OpenAI-compatible (Ollama par défaut)
+model = "qwen4:32b"                      # modèle d'inférence principal
+summary_model = "qwen2.5-coder:7b"       # modèle dédié aux résumés métier
+summary_workers = 4                      # parallélisme des résumés
+# summary_base_url = "http://localhost:11434/v1"  # serveur résumé (défaut : base_url)
 
 [embeddings]
-# base_url = "http://localhost:8090/v1"    # serveur d'embeddings GPU (auto-détecté sinon)
-# base_url = "same"                        # réutilise le serveur [llm] s'il expose /v1/embeddings
-# model = "jinaai/jina-embeddings-v2-base-code"
+model = "jinaai/jina-embeddings-v2-base-code"  # modèle d'embeddings code
+# base_url = "http://localhost:8090/v1"  # serveur d'embeddings GPU (auto-détecté sinon)
+# base_url = "same"                      # réutilise le serveur [llm] s'il expose /v1/embeddings
 
 # Profils d'inférence nommés, sélectionnables via --profile <nom> :
 # [profiles.gpu]
@@ -397,38 +407,53 @@ _INIT_TOML_TEMPLATE = """\
 # summary_url = "http://localhost:11434/v1"
 
 [storage]
-# data_dir = "./data"
+data_dir = "./data"                      # base des index SQLite (.iacorrect/ à la racine
+                                         # du projet si non redéfini)
+# cache_dir = "~/.cache/iacorrect"        # cache temporaire (défaut : cache système)
 
-# Réglages persistants par sous-commande (priorité : CLI > ce fichier > défaut).
-# Chaque drapeau CLI de réglage a ici son équivalent toml ; les drapeaux
-# purement opérationnels (--full, --force-reembed, --json) restent CLI-only.
+[memory]
+max_ram_percent = 70.0                   # part de RAM visée par les batchs (0..100)
+min_free_ram_mb = 1024                   # RAM libre minimale avant de ralentir
+embed_batch_size = 16                    # fichiers par batch d'embedding
+index_batch_files = 100                  # fichiers par batch d'indexation
+# max_ram_mb = 4096                      # plafond absolu (prioritaire sur le %)
 
 [index]
-# summarize = false                 # résumés métier automatiques (défaut : false)
-# max_summaries = 60                # borne des résumés par indexation
-# generate_commit_messages = false  # brouillage des messages de commit vides
-# max_commit_messages = 100         # borne des brouillages par indexation
-# assume_yes = false                # masque la confirmation Ollama parallèle (-y)
-# max_cochange_files = 15           # ignore les commits touchant plus de N fichiers
+summarize = false                        # résumés métier automatiques
+max_summaries = 60                       # borne des résumés par indexation
+generate_commit_messages = false         # brouillage des messages de commit vides
+max_commit_messages = 100                # borne des brouillages par indexation
+assume_yes = false                       # masque la confirmation Ollama parallèle (-y)
+max_cochange_files = 15                  # ignore les commits touchant plus de N fichiers
+# exclude_dirs = ["vendor", "build"]     # dossiers exclus en plus des défauts
+# exclude_patterns = ["*.min.js"]        # motifs glob exclus
 
 [search]
-# mode = "hybrid_graph"             # fts | vector | hybrid_rrf | hybrid_graph | intent
-# top = 10                          # nombre de résultats
-# scope = "src/main/java"           # préfixes de dossiers (séparés par virgules)
-# min_sim = 0.45                    # seuil de similarité vectorielle minimal (0..1)
-# include_tests = false             # inclure tests/docs/config
-# no_reindex = false                # ne pas ré-indexer avant la recherche
+mode = "hybrid_graph"                    # fts | vector | hybrid_rrf | hybrid_graph | intent
+top = 10                                 # nombre de résultats
+include_tests = false                    # inclure les tests (rôle « test »)
+include_docs = false                     # inclure la documentation (rôle « doc »)
+no_reindex = true                        # la recherche ne réindexe pas (--reindex force)
+# scope = "src/main/java"                # préfixes de dossiers (séparés par virgules)
+# min_sim = 0.45                         # seuil de similarité vectorielle minimal (0..1)
 
 [analyze]
-# top = 12                          # fichiers de contexte
-# max_tool_turns = 3                # tours d'outils indexés (Pass 2)
+top = 12                                 # fichiers de contexte
+max_tool_turns = 3                       # tours d'outils indexés (Pass 2)
 
 [query]
-# max_rows = 100                    # lignes max affichées (0 = illimité)
+max_rows = 100                           # lignes max affichées (0 = illimité)
+
+# [docs]                                 # (lot F) documentation externe :
+# enabled = false                        # corpus Markdown additionnel, lecture seule
+# paths = ["~/docs"]                     # répertoires de guides à fusionner (RRF)
 
 [projects.{name}]
-vcs = "auto"
-path = "."
+vcs = "auto"                             # auto | git | svn | none
+path = "."                               # racine du projet indexé
+# db_path = "./data/{name}.db"           # index SQLite (défaut : <data_dir>/{name}.db)
+# depends_on = []                        # projets dépendants (résolution graphe)
+# description = ""                       # description libre du projet
 """
 
 
@@ -503,7 +528,8 @@ def _cmd_config_validate(args: argparse.Namespace, ws: WorkspaceConfig | None) -
             "assume_yes",
             "max_cochange_files",
         },
-        "search": {"mode", "top", "scope", "min_sim", "include_tests", "no_reindex"},
+        "search": {"mode", "top", "scope", "min_sim", "include_tests", "include_docs",
+                   "no_reindex"},
         "analyze": {"top", "max_tool_turns"},
         "query": {"max_rows"},
     }

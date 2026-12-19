@@ -17,7 +17,32 @@ from iacorrect.config import Settings
 from iacorrect.db import connect, init_schema, split_identifier_tokens
 from iacorrect.embeddings import pack_vector
 from iacorrect.fs_tools import read_source_slice
-from iacorrect.retriever import HybridRetriever
+from iacorrect.retriever import HybridRetriever, resolve_allowed_roles
+
+
+class TestResolveAllowedRoles(unittest.TestCase):
+    """Lot E : résolution du jeu de rôles de recherche — code seul par défaut."""
+
+    def test_default_is_code_only(self) -> None:
+        self.assertEqual(resolve_allowed_roles(False, False, None), ("code",))
+
+    def test_include_tests_adds_test_role(self) -> None:
+        self.assertEqual(resolve_allowed_roles(True, False, None), ("code", "test"))
+
+    def test_include_docs_adds_doc_role(self) -> None:
+        self.assertEqual(resolve_allowed_roles(False, True, None), ("code", "doc"))
+
+    def test_all_roles_adds_tests_and_docs(self) -> None:
+        self.assertEqual(resolve_allowed_roles(True, True, None), ("code", "test", "doc"))
+
+    def test_config_role_never_included(self) -> None:
+        """Lot E : l'ancien rôle « config » n'est plus inclus par --include-tests."""
+        for flags in ((False, False), (True, False), (False, True), (True, True)):
+            self.assertNotIn("config", resolve_allowed_roles(*flags, None))
+
+    def test_explicit_roles_short_circuit(self) -> None:
+        """Appelants internes (analyzer, benchmark) : le tuple explicite prime."""
+        self.assertEqual(resolve_allowed_roles(True, True, ("test",)), ("test",))
 
 
 class _FakeEmbedder:

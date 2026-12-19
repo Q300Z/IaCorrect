@@ -242,9 +242,19 @@ def build_parser(*, full_help: bool = False) -> argparse.ArgumentParser:
         help="Number of results (default: 10, toml : [search].top)",
     )
     p_search.add_argument(
-        "--include-tests", "--all-roles", action="store_true", default=None,
-        help="Inclure tests, docs et fichiers de configuration "
+        "--include-tests", action="store_true", default=None,
+        help="Inclure les fichiers de tests (rôle « test ») "
         "(default: false, toml : [search].include_tests)",
+    )
+    p_search.add_argument(
+        "--include-docs", action="store_true", default=None,
+        help="Inclure la documentation (rôle « doc » : .md, .txt, ...) "
+        "(default: false, toml : [search].include_docs)",
+    )
+    p_search.add_argument(
+        "--all-roles", action="store_true", default=None,
+        help="Équivalent de --include-tests --include-docs (tests + docs) "
+        "(default: false)",
     )
     p_search.add_argument(
         "--scope",
@@ -273,11 +283,20 @@ def build_parser(*, full_help: bool = False) -> argparse.ArgumentParser:
         help=_debug_help("Show matched symbol signature/details"),
     )
     p_search.add_argument(
+        "--reindex",
+        action="store_true",
+        default=None,
+        help="Force une ré-indexation ponctuelle avant la recherche "
+        "(annule le défaut « pas de ré-indexation », toml : [search].no_reindex) "
+        "(default: false)",
+    )
+    p_search.add_argument(
         "--no-reindex",
         action="store_true",
         default=None,
-        help="Ne pas ré-indexer avant la recherche (résultats potentiellement obsolètes acceptés) "
-        "(default: false, toml : [search].no_reindex)",
+        help="Ne pas ré-indexer avant la recherche (comportement par défaut actuel ; "
+        "conservé pour explicitude et compatibilité) "
+        "(default: true, toml : [search].no_reindex)",
     )
 
     p_analyze = sub.add_parser(

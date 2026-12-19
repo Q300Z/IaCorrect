@@ -62,6 +62,7 @@ top = 3
 scope = "src/main/java"
 min_sim = 0.45
 include_tests = true
+include_docs = true
 no_reindex = true
 
 [analyze]
@@ -103,7 +104,16 @@ class TestParserDefaults(_TuningTestBase):
         ):
             self.assertIsNone(getattr(idx, attr), f"index --{attr}")
         search = parser.parse_args(["search", "q"])
-        for attr in ("mode", "top", "include_tests", "no_reindex", "scope", "min_sim"):
+        for attr in (
+            "mode",
+            "top",
+            "include_tests",
+            "include_docs",
+            "all_roles",
+            "no_reindex",
+            "scope",
+            "min_sim",
+        ):
             self.assertIsNone(getattr(search, attr), f"search --{attr}")
         analyze = parser.parse_args(["analyze", "q"])
         self.assertIsNone(analyze.top)
@@ -124,14 +134,22 @@ class TestParserDefaults(_TuningTestBase):
         self.assertTrue(idx.generate_commit_messages)
         search = parser.parse_args(
             ["search", "q", "--mode", "fts", "--top", "3", "--no-reindex",
-             "--include-tests", "--min-sim", "0.5", "--scope", "src"]
+             "--include-tests", "--include-docs", "--min-sim", "0.5",
+             "--scope", "src"]
         )
         self.assertEqual(search.mode, "fts")
         self.assertEqual(search.top, 3)
         self.assertTrue(search.no_reindex)
         self.assertTrue(search.include_tests)
+        self.assertTrue(search.include_docs)
         self.assertEqual(search.min_sim, 0.5)
         self.assertEqual(search.scope, "src")
+        # Lot E : --all-roles ≡ --include-tests --include-docs ; --reindex
+        # force le refresh ponctuel (annule le défaut no-reindex).
+        all_roles = parser.parse_args(["search", "q", "--all-roles"])
+        self.assertTrue(all_roles.all_roles)
+        reindex = parser.parse_args(["search", "q", "--reindex"])
+        self.assertTrue(reindex.reindex)
 
 
 # ------------------------------------------------- parsing toml + propagation
@@ -152,6 +170,7 @@ class TestTomlParsing(_TuningTestBase):
         self.assertEqual(ws.search_scope, "src/main/java")
         self.assertEqual(ws.search_min_sim, 0.45)
         self.assertTrue(ws.search_include_tests)
+        self.assertTrue(ws.search_include_docs)
         self.assertTrue(ws.search_no_reindex)
         self.assertEqual(ws.analyze_top, 5)
         self.assertEqual(ws.analyze_max_tool_turns, 2)
@@ -275,6 +294,7 @@ class TestCliOverrides(_TuningTestBase):
             scope="test",
             min_sim=0.9,
             include_tests=False,
+            include_docs=False,
             no_reindex=False,
             max_tool_turns=10,
         )
@@ -291,8 +311,28 @@ class TestCliOverrides(_TuningTestBase):
         self.assertEqual(s.search_scope, "test")
         self.assertEqual(s.search_min_sim, 0.9)
         self.assertFalse(s.search_include_tests)
+        self.assertFalse(s.search_include_docs)
         self.assertFalse(s.search_no_reindex)
         self.assertEqual(s.analyze_max_tool_turns, 10)
+
+    def test_all_roles_flag_forces_both_roles(self) -> None:
+        """Lot E : --all-roles pose include_tests + include_docs, primant sur
+        des valeurs toml contraires."""
+        s = self._settings()
+        s.search_include_tests = False
+        s.search_include_docs = False
+        args = argparse.Namespace(all_roles=True)
+        _apply_search_overrides(s, args)
+        self.assertTrue(s.search_include_tests)
+        self.assertTrue(s.search_include_docs)
+
+    def test_reindex_flag_overrides_toml_and_no_reindex(self) -> None:
+        """Lot E : --reindex force le refresh ponctuel ; il prime sur
+        --no-reindex et sur le toml ([search].no_reindex = true)."""
+        s = self._settings()  # search_no_reindex=True (défaut/toml)
+        args = argparse.Namespace(no_reindex=True, reindex=True)
+        _apply_search_overrides(s, args)
+        self.assertFalse(s.search_no_reindex)
 
     def test_query_max_rows_override_inline(self) -> None:
         # Le handler query n'appelle pas _apply_cli_overrides (drapeaux

@@ -140,7 +140,7 @@ class TestPerLanguageIncrementalMigration(unittest.TestCase):
 
             conn = connect(settings.db_path)
             with mock.patch.dict(LANGUAGE_VERSIONS, {"java": EXTRACTOR_VERSION + 1}):
-                candidates, deleted, _dirty = _compute_change_set(
+                candidates, deleted, _dirty, _fp = _compute_change_set(
                     conn,
                     settings,
                     _FakeVcs(head="150", identity="svn:https://x|trunk"),
@@ -163,7 +163,7 @@ class TestPerLanguageIncrementalMigration(unittest.TestCase):
 
             conn = connect(settings.db_path)
             with mock.patch("iacorrect.extractors.EXTRACTOR_VERSION", EXTRACTOR_VERSION + 1):
-                candidates, deleted, _dirty = _compute_change_set(
+                candidates, deleted, _dirty, _fp = _compute_change_set(
                     conn,
                     settings,
                     _FakeVcs(head="150", identity="svn:https://x|trunk"),

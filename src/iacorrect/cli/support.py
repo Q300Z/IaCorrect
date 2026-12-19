@@ -399,7 +399,8 @@ def _ensure_default_toml(settings: Settings) -> Path | None:
         f"# scope = \"src/main/java\"\n"
         f"# min_sim = 0.45\n"
         f"# include_tests = false\n"
-        f"# no_reindex = false\n\n"
+        f"# include_docs = false\n"
+        f"# no_reindex = true\n\n"
         f"[analyze]\n"
         f"# top = 12\n"
         f"# max_tool_turns = 3\n\n"
@@ -503,8 +504,17 @@ def _apply_search_overrides(s: Settings, args: argparse.Namespace) -> Settings:
         s.search_min_sim = args.min_sim
     if getattr(args, "include_tests", None) is not None:
         s.search_include_tests = args.include_tests
+    if getattr(args, "include_docs", None) is not None:
+        s.search_include_docs = args.include_docs
+    if getattr(args, "all_roles", None):
+        # --all-roles ≡ --include-tests --include-docs (prime sur les deux).
+        s.search_include_tests = True
+        s.search_include_docs = True
     if getattr(args, "no_reindex", None) is not None:
         s.search_no_reindex = args.no_reindex
+    if getattr(args, "reindex", None):
+        # --reindex force une ponctuelle : prime sur --no-reindex et sur le toml.
+        s.search_no_reindex = False
     return s
 
 
@@ -589,12 +599,9 @@ def _is_low_relevance(hit: RetrievalHit, threshold: float) -> bool:
     return hit.vector_similarity is None or hit.vector_similarity < threshold
 
 
-# Query terms signalling the user is after tests / docs / config rather than code.
+# Query terms signalling the user is after tests / docs rather than code.
 _TEST_QUERY_TERMS = frozenset({"test", "tests", "testing", "junit", "spec", "specs"})
 _DOC_QUERY_TERMS = frozenset({"doc", "docs", "documentation", "readme", "guide", "manual", "wiki"})
-_CONFIG_QUERY_TERMS = frozenset(
-    {"config", "configuration", "settings", "properties", "param", "params"}
-)
 
 
 def _path_role_hint(path: str) -> str | None:
@@ -618,21 +625,30 @@ def _path_role_hint(path: str) -> str | None:
 
 
 def _maybe_hint_widen_roles(query: str, hits: list[RetrievalHit]) -> None:
-    """Suggest --include-tests when the query targets non-code but every hit is code."""
+    """Suggest the matching --include-* flag when the query targets tests/docs but every hit is code."""
     tokens = set(query.lower().replace("_", " ").replace("'", " ").split())
     wants_test = bool(tokens & _TEST_QUERY_TERMS)
     wants_doc = bool(tokens & _DOC_QUERY_TERMS)
-    wants_config = bool(tokens & _CONFIG_QUERY_TERMS)
-    if not (wants_test or wants_doc or wants_config):
+    if not (wants_test or wants_doc):
         return
     roles = {_path_role_hint(h.file_path) for h in hits}
-    if (wants_test and "test" in roles) or (wants_doc and "doc" in roles):
+    if wants_test and "test" in roles:
+        wants_test = False
+    if wants_doc and "doc" in roles:
+        wants_doc = False
+    if not (wants_test or wants_doc):
         return
-    if wants_config and "config" in roles:
-        return
+    flags = [
+        flag
+        for flag, needed in (
+            ("--include-tests", wants_test),
+            ("--include-docs", wants_doc),
+        )
+        if needed
+    ]
     print(
-        "[IaCorrect] La requête cible des tests/docs/config alors que les résultats sont du code.\n"
-        "  Relancez avec --include-tests pour élargir la recherche à ces rôles.",
+        "[IaCorrect] La requête cible des tests/docs alors que les résultats sont du code.\n"
+        f"  Relancez avec {' et '.join(flags)} pour élargir la recherche à ces rôles.",
         file=sys.stderr,
     )
 

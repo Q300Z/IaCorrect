@@ -1,10 +1,11 @@
-"""Freshness gate at search time (2026-12-10).
+"""Freshness gate at search time (2026-12-10, Lot E rework 2026-12-19).
 
 Two mechanisms are covered here:
-1. ``search`` re-indexes incrementally by default (``--no-reindex`` opts out),
-   so returned line spans match the on-disk state.
+1. ``search`` does NOT re-index by default (``--no-reindex`` is the default
+   behaviour; ``--reindex`` forces a refresh); when it does refresh, returned
+   line spans match the on-disk state.
 2. ``annotate_staleness`` flags hits whose file changed (or disappeared) after
-   it was indexed — the residual race when re-indexing is disabled or fails.
+   it was indexed — the residual state when re-indexing is skipped or fails.
 """
 
 from __future__ import annotations
@@ -169,7 +170,7 @@ class TestAnnotateStaleness(unittest.TestCase):
 
 
 class TestSearchFreshnessGate(unittest.TestCase):
-    """End-to-end: the CLI ``search`` command keeps the index fresh by default."""
+    """End-to-end: the CLI ``search`` command keeps the index fresh on demand."""
 
     def _make_indexed_repo(self, root: Path) -> tuple[Path, Settings]:
         repo = root / "repo"
@@ -203,13 +204,13 @@ class TestSearchFreshnessGate(unittest.TestCase):
         finally:
             os.chdir(old_cwd)
 
-    def test_modified_file_triggers_refresh_and_stays_fresh(self) -> None:
+    def test_reindex_flag_triggers_refresh_and_stays_fresh(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             repo, settings = self._make_indexed_repo(root)
             (repo / "app.py").write_text(_MODIFIED_APP, encoding="utf-8")
 
-            code, _out, err = self._search(repo, settings.db_path, root, ["alpha"])
+            code, _out, err = self._search(repo, settings.db_path, root, ["alpha", "--reindex"])
 
             self.assertEqual(code, 0, err)
             self.assertIn("Index rafraîchi", err)
@@ -219,6 +220,26 @@ class TestSearchFreshnessGate(unittest.TestCase):
             conn.close()
             self.assertEqual(row["content_hash"], sha256_text(read_text_robust(repo / "app.py")))
             self.assertNotIn("désynchronisé", err)
+
+    def test_default_does_not_reindex_and_flags_stale(self) -> None:
+        """Lot E : sans --reindex, la recherche ne réindexe pas (défaut)."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            repo, settings = self._make_indexed_repo(root)
+            (repo / "app.py").write_text(_MODIFIED_APP, encoding="utf-8")
+
+            code, _out, err = self._search(repo, settings.db_path, root, ["alpha"])
+
+            self.assertEqual(code, 0, err)
+            self.assertNotIn("Index rafraîchi", err)
+            # The stale hit is flagged for the consumer instead.
+            self.assertIn("désynchronisé", err)
+            conn = connect(settings.db_path)
+            row = conn.execute("SELECT content_hash FROM files WHERE path = 'app.py'").fetchone()
+            conn.close()
+            self.assertNotEqual(
+                row["content_hash"], sha256_text(read_text_robust(repo / "app.py"))
+            )
 
     def test_no_reindex_skips_gate_and_flags_stale(self) -> None:
         with tempfile.TemporaryDirectory() as td:

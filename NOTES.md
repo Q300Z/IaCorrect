@@ -5,17 +5,17 @@
 
 ## Objectif en cours
 
-**Programme d'amélioration en 4 lots** (ROADMAP clos, « plus aucun item
-restant »). **Lot A (CI + type checking) FAIT** (commit signé `88db7cc`).
-**Lot B (découpage indexer) FAIT** (commit signé, hash backfillé au commit
-Lot C) : `src/iacorrect/indexer.py` (1 964 l., 50 définitions) → sous-paquet
-`src/iacorrect/indexer/` (errors/scan/rebuild/llm_phases/pipeline + façade)
-**sans rupture**. Gates : ruff OK, mypy **0 erreur/52 fichiers**, **492/492
-tests OK (skipped=1)**, `check_integrations.sh` vert. **4 commits non
-poussés** (origin/main = `12b7434`) — **push uniquement sur demande
-explicite**. Prochain lot : **C** = tests pour `agent_unindexed.py`,
-`memory_guard.py`, `fs_tools.py` ; puis **D** = `--json` pour
-benchmark/compare + `CHANGELOG.md` + `ARCHITECTURE.md`.
+**Programme d'amélioration** (ROADMAP `docs/ROADMAP.md`). **Lot A (CI +
+type checking) FAIT** (commit signé `88db7cc`). **Lot B (découpage indexer)
+FAIT** (commit signé `a3fad0d`). **Lot E (recherche sans reindex + flags
+rôles + fingerprint + `config init` complet) FAIT — commit en cours de
+signature** ; hash à backfiller au commit Lot C. Gates verts : ruff OK,
+mypy **0 erreur/52 fichiers**, **507/507 tests OK (skipped=1)**,
+`check_integrations.sh` vert. **Commits non poussés** (origin/main =
+`12b7434`) — **push uniquement sur demande explicite**. Prochains lots :
+**C** = tests pour `agent_unindexed.py`, `memory_guard.py`, `fs_tools.py` ;
+puis **D** = `--json` pour benchmark/compare + `CHANGELOG.md` +
+`ARCHITECTURE.md` ; puis **F** = documentation externe.
 
 ## Décisions prises & contraintes
 
@@ -25,8 +25,8 @@ benchmark/compare + `CHANGELOG.md` + `ARCHITECTURE.md`.
   > 180 s → lancer en background (timeout ~420 s).
 - Hash backfillé dans ce fichier et inclus dans le **commit suivant** (pas de
   commit docs dédié). Backfills enregistrés : programme `dc434da` + `f084e6e`,
-  baseline origin/main `12b7434`, Lot A `88db7cc` ; hash du commit Lot B à
-  backfiller au commit Lot C.
+  baseline origin/main `12b7434`, Lot A `88db7cc`, Lot B `a3fad0d` ; hash du
+  commit Lot E à backfiller au commit Lot C, hash du commit Lot C au Lot D.
 - **AUCUN commit tant que l'utilisateur ne le demande pas** (ordre du
   2026-12-19) : P2-5 avancé sans commit, travail laissé dans l'arbre
   (`M NOTES.md`, `D src/iacorrect/cli.py`, `?? src/iacorrect/cli/`).
@@ -275,17 +275,77 @@ benchmark/compare + `CHANGELOG.md` + `ARCHITECTURE.md`.
   - Docs : ROADMAP.md (table + §6 + ordre d'attaque), CONFIGURATION.md (note
     P3-8 dans « Serveur d'embeddings GPU »).
 
+- **Lot E (fait, commit en cours)** : recherche par défaut **code seul** et
+  **sans reindex** ; flags rôles ; fingerprint E2 ; `config init` complet.
+  - `retriever.py` : `resolve_allowed_roles(include_tests, include_docs,
+    roles)` publique — défaut `("code",)`, rôle `config` plus jamais inclus,
+    tuple `roles` explicite court-circuite (analyzer/benchmark inchangés) ;
+    `_CONFIG_QUERY_TERMS` supprimé ; nouveau paramètre `include_docs`.
+  - `config.py` : champs `search_include_tests`/`search_include_docs`
+    (défaut `False`) + `search_no_reindex` (défaut `True`) ; parsing
+    `from_toml` ([search]).
+  - `cli/parsers.py` : `--include-tests` (rôle test), NOUVEAU
+    `--include-docs` (rôle doc), `--all-roles` REDÉFINI (tests+docs —
+    `--all` écarté : conflit avec le drapeau global workspace, arbitrage
+    utilisateur), `--reindex`/`--no-reindex` (défaut `None`).
+  - `cli/support.py` : `_apply_search_overrides` (`--reindex` pose
+    `search_no_reindex = False`, prime sur `--no-reindex` et le toml ;
+    `--all-roles` pose les deux include) ; `_ensure_default_toml` synchronisé
+    avec le template `config init`.
+  - `cli/commands.py` : hints zéro-résultat **par rôle** (`_widen_flags()` —
+    ne suggère `--include-tests`/`--include-docs` que si l'index contient des
+    fichiers du rôle ciblé non encore inclus).
+  - `indexer/pipeline.py` (**E2**) : `FINGERPRINT_META_KEY`
+    (`reindex_fingerprint`), `_version_fingerprint` (EXTRACTOR_VERSION +
+    LANGUAGE_VERSIONS relus à l'appel), `_dirty_set_fingerprint` (SHA-256 trié
+    de (path, mtime_ns, size), sentinelle `-` si OSError),
+    `_read_stored_fingerprint` ; `_compute_change_set` retourne un **tuple 4**
+    (+ court-circuit si head identique ET fingerprint stocké identique) ;
+    `_finalize_index` écrit le fingerprint **inconditionnellement en fin de
+    run** (jamais avant — un crash ne peut pas laisser un faux « à jour ») ;
+    fingerprint = `None` en full scan et sans VCS.
+  - `cli/config_cmd.py` (**E5**) : `_INIT_TOML_TEMPLATE` complet — toutes les
+    valeurs par défaut explicites + commentaire par clé, `[memory]` ajoutée,
+    `[docs]` commentée (lot F), note d'en-tête « retirez une clé pour suivre
+    les défauts futurs » ; `known_section_keys` + `config show` alignés.
+  - `completion.py` synchronisé (nouveaux drapeaux).
+  - Tests : `test_indexer_phases.py` (+5 `TestReindexFingerprint`),
+    `test_retrieval_and_security.py` (+6 `TestResolveAllowedRoles`),
+    `test_toml_tuning.py` (include_docs/all-roles/reindex),
+    `test_config_actions.py` (+1 template E5 parsable),
+    `test_freshness_gate.py` / `test_index_lock.py` / `test_repo_identity.py`
+    adaptés à la nouvelle sémantique (4 déballages tuple 3→4). **507/507**.
+  - Docs : USAGE.md (réindex + rôles), CONFIGURATION.md (`[search]`),
+    ROADMAP.md (Lot E ✅).
+
 ## Prochaines étapes
 
 1. ✅ Fait (2026-12-19) : **Lot A** — mypy + CI GitHub Actions
    (commit signé `88db7cc`) ; 0 erreur mypy, 492 tests OK, gates verts.
 2. ✅ Fait (2026-12-19) : **Lot B** — découpage `indexer.py` → sous-paquet
-   `src/iacorrect/indexer/` sans rupture ; commit signé (hash à backfiller
-   ici au lot C).
-3. **Lot C** : tests pour `agent_unindexed.py`, `memory_guard.py`,
+   `src/iacorrect/indexer/` sans rupture ; commit signé `a3fad0d`.
+3. ✅ Fait (2026-12-19) : **Lot E** — recherche sans reindex par défaut
+   (`--reindex` ponctuel, toml `no_reindex` défaut `true`) + fingerprint E2
+   en DB ; flags recherche : défaut CODE SEUL, `--include-tests` = rôle test,
+   NOUVEAU `--include-docs` = rôle doc, `--all-roles` REDÉFINI = tests+docs
+   (`--all` écarté : conflit argparse avec le drapeau global workspace) ;
+   toml `[search].include_tests`/`include_docs` défaut `false` ; l'INDEXATION
+   inclut tests+docs par défaut (inchangé) ; `config init` → toml COMPLET
+   commenté ([memory] incluse, [docs] commentée — lot F). Détail dans
+   « Fichiers modifiés / clés » ci-dessus ; hash à backfiller au commit Lot C.
+4. **Lot F (proposé)** : documentation externe — F1 frontmatter → métadonnées
+   DB ; F2 `[docs]` corpus en lecture seule, base propre par corpus ; F3
+   recherche multi-corpus fusion RRF + provenance ; F4 chunks + réutilisation
+   embeddings par hash ; F5 différé (liens, manifest, etag).
+5. **Lot C** : tests pour `agent_unindexed.py`, `memory_guard.py`,
    `fs_tools.py`.
-4. **Lot D** : `--json` pour benchmark/compare (`cli/parsers.py` p_bench
-   ~L311, p_cmp ~L322), `CHANGELOG.md`, `ARCHITECTURE.md`.
-5. Au prochain run d'indexation réel : vérifier que le volume de lectures
+6. **Lot D** : `--json` pour benchmark/compare (`cli/parsers.py` p_bench
+   ~L312, p_cmp ~L323 — confirmé absence), `CHANGELOG.md`, `ARCHITECTURE.md`.
+7. Au prochain run d'indexation réel : vérifier que le volume de lectures
    chute (attendu : ~2 lectures/symbole au lieu de ~360 — mesurer via
    `/proc/<pid>/io` pendant le run). La migration v7 est déjà appliquée.
+
+**ROADMAP réécrite (2026-12-19)** : `docs/ROADMAP.md` ne dit plus « rien n'est
+commité » ; tableau des lots A–F (A/B/E ✅, C/D/F ⏳), détails E1-E6/F1-F5
+sourcés fichier:ligne, ordre d'attaque C → D → F, historique P1→P3-8
+compressé, garde-fous conservés. À committer avec le lot E (pattern backfill).

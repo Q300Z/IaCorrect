@@ -58,7 +58,6 @@ from .options import _bounded_float, _bounded_int, _http_url, make_common_option
 from .parsers import _HELP_ALL_NOTE, _version_string, build_parser
 from .support import (
     _ADV_INFERENCE_FLAGS,
-    _CONFIG_QUERY_TERMS,
     _DOC_QUERY_TERMS,
     _LEGACY_ENV_MAP,
     _LOW_RELEVANCE_SIM,
@@ -98,7 +97,6 @@ __all__ = [
     "COMMANDS",
     "SHELLS",
     "_ADV_INFERENCE_FLAGS",
-    "_CONFIG_QUERY_TERMS",
     "_DOC_QUERY_TERMS",
     "_HELP_ALL_NOTE",
     "_INIT_TOML_TEMPLATE",

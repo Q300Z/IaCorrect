@@ -1,113 +1,198 @@
 # Feuille de route — prochaines étapes
 
 > Fichier de suivi des améliorations validées mais non implémentées.
-> État vérifié dans le code le 2026-12-19. Rien ici n'est commité.
+> État vérifié dans le code le 2026-12-19. Lots A, B et E commités et signés
+> (`88db7cc`, `a3fad0d`, E = hash backfillé au prochain commit) ; historique
+> P1→P3-8/GPU-1/URL/TOML commité (`dc434da`, `f084e6e`). Baseline
+> origin/main = `12b7434`.
 
-## Récapitulatif des statuts
+## Programme en cours
 
-| # | Amélioration | Statut |
+| Lot | Contenu | Statut |
 |---|---|---|
-| P1-1 | `--version` | ✅ fait (`cli/parsers.py`, importlib.metadata) |
-| P1-2 | `--json` sur stats/analyze | ✅ fait (`cli/parsers.py` L148, L272) |
-| P1-3 | Modes search labellisés (debug vs recommandés), benchmark/compare « advanced » | ✅ fait (`cli/parsers.py` L210-214, L279, L290) |
-| P1-4 | Alerte flags no-op | ✅ fait (`cli/support.py` L622-648) |
-| P2-5 | Découper cli.py | ✅ fait (package `src/iacorrect/cli/`, 9 modules) |
-| P2-6 | Facteur commun d'options | ✅ fait (`cli/options.py::make_common_options`) |
-| P2-7 | Groupe « Debug » dans `--help-all` | ✅ fait (`cli/parsers.py`, groupe « Debug » de `search` — non commité) |
-| GPU-1 | Détection matérielle CPU/GPU | ✅ fait (`hardware.py`, `gpu_sidecar.py`, doctor, index — non commité) |
-| URL-1 | `--inference-url` unifié | ✅ fait (`cli/options.py`, alias dépréciés — non commité) |
-| URL-2 | `embeddings = "same"` dans le toml | ✅ fait (`config.py`, sonde mémoïsée — non commité) |
-| URL-3 / P3-9 | Profils nommés `--profile` | ✅ fait (`config.py`, `cli/`, doctor — non commité) |
-| TOML | Réglages persistants dans `iacorrect.toml` | ✅ fait (`[index]`/`[search]`/`[analyze]`/`[query]` — non commité) |
-| P3-8 | Façade `InferenceRouter` | ✅ fait (`inference.py`, doctor/config show/index — non commité) |
+| A | CI GitHub Actions + mypy (0 erreur / 52 fichiers) | ✅ commité `88db7cc` |
+| B | Découpage `indexer.py` (1 964 l., 50 defs) → sous-paquet `src/iacorrect/indexer/` sans rupture | ✅ commité `a3fad0d` |
+| C | Tests `agent_unindexed.py`, `memory_guard.py`, `fs_tools.py` | ⏳ à faire |
+| D | `--json` benchmark/compare + `CHANGELOG.md` + `ARCHITECTURE.md` | ⏳ à faire — confirmé live : aucun `--json` aux parsers benchmark/compare (`cli/parsers.py` ≥ L312) ni dans leurs handlers (`cli/commands.py:544-604`) |
+| E | Défauts recherche/index + flags + `config init` complet (demande utilisateur 2026-12-19) | ✅ commité (hash backfillé au prochain commit) |
+| F | Documentation externe : frontmatter, index de corpus, recherche multi-corpus (analyse utilisateur 2026-12-19) | ⏳ proposé — détails ci-dessous |
 
-## Prochaines étapes détaillées
+**Ordre d'attaque : E ✅ → C → D → F** (C/D = hygiène déjà cadrées ; F = gros
+lot construit sur E, dont la section `[docs]` de config est prête).
 
-### 1. GPU-1 — Détection matérielle CPU/GPU ✅ (implémenté, non commité)
+## Lot E — Défauts recherche/index, flags, `config init` (terminé 2026-12-19)
 
-Nouveau module `src/iacorrect/hardware.py` :
+> **Statut : implémenté** (E1 à E5). Récapitulatif du livré : défaut
+> recherche = code seul ; `--include-tests` (rôle test), `--include-docs`
+> (rôle doc), `--all-roles` (tests+docs) ; recherche sans reindex par défaut
+> (`[search].no_reindex = true`), `--reindex` CLI-only pour forcer ;
+> fingerprint E2 en meta DB (`reindex_fingerprint` : head + hash dirty +
+> versions, écrit après le travail dans `_finalize_index`) ; `config init`
+> génère un toml complet commenté ([memory] incluse, [docs] commentée pour
+> F). L'indexation inclut toujours tests+docs par défaut.
 
-1. **Sonde matérielle unique** `detect_hardware() -> HardwareInfo` :
-   - `nvidia-smi --query-gpu=name --format=csv,noheader` → NVIDIA (CUDA) ;
-   - `/sys/class/drm/card*/device/vendor` + `uevent` → vendor PCI
-     (`0x1002` AMD, `0x8086` Intel → Vulkan) ;
-   - sinon → CPU seul.
-2. **Choix de l'image sidecar** selon le détecté :
-   - `gpu_sidecar.py:55` : `GPU_EMBEDDING_IMAGE` codé en dur
-     `ghcr.io/ggml-org/llama.cpp:server-vulkan` → devenir une variable
-     choisie (`:server-vulkan` vs `:server-cuda`) selon `HardwareInfo`.
-3. **Pas de GPU → pas de sidecar** : log explicite
-   « embeddings: CPU fastembed » (pas de conteneur inutile).
-4. **Intégrations** :
-   - doctor : ligne « GPU : NVIDIA RTX 3060 (CUDA) — sidecar OK » ;
-   - `index` : ligne de statut au démarrage (backend embeddings choisi).
-5. **Zéro rupture** : `IACORRECT_GPU_SIDECAR=off` reste autoritaire ;
-   la détection ne pilote que le mode `auto`. Tests hermétiques
-   (`IACORRECT_GPU_SIDECAR=off`) inchangés.
+Faits live vérifiés : la recherche exécute aujourd'hui un reindex incrémental
+à chaque appel (`cli/commands.py:333-334` → `cli/support.py:210-250`,
+`index_repository(full=False)` sous `IndexRunLock`), sauf `--no-reindex` /
+`[search].no_reindex` / recherche workspace. La DB est déjà `.iacorrect/`
+sous la racine projet (`config.py:263`, env `IACORRECT_DB_PATH` L262).
 
-### 2. URL-1 — `--inference-url` unifié
+### E1 — La recherche ne réindexe plus par défaut
+- Défaut : **pas de reindex automatique**. Exception bootstrap : index absent
+  ou vide → une indexation unique (sinon zéro résultat).
+- Flag `--reindex` (force une ponctuelle) ; clé toml `[search].no_reindex`
+  conservée, défaut inversé à `true` (valeur explicite toujours honorée).
+- Filet de sécurité déjà en place : `annotate_staleness` (`retriever.py:36-69`,
+  appelé `commands.py:363`) marque les hits dont le hash disque diffère →
+  fraîcheur visible sans reindex.
+- Tests : défaut sans subprocess d'index, `--reindex`, bootstrap index vide,
+  toml `no_reindex = false`.
 
-- Flag unique posant LLM principal + summary d'un coup ;
-  `--llm-url`/`--summary-url` restent acceptés (alias dépréciés + warning,
-  zéro rupture) ; priorité conservée CLI > toml > env.
-- Today : les 3 URLs sont appliquées séparément et dupliquées sur 6
-  commandes (cf. `cli/support.py::_apply_cli_overrides`).
+### E2 — Optimiser la détection de réindexation
+> **Livré** : sonde 1 (fingerprint) implémentée — meta DB
+> `reindex_fingerprint` = JSON `{head, dirty, ver}` (`dirty` = SHA-256 trié
+> de (path, mtime_ns, size) du set non commité ; `ver` = versions
+> extracteurs relues à l'appel, patchable en test). Court-circuit si head et
+> fingerprint stocké identiques ; écriture inconditionnelle en fin de run
+> (`_finalize_index`), jamais avant (un crash ne peut pas laisser un faux
+> « à jour ») ; fingerprint = None en full scan et sans VCS.
+- Détection actuelle (`indexer/pipeline.py`) : diff VCS depuis `last_rev`
+  (L402-403) + changements non commités (L414) + re-vérification des paths
+  dirty (L423-429) + bump `extractor_version` (L439-450) ; sans VCS : walk
+  disque vs table `files` (L391-400) ; skip par fichier via sha256 (L559-570).
+- Optimisations proposées :
+  1. **Sonde « au propre »** : fingerprint stocké en DB (HEAD + hash de
+     l'ensemble dirty + `extractor_version`) → si identique, on saute tout
+     l'incrémental (aujourd'hui le diff est refait même sans changement) ;
+  2. sonde en un subprocess (`git rev-parse HEAD` + `git status --porcelain`) ;
+  3. mode sans VCS : walk borné (fichiers connus en DB + nouveaux).
+- Objectif mesurable : sonde « déjà à jour » en quelques ms sur gros dépôt.
 
-### 3. URL-2 — `embeddings = "same"` dans le toml
+### E3 — Flags search (sémantique tranchée 2026-12-19)
+- **Défaut recherche : code seul** (tests+docs exclus) — inchangé vs aujourd'hui.
+  L'**indexation** inclut tests+docs par défaut (déjà le cas live : `.md`
+  indexés, rôles code/test/doc/config — `extractors/__init__.py:55`,
+  `text_extractors.py:108`) ; c'est la **recherche** qui filtre les rôles.
+- `--include-tests` : ajoute le rôle `test` (sémantique RESTREINTE — l'ancien
+  `--include-tests`/`--all-roles` incluait aussi docs+config).
+- `--include-docs` (nouveau) : ajoute le rôle `doc`.
+- **`--all-roles` redéfini** : tests + docs (≡ `--include-tests
+  --include-docs`). Un drapeau `--all` a été écarté : conflit argparse avec
+  le drapeau global `--all` (projets workspace) — arbitrage utilisateur
+  2026-12-19.
+- toml : `[search].include_tests` (défaut `false`) + NOUVELLE clé
+  `[search].include_docs` (défaut `false`) ; priorité CLI > toml > défaut.
+- Filtre de rôles = union (`_allowed_roles`, `retriever.py:111-114` ;
+  passage `commands.py:347,359`) ; nouveau paramètre retriever
+  `include_docs` (défaut `False` — appelants analyzer/benchmark/workspace
+  inchangés, zéro rupture interne).
+- Tests : combinaisons de flags, précédence CLI > toml, textes d'aide ; sync
+  `completion.py:64` et `docs/USAGE.md:211`.
 
-- Option `embeddings = "same"` : sonde `/v1/embeddings` sur le même
-  serveur d'inférence ; l'embedding URL se remplit automatiquement si le
-  serveur le supporte, sinon warning + repli auto/CPU.
+### E4 — DB dans `.iacorrect/` à la racine projet par défaut
+- **Déjà vrai** (`config.py:263` ; `project_root` = `.env` du CWD /
+  `IACORRECT_ROOT` / CWD résolu, `config.py:41-44`). Action : test de
+  régression + note doc. `[projects.*].db_path` (`data_dir/<name>.db`,
+  `config.py:584`) inchangé (mode multi-projets explicite).
 
-### 4. URL-3 / P3-9 — Profils nommés `--profile`
+### E5 — `config init` → toml complet commenté (`cli/config_cmd.py:435`)
+- Le template actuel (L377) ne couvre que [llm], [embeddings], [profiles.*],
+  [storage], [index], [search] (exemples commentés) — **manquent** [memory],
+  [analyze], [query], [projects] (set de référence : `config validate`,
+  10 sections).
+- Nouveau template : **toutes les sections avec leurs valeurs par défaut
+  explicites** + une courte phrase d'explication par clé ; garde-fou commenté
+  « valeurs explicites = défauts actuels ; retirez une clé pour suivre les
+  défauts futurs » ; section `[docs]` ajoutée (commentée — activation lot F).
+- `config validate` (sections/clés connues) mis à jour en cohérence.
 
-- Définitions nommées dans `iacorrect.toml` :
-  `[profiles.<nom>] url, model, embedding, ...` ;
-- `--profile <nom>` sur les commandes qui consomment l'inférence ;
-- `config show --profile <nom>` ; le profil résolu affiché dans doctor.
-- C'est LE manque le plus ressenti en usage LLM (ne plus rien resaisir).
+### E6 — Point tranché (2026-12-19, confirmation utilisateur)
+« Inclus par défaut les tests et la doc » = **l'indexation** inclut tests et
+docs par défaut (déjà le cas live). La **recherche** ne les inclut PAS par
+défaut (code seul) ; `--include-tests`, `--include-docs` et `--all-roles` les
+rapportent ponctuellement, et le toml `[search].include_tests` /
+`[search].include_docs` fixe le comportement par défaut de l'utilisateur.
 
-### 5. P2-7 — Groupe « Debug » dans `--help-all` ✅ (implémenté, non commité)
+## Lot F — Documentation externe (proposé 2026-12-19)
 
-- Regrouper les flags de debug (`--explain` de search, etc.) dans un
-  argument group « Debug » visible uniquement avec `--help-all`
-  (mécanisme `SUPPRESS` déjà en place, `cli/parsers.py` L54).
-- **Fait** : groupe « Debug » de `search` (`--explain` masqué du help par
-  défaut — ligne d'usage et corps —, révélé par `--help-all`, fonctionnel
-  partout) ; epilog `--help-all` élargi (« … and Debug flags … ») ;
-  `tests/test_cli_help.py` +3 (masquage, groupe en full help, zéro rupture) ;
-  USAGE.md resynchronisé.
+Contexte : corpus documentaire externe de l'utilisateur (16 guides, ~4 200
+pages, ~130 Mo Markdown ; frontmatter `title`/`source`/`description`,
+`INDEX.md`, `_manifest.json`). Verdict de l'analyse : **ne pas construire un
+deuxième moteur documentaire** — faire évoluer IaCorrect avec trois
+fonctionnalités (métadonnées frontmatter, index externes en lecture seule,
+recherche multi-corpus).
 
-### 6. P3-8 — Façade `InferenceRouter` ✅ fait
+État live vérifié :
+- **Existe déjà** : indexation Markdown (tree-sitter titres → symboles
+  `doc_section`, `extractors/text_extractors.py:87` ; rôle `doc` L108 ;
+  squelette lexical des titres L102-104), FTS5 + vectoriel + hybride
+  (`hybrid_rrf`/`hybrid_graph`, `config.py:17`), diff par hash sha256
+  (`indexer/pipeline.py:559-570`), staleness post-recherche
+  (`retriever.py:36-69`).
+- **Manques confirmés** : (1) aucun parsing de frontmatter YAML (grep : zéro
+  occurrence) — le préambule avant le 1ᵉʳ titre devient aujourd'hui une
+  « section » au titre = nom du fichier (le frontmatter pollue la première
+  section) ; (2) aucune notion « index externe / knowledge / corpus » (grep →
+  une seule commentaire `cli/commands.py:443`) — le multi-DB existant ne
+  couvre que des index de code par projet (`[projects.*]`, `WorkspaceRetriever`) ;
+  (3) découpage = un symbole par section de titre (`body_preview` 2 000 car.) —
+  à compléter par un split par taille max pour 4 200 pages.
 
-- ✅ Résolution unique URL → serveur → device (CPU/GPU) → modèle via
-  `src/iacorrect/inference.py` : `InferenceRoute` (dataclass figée : rôle,
-  url, modèle, device `remote`/`gpu`/`cpu`, identité P0-2),
-  `InferenceRouter` (`llm()`, `summary_llm()`, `embeddings()`,
-  `backend_status()`, `ensure_sidecar()`, `gpu_detected_url()`) et
-  `apply_profile_values` (mapping canonique des clés `[profiles.*]`) ;
-- ✅ Exposée à doctor, `config show` et `index` : `cli/support.py`
-  (`_embeddings_backend_status`, `_maybe_start_gpu_sidecar`,
-  `_apply_profile` délèguent au routeur), `doctor_cmd.py` et `config_cmd.py`
-  consomment `InferenceRouter` (libellés sortants inchangés — zéro rupture) ;
-- ✅ Duplication éliminée : `gpu_sidecar._target_url()` délègue à la
-  nouvelle `embeddings.auto_gpu_target_url()` (source de vérité unique
-  `IACORRECT_EMBEDDING_AUTO_URL` → cible par défaut) ;
-- ✅ `tests/test_inference_router.py` (+20 : routes, chaînes exactes de
-  `backend_status` vs ancien helper CLI, mapping profils + parité
-  `_apply_profile`, sidecar no-op/lancement/échec avalé, parité cible auto) ;
-  suite 492/492.
+### Contenu
+- **F1 — Frontmatter** : parser le YAML d'en-tête (`title`, `source`,
+  `description`), le stocker en DB (colonnes ou métadonnées), enrichir le
+  texte d'embedding et le squelette, conserver les liens du contenu,
+  l'exclure du corps de la première section.
+- **F2 — Section `[docs]`** : déclaration de corpus externes en **lecture
+  seule** (chemins) ; indexation d'un corpus → sa **propre base** (indépendante
+  de l'index projet, comme recommandé par l'analyse) ; commande/cible claire
+  (`iacorrect index` sur un corpus, ou piloté par config).
+- **F3 — Recherche multi-corpus** : fusion projet + corpus déclarés (RRF déjà
+  en place pour les modes hybrides), provenance dans les résultats (corpus,
+  URL `source` du frontmatter), garantie lecture seule (jamais d'écriture dans
+  un corpus).
+- **F4 — Échelle** : split section → chunks par taille max ; réutilisation
+  des embeddings par symbole via `content_hash` (mécanisme file-level existant,
+  `pipeline.py:559-570`, à vérifier/étendre au niveau symbole) ; résumés LLM
+  **désactivés par défaut** sur les corpus (4 200 pages — pas d'obligation
+  LLM pour indexer).
+- **F5 — Différé (v2)** : liens `related_to` entre pages, synchronisation par
+  `_manifest.json`, versioning/etag. Hiérarchie guide/chapitre/page :
+  reconstituable via les chemins (`parent_name` = chemin relatif) — pas de
+  nouveau modèle pour v1.
 
-## Ordre d'attaque proposé
+## Lots C et D (rappel, déjà cadrés)
 
-1. ✅ **Lot GPU-1** (valeur fonctionnelle immédiate : NVIDIA, pas de
-   conteneur inutile, doctor parlant) ;
-2. ✅ **Lot URL-1 + URL-2 + URL-3** (ergonomie LLM) + **lot TOML tuning**
-   (réglages persistants dans `iacorrect.toml`, demande utilisateur) ;
-3. ✅ **P2-7** (groupe « Debug » de `search`, fait avec le lot TOML tuning) ;
-4. ✅ **P3-8** en dernier (refactor, dépend des lots ci-dessus) — terminé.
+- **Lot C** : tests pour `agent_unindexed.py`, `memory_guard.py`,
+  `fs_tools.py` (modules sans couverture dédiée).
+- **Lot D** : `--json` pour `benchmark`/`compare` (confirmé absent),
+  `CHANGELOG.md`, `ARCHITECTURE.md`.
 
-Rappel des garde-fous : aucun commit tant que l'ordre utilisateur n'est
-pas levé ; un commit signé par lot quand il l'est ; suite de tests
-hermétique (`IACORRECT_GPU_SIDECAR=off` + `IACORRECT_EMBEDDING_AUTO_URL=""`)
-via `unittest discover` ; `scripts/check_integrations.sh` avant commit.
+## Historique — terminé et commité
+
+Tous ✅ (commités dans `dc434da` + `f084e6e`, puis `88db7cc` / `a3fad0d`) :
+
+- P1-1 `--version` ; P1-2 `--json` stats/analyze ; P1-3 modes labellisés ;
+  P1-4 alerte flags no-op.
+- P2-5 découpa CLI en paquet `src/iacorrect/cli/` ; P2-6 facteur commun
+  d'options ; P2-7 groupe « Debug » de search.
+- GPU-1 détection matérielle CPU/GPU + image sidecar adaptée ; URL-1
+  `--inference-url` unifié (alias dépréciés) ; URL-2 `embeddings = "same"` ;
+  URL-3/P3-9 profils nommés `--profile` ; TOML réglages persistants
+  (`[index]`/`[search]`/`[analyze]`/`[query]`) ; P3-8 façade
+  `InferenceRouter`.
+- Lot A : mypy + CI ; Lot B : sous-paquet `indexer/` ; Lot E : recherche
+  sans reindex par défaut + fingerprint + flags rôles + `config init`
+  complet (hash backfillé au prochain commit).
+
+## Garde-fous (rappel permanents)
+
+- Commit signé GPG par lot ; docs + tests dans le même commit ; hash
+  backfillé au commit suivant.
+- Gates avant commit : `./scripts/check_integrations.sh`, ruff, mypy,
+  `unittest discover -s tests` (hermétiques via `tests/hermeticity.py`).
+- Zéro rupture par défaut — seules exceptions validées par l'utilisateur
+  (lot E) : recherche code seul par défaut, pas de reindex par défaut, et
+  sémantique resserrée de `--include-tests` / redéfinition de `--all-roles`
+  (tests+docs).
+- Push uniquement sur demande explicite.

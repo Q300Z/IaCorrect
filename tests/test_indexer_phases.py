@@ -3,13 +3,19 @@
 The god-function was split into testable phases: _open_index_db (consistency
 guards incl. the repository-identity / svn-switch guard), _compute_change_set,
 _purge_deleted_and_stale, _index_candidate_batches, _finalize_index.
+
+Lot E (2026-12-19) adds the E2 re-index fingerprint: _compute_change_set now
+returns a fourth value (the fingerprint JSON, VCS-incremental path only) and
+TestReindexFingerprint pins its short-circuit semantics.
 """
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from hermeticity import HermeticEmbeddingsMixin
 
@@ -18,9 +24,16 @@ from iacorrect.db import connect, init_schema
 from iacorrect.extractors import EXTRACTOR_VERSION
 from iacorrect.indexer import (
     _compute_change_set,
+    _finalize_index,
     _open_index_db,
     _purge_deleted_and_stale,
     _walk_repo,
+)
+from iacorrect.indexer.pipeline import (
+    FINGERPRINT_META_KEY,
+    _dirty_set_fingerprint,
+    _fingerprint_value,
+    _version_fingerprint,
 )
 from iacorrect.vcs import VcsDiff
 
@@ -31,9 +44,15 @@ class _FakeVcs:
     name = "svn"
     cochange_limit = 5000
 
-    def __init__(self, head: str = "150", identity: str = "svn:https://x|trunk") -> None:
+    def __init__(
+        self,
+        head: str = "150",
+        identity: str = "svn:https://x|trunk",
+        dirty: tuple[str, ...] = (),
+    ) -> None:
         self.head = head
         self.identity = identity
+        self.dirty = list(dirty)
 
     def head_revision(self) -> str:
         return self.head
@@ -48,7 +67,7 @@ class _FakeVcs:
         return VcsDiff()
 
     def uncommitted_changes(self) -> VcsDiff:
-        return VcsDiff()
+        return VcsDiff(upsert_paths=list(self.dirty))
 
     def cochange_commits(self, since_rev, head_rev, max_files):
         return []
@@ -172,7 +191,7 @@ class TestComputeChangeSetFullScan(unittest.TestCase):
             settings = _settings(root)
             conn = connect(settings.db_path)
             init_schema(conn, 16)
-            candidates, deleted, dirty = _compute_change_set(
+            candidates, deleted, dirty, _fp = _compute_change_set(
                 conn, settings, _FakeVcs(), None, "abc123", set()
             )
             self.assertIn("src/Main.java", candidates)
@@ -200,7 +219,7 @@ class TestComputeChangeSetStaleVersion(unittest.TestCase):
                 (EXTRACTOR_VERSION,),
             )
             conn.commit()
-            candidates, deleted, _dirty = _compute_change_set(
+            candidates, deleted, _dirty, _fp = _compute_change_set(
                 conn,
                 settings,
                 _FakeVcs(head="150", identity="svn:https://x|trunk"),
@@ -250,6 +269,177 @@ class TestWalkRepoUnifiedFilter(unittest.TestCase):
             )
             files = _walk_repo(settings)
             self.assertEqual(files, ["src/Main.java"])
+
+
+class TestReindexFingerprint(unittest.TestCase):
+    """Lot E (E2) : fingerprint de ré-indexation (head, dirty set, versions).
+
+    Le fingerprint est produit par la branche VCS incrémentale de
+    _compute_change_set et persisté par _finalize_index uniquement APRÈS le
+    travail ; un run qui crashe en cours ne peut donc jamais laisser croire
+    l'index « à jour ».
+    """
+
+    def _seed(self, root: Path, **meta: str) -> tuple[Settings, object]:
+        settings = _settings(root)
+        settings.db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = connect(settings.db_path)
+        init_schema(conn)
+        meta.setdefault("embedding_model", settings.embedding_model)
+        meta.setdefault("embedding_dim", str(settings.embedding_dim))
+        for k, v in meta.items():
+            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", (k, v))
+        conn.commit()
+        return settings, conn
+
+    def test_no_stored_fingerprint_means_no_shortcircuit(self) -> None:
+        """Premier run après la mise à niveau E2 : scan complet, fingerprint produit."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            settings, conn = self._seed(root, last_indexed_commit="150")
+            conn.execute(
+                "INSERT INTO files(path, content_hash, extractor_version) "
+                "VALUES ('src/old.js', 'h1', NULL)"
+            )
+            conn.commit()
+            candidates, _deleted, _dirty, fp = _compute_change_set(
+                conn, settings, _FakeVcs(head="150"), "150", "150", set()
+            )
+            self.assertIn("src/old.js", candidates)
+            self.assertIsNotNone(fp)
+            self.assertEqual(json.loads(fp)["head"], "150")
+            conn.close()
+
+    def test_matching_fingerprint_shortcircuits(self) -> None:
+        """Même head, même set dirty, mêmes versions : le scan stale est sauté."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            settings, conn = self._seed(root, last_indexed_commit="150")
+            # Ligne « stale » qui SERAIT candidate sans le court-circuit.
+            conn.execute(
+                "INSERT INTO files(path, content_hash, extractor_version) "
+                "VALUES ('src/old.js', 'h1', NULL)"
+            )
+            conn.commit()
+            fp_dirty = _dirty_set_fingerprint(settings, set())
+            conn.execute(
+                "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+                (
+                    FINGERPRINT_META_KEY,
+                    _fingerprint_value("150", fp_dirty, _version_fingerprint()),
+                ),
+            )
+            conn.commit()
+            candidates, _deleted, _dirty, fp = _compute_change_set(
+                conn, settings, _FakeVcs(head="150"), "150", "150", set()
+            )
+            self.assertEqual(candidates, set())
+            self.assertIsNotNone(fp)
+            conn.close()
+
+    def test_dirty_file_edit_breaks_shortcircuit(self) -> None:
+        """Un fichier édité entre deux runs (taille/mtime changés) force le rescan."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "src").mkdir()
+            (root / "src" / "a.py").write_text("class A: pass\n", encoding="utf-8")
+            settings, conn = self._seed(root, last_indexed_commit="150")
+            fp_dirty_before = _dirty_set_fingerprint(settings, {"src/a.py"})
+            conn.execute(
+                "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+                (
+                    FINGERPRINT_META_KEY,
+                    _fingerprint_value("150", fp_dirty_before, _version_fingerprint()),
+                ),
+            )
+            conn.commit()
+            (root / "src" / "a.py").write_text(
+                "class A:\n    def f(self):\n        pass\n", encoding="utf-8"
+            )
+            candidates, _deleted, dirty, _fp = _compute_change_set(
+                conn,
+                settings,
+                _FakeVcs(head="150", dirty=("src/a.py",)),
+                "150",
+                "150",
+                set(),
+            )
+            self.assertIn("src/a.py", candidates)
+            self.assertIn("src/a.py", dirty)
+            conn.close()
+
+    def test_version_bump_breaks_shortcircuit(self) -> None:
+        """Un changement de version d'extracteur invalide le fingerprint stocké."""
+        import iacorrect.extractors as extractors_mod
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            settings, conn = self._seed(root, last_indexed_commit="150")
+            conn.execute(
+                "INSERT INTO files(path, content_hash, extractor_version) "
+                "VALUES ('src/old.js', 'h1', NULL)"
+            )
+            conn.commit()
+            fp_dirty = _dirty_set_fingerprint(settings, set())
+            conn.execute(
+                "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+                (
+                    FINGERPRINT_META_KEY,
+                    _fingerprint_value("150", fp_dirty, _version_fingerprint()),
+                ),
+            )
+            conn.commit()
+            bumped_version = extractors_mod.EXTRACTOR_VERSION + 999999
+            with mock.patch.object(extractors_mod, "EXTRACTOR_VERSION", bumped_version):
+                candidates, _deleted, _dirty, fp = _compute_change_set(
+                    conn, settings, _FakeVcs(head="150"), "150", "150", set()
+                )
+            # Pas de court-circuit : la version change -> rescan complet.
+            self.assertIn("src/old.js", candidates)
+            self.assertEqual(json.loads(fp)["ver"].split("|")[0], str(bumped_version))
+            conn.close()
+
+    def test_finalize_writes_fingerprint_even_without_changes(self) -> None:
+        """Écriture inconditionnelle du fingerprint, même sans had_changes."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            settings, conn = self._seed(root, last_indexed_commit="150")
+            vcs = _FakeVcs(head="150")
+            _finalize_index(
+                conn,
+                settings,
+                vcs,
+                "150",
+                "150",
+                set(),
+                set(),
+                settings.embedding_dim,
+                had_changes=False,
+                reindex_fingerprint="fp-1",
+            )
+            row = conn.execute(
+                "SELECT value FROM meta WHERE key = ?", (FINGERPRINT_META_KEY,)
+            ).fetchone()
+            self.assertIsNotNone(row)
+            self.assertEqual(row["value"], "fp-1")
+            # Un run ultérieur sans fingerprint (ex. branche no-vcs) ne l'efface pas.
+            _finalize_index(
+                conn,
+                settings,
+                vcs,
+                "150",
+                "150",
+                set(),
+                set(),
+                settings.embedding_dim,
+                had_changes=False,
+                reindex_fingerprint=None,
+            )
+            row2 = conn.execute(
+                "SELECT value FROM meta WHERE key = ?", (FINGERPRINT_META_KEY,)
+            ).fetchone()
+            self.assertEqual(row2["value"], "fp-1")
+            conn.close()
 
 
 if __name__ == "__main__":

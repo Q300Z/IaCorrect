@@ -357,7 +357,19 @@ class TestCLILockWiring(unittest.TestCase):
             try:
                 with mock.patch("iacorrect.cli.make_embedder", _fake_make_embedder):
                     code, _out, err = _run(
-                        ["search", "alpha", "--mode", "fts", "--repo", str(repo), "--db", str(db)],
+                        [
+                            "search",
+                            "alpha",
+                            "--mode",
+                            "fts",
+                            "--repo",
+                            str(repo),
+                            "--db",
+                            str(db),
+                            # Lot E : la recherche ne réindexe plus par défaut ;
+                            # on force le rafraîchissement pour tester le lock.
+                            "--reindex",
+                        ],
                         {"IACORRECT_INDEX_LOCK": str(lock_path), "EMBEDDING_MODEL": "fake-embedder"},
                     )
             finally:

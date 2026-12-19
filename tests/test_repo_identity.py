@@ -288,7 +288,9 @@ class TestSearchHintConditions(unittest.TestCase):
             repo = td_path / "repo"
             repo.mkdir()
             db = td_path / "index.db"
-            _make_db(db, roles=("code",), with_vectors=True)
+            # Code + test corpus: the hint is meaningful (test files exist) and
+            # role-aware — it must appear only while --include-tests is off.
+            _make_db(db, roles=("code", "test"), with_vectors=True)
             # 'zzzweak' embeds to the orthogonal vector -> sim 0 -> filtered at 0.99
             code, out, err = _run_search(
                 td_path, db, repo, ["zzzweak", "--min-sim", "0.99", "--include-tests"]

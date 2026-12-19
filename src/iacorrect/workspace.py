@@ -12,7 +12,7 @@ from pathlib import Path
 from iacorrect.config import ProjectConfig, WorkspaceConfig
 from iacorrect.db import connect
 from iacorrect.protocols import EmbedderProtocol
-from iacorrect.retriever import HybridRetriever, RetrievalHit
+from iacorrect.retriever import HybridRetriever, RetrievalHit, resolve_allowed_roles
 
 logger = logging.getLogger(__name__)
 _SENTENCE_SPLIT_RE = re.compile(r"(?<!\d)\.(?:\s|$)")
@@ -212,6 +212,7 @@ class WorkspaceRetriever:
         mode: str = "hybrid_graph",
         top_k: int = 20,
         include_tests: bool = False,
+        include_docs: bool = False,
         roles: tuple[str, ...] | None = None,
         likely_paths: list[str] | None = None,
         prebuilt_fts: bool = False,
@@ -219,11 +220,7 @@ class WorkspaceRetriever:
         scope_min_results: int = 3,
     ) -> list[RetrievalHit]:
         """Search files across primary and dependency projects with cross-project graph resolution."""
-        active_roles = (
-            roles
-            if roles is not None
-            else (("code", "test", "doc", "config") if include_tests else ("code",))
-        )
+        active_roles = resolve_allowed_roles(include_tests, include_docs, roles)
         all_hits: list[RetrievalHit] = []
         primary_files: list[str] = []
         sprefixes = [p.strip("/") for p in (search_scope or []) if p.strip("/")]
@@ -235,6 +232,7 @@ class WorkspaceRetriever:
                 mode=mode,
                 top_k=top_k,
                 include_tests=include_tests,
+                include_docs=include_docs,
                 roles=roles,
                 likely_paths=likely_paths,
                 prebuilt_fts=prebuilt_fts,
@@ -281,6 +279,7 @@ class WorkspaceRetriever:
         semantic_query: str | None = None,
         top_k: int = 12,
         include_tests: bool = False,
+        include_docs: bool = False,
         roles: tuple[str, ...] | None = None,
         likely_paths: list[str] | None = None,
         max_per_file: int = 3,
@@ -290,11 +289,7 @@ class WorkspaceRetriever:
         scope_min_results: int = 3,
     ) -> list[RetrievalHit]:
         """Search symbols across primary and dependency projects with cross-project graph resolution."""
-        active_roles = (
-            roles
-            if roles is not None
-            else (("code", "test", "doc", "config") if include_tests else ("code",))
-        )
+        active_roles = resolve_allowed_roles(include_tests, include_docs, roles)
         all_hits: list[RetrievalHit] = []
         primary_files: list[str] = []
         sprefixes = [p.strip("/") for p in (search_scope or []) if p.strip("/")]
@@ -305,6 +300,7 @@ class WorkspaceRetriever:
                 semantic_query=semantic_query,
                 top_k=top_k,
                 include_tests=include_tests,
+                include_docs=include_docs,
                 roles=roles,
                 likely_paths=likely_paths,
                 max_per_file=max_per_file,

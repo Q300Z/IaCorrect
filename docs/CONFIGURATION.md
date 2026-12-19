@@ -402,8 +402,9 @@ volontairement CLI-only (action unique, non réglable).
 # top = 10                          # nombre de résultats (1..200)
 # scope = "src/main/java"           # préfixes de dossiers (séparés par virgules)
 # min_sim = 0.45                    # similarité vectorielle minimale (0..1)
-# include_tests = false             # inclure tests/docs/config
-# no_reindex = false                # ne pas ré-indexer avant la recherche
+# include_tests = false             # inclure les tests (rôle « test ») dans les résultats
+# include_docs = false              # inclure la documentation (rôle « doc »)
+# no_reindex = true                 # la recherche ne réindexe pas (--reindex force ponctuellement)
 
 [analyze]
 # top = 12                          # fichiers de contexte (1..200)

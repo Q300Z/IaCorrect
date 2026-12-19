@@ -345,6 +345,7 @@ def _handle_search(
                     mode=s.search_mode,
                     top_k=s.search_top,
                     include_tests=s.search_include_tests,
+                    include_docs=s.search_include_docs,
                     search_scope=scope_list,
                 )
         else:
@@ -357,6 +358,7 @@ def _handle_search(
                     mode=s.search_mode,
                     top_k=s.search_top,
                     include_tests=s.search_include_tests,
+                    include_docs=s.search_include_docs,
                     search_scope=scope_list,
                 )
                 # Flag results whose file changed on disk since it was indexed.
@@ -410,42 +412,64 @@ def _handle_search(
     else:
         if not hits:
             indexed_count = 0
-            non_code_count = 0
+            test_count = 0
+            doc_count = 0
             if s.db_path.is_file():
                 c_chk = connect(s.db_path, read_only=True)
                 try:
                     indexed_count = int(
                         c_chk.execute("SELECT COUNT(*) FROM files").fetchone()[0]
                     )
-                    non_code_count = int(
+                    test_count = int(
                         c_chk.execute(
-                            "SELECT COUNT(*) FROM files WHERE file_role != 'code'"
+                            "SELECT COUNT(*) FROM files WHERE file_role = 'test'"
+                        ).fetchone()[0]
+                    )
+                    doc_count = int(
+                        c_chk.execute(
+                            "SELECT COUNT(*) FROM files WHERE file_role = 'doc'"
                         ).fetchone()[0]
                     )
                 finally:
                     c_chk.close()
+
+            def _widen_flags() -> list[str]:
+                """Flags whose role has indexable files NOT already included.
+
+                Suggesting --include-docs on a test-only corpus (or any flag
+                whose role is already covered / absent) is misleading noise.
+                """
+                return [
+                    flag
+                    for flag, needed in (
+                        ("--include-tests", test_count > 0 and not s.search_include_tests),
+                        ("--include-docs", doc_count > 0 and not s.search_include_docs),
+                    )
+                    if needed
+                ]
+
             if indexed_count == 0:
                 print(
                     "L'index est vide (0 fichier indexé) — vérifiez les exclusions ou extensions supportées."
                 )
             elif dropped:
-                # Only suggest widening the role scope when it is not already enabled.
-                include_hint = (
-                    ", ou utilisez --include-tests" if not s.search_include_tests else ""
-                )
+                widen = _widen_flags()
+                include_hint = f", ou utilisez {' ou '.join(widen)}" if widen else ""
                 print(
                     f"Aucun résultat au-dessus du seuil --min-sim {min_sim} — "
                     f"abaissez le seuil, vérifiez la requête{include_hint}."
                 )
             else:
                 print("Aucun résultat trouvé.")
-                # Only suggest --include-tests when the index actually contains non-code
-                # files; otherwise a code-only search already covers the whole corpus and
-                # the hint would be misleading noise.
-                if not s.search_include_tests and non_code_count > 0:
+                # Only suggest widening when the index actually contains files
+                # of a role not yet included; otherwise the code-only search
+                # already covers the whole corpus.
+                widen = _widen_flags()
+                if widen:
                     print(
-                        "Astuce : relancez avec --include-tests (ou --all-roles) pour inclure "
-                        "les tests, la documentation et les fichiers de configuration."
+                        "Astuce : relancez avec "
+                        f"{' et '.join(widen)} (ou --all-roles) pour inclure "
+                        "les tests et la documentation dans la recherche."
                     )
         for i, h in enumerate(hits, start=1):
             proj_tag = f"[{h.project}] " if h.project else ""

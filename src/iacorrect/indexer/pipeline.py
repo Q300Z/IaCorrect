@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import json
 import logging
@@ -11,6 +12,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
+from iacorrect import extractors as _extractors
 from iacorrect.config import Settings, effective_embedding_model
 from iacorrect.db import connect, init_schema, reset_index_db, split_identifier_tokens
 from iacorrect.embeddings import pack_vector
@@ -203,7 +205,7 @@ def _run_index_pipeline(
         settings, vcs, head_rev, full, emb_dim, force_reembed
     )
 
-    candidate_paths, deleted_paths, current_dirty = _compute_change_set(
+    candidate_paths, deleted_paths, current_dirty, fingerprint = _compute_change_set(
         conn, settings, vcs, last_rev, head_rev, prev_dirty
     )
 
@@ -223,6 +225,7 @@ def _run_index_pipeline(
         current_dirty,
         emb_dim,
         had_changes=bool(deleted_paths) or batch.upserted_files > 0,
+        reindex_fingerprint=fingerprint,
     )
 
     commits_stored, commit_vectors, commit_messages_generated = _sync_commit_messages(
@@ -366,6 +369,68 @@ def _open_index_db(
     return conn, last_rev, prev_dirty, full
 
 
+#: meta key persisting the E2 re-index fingerprint: proves the index is current
+#: for (head_rev, dirty working-tree set, extractor versions) so a later
+#: ``iacorrect index`` can skip the stale_rows scan and dirty re-verification.
+FINGERPRINT_META_KEY = "reindex_fingerprint"
+
+
+def _version_fingerprint() -> str:
+    """Stable identity of extractor output versions.
+
+    Read through the module at call time so tests can patch
+    ``iacorrect.extractors.EXTRACTOR_VERSION`` / ``LANGUAGE_VERSIONS`` and the
+    fingerprint follows. Covers both the global baseline (EXTRACTOR_VERSION,
+    which re-extracts every language) and per-language bumps above it.
+    """
+    declared = ",".join(
+        f"{lang}={ver}" for lang, ver in sorted(_extractors.LANGUAGE_VERSIONS.items())
+    )
+    return f"{_extractors.EXTRACTOR_VERSION}|{declared}"
+
+
+def _dirty_set_fingerprint(settings: Settings, rel_paths: set[str]) -> str:
+    """SHA-256 of (path, mtime_ns, size) for each dirty path, sorted.
+
+    Same currency as the staleness annotations elsewhere in the tool (mtime +
+    size), so a file edited between runs changes the hash even when the VCS
+    still reports the same path set.
+    """
+    digest = hashlib.sha256()
+    for rel in sorted(rel_paths):
+        try:
+            st = (settings.repo_dir / rel).stat()
+            digest.update(f"{rel}\t{st.st_mtime_ns}\t{st.st_size}\n".encode())
+        except OSError:
+            # Disappeared between enumeration and fingerprinting: sentinel so
+            # the hash can never equal a run where the file was present.
+            digest.update(f"{rel}\t-\t-\n".encode())
+    return digest.hexdigest()
+
+
+def _fingerprint_value(head_rev: str, dirty_hash: str, version_hash: str) -> str:
+    """Serialize the fingerprint stored in meta (JSON, stable key order)."""
+    return json.dumps(
+        {"head": head_rev, "dirty": dirty_hash, "ver": version_hash}, sort_keys=True
+    )
+
+
+def _read_stored_fingerprint(conn: sqlite3.Connection) -> dict | None:
+    """Return the persisted fingerprint dict, or None (absent/corrupt/old shape)."""
+    row = conn.execute(
+        "SELECT value FROM meta WHERE key = ?", (FINGERPRINT_META_KEY,)
+    ).fetchone()
+    if row is None:
+        return None
+    try:
+        data = json.loads(row["value"])
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(data, dict) or not {"head", "dirty", "ver"} <= set(data):
+        return None
+    return data
+
+
 def _compute_change_set(
     conn: sqlite3.Connection,
     settings: Settings,
@@ -373,12 +438,18 @@ def _compute_change_set(
     last_rev: str | None,
     head_rev: str,
     prev_dirty: set[str],
-) -> tuple[set[str], set[str], set[str]]:
-    """Compute upsert candidates, deletions and dirty paths for this run.
+) -> tuple[set[str], set[str], set[str], str | None]:
+    """Compute upsert candidates, deletions, dirty paths and the E2 fingerprint.
 
     Three modes: full scan (no previous revision), filesystem incremental
     (no VCS), and VCS-driven incremental (diff since last revision + uncommitted
     changes + re-verification of previously dirty paths).
+
+    Returns ``(candidate_paths, deleted_paths, current_dirty, fingerprint)``.
+    The fingerprint (JSON string) is only produced on the VCS incremental path
+    (None elsewhere) and must be persisted by :func:`_finalize_index` at the
+    end of the run — never before, so a crash mid-run can never leave a false
+    "up to date" claim behind.
     """
 
     deleted_paths: set[str] = set()
@@ -388,7 +459,8 @@ def _compute_change_set(
     if last_rev is None:
         candidate_paths.update(_walk_repo(settings))
         logger.info("Full scan: %d supported files found.", len(candidate_paths))
-    elif head_rev == "no-vcs" and last_rev == "no-vcs":
+        return candidate_paths, deleted_paths, current_dirty, None
+    if head_rev == "no-vcs" and last_rev == "no-vcs":
         disk_paths = set(_walk_repo(settings))
         db_paths = {r["path"] for r in conn.execute("SELECT path FROM files")}
         deleted_paths = db_paths - disk_paths
@@ -398,7 +470,10 @@ def _compute_change_set(
             len(candidate_paths),
             len(deleted_paths),
         )
+        return candidate_paths, deleted_paths, current_dirty, None
     else:
+        stored_fp = _read_stored_fingerprint(conn)
+
         if last_rev != head_rev:
             diff = vcs.diff_since(last_rev, head_rev)
             deleted_paths.update(diff.deleted_paths)
@@ -419,6 +494,30 @@ def _compute_change_set(
                 current_dirty.add(p)
             else:
                 deleted_paths.add(p)
+
+        # E2 : fingerprint of the run state — (head_rev, dirty set by
+        # path+mtime+size, extractor versions). When it matches the value
+        # persisted at the end of the previous run, the working tree is
+        # byte-identical to what was indexed last: skip the prev_dirty
+        # re-verification and the stale_rows scan, and drop the dirty
+        # candidates (already indexed, content hash would skip them anyway).
+        fp_dirty = _dirty_set_fingerprint(settings, current_dirty)
+        fp_ver = _version_fingerprint()
+        fingerprint = _fingerprint_value(head_rev, fp_dirty, fp_ver)
+        if (
+            last_rev == head_rev
+            and stored_fp is not None
+            and stored_fp.get("head") == head_rev
+            and stored_fp.get("dirty") == fp_dirty
+            and stored_fp.get("ver") == fp_ver
+        ):
+            candidate_paths.clear()
+            logger.info(
+                "Index up to date (fingerprint match at %s; %d dirty file(s) left untouched).",
+                head_rev[:10],
+                len(current_dirty),
+            )
+            return candidate_paths, deleted_paths, current_dirty, fingerprint
 
         # Re-verify previously dirty paths in case they were reverted or deleted
         for old_dp in prev_dirty:
@@ -461,7 +560,7 @@ def _compute_change_set(
                 len(deleted_paths),
             )
 
-    return candidate_paths, deleted_paths, current_dirty
+    return candidate_paths, deleted_paths, current_dirty, fingerprint
 
 
 def _purge_deleted_and_stale(
@@ -851,6 +950,7 @@ def _finalize_index(
     current_dirty: set[str],
     emb_dim: int,
     had_changes: bool,
+    reindex_fingerprint: str | None = None,
 ) -> int:
     """Apply co-change pairs (if the revision moved) and persist run metadata."""
     cochange_commits: list[list[str]] = []
@@ -884,6 +984,19 @@ def _finalize_index(
                     """,
                     (k, v),
                 )
+
+    # E2 : fingerprint written unconditionally (never gated by had_changes /
+    # revision / dirty-set comparisons) and only AFTER the work above — a run
+    # that crashes mid-index never persists a false "up to date" claim.
+    if reindex_fingerprint is not None:
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO meta(key, value) VALUES (?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                """,
+                (FINGERPRINT_META_KEY, reindex_fingerprint),
+            )
     return co_pairs
 
 
