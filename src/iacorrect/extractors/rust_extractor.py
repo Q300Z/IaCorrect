@@ -259,7 +259,7 @@ def _unquote_string(raw: str) -> str:
 class RustExtractor:
     """Tree-sitter extractor for ``.rs`` files (Cargo projects and scripts)."""
 
-    extensions = (".rs",)
+    extensions: tuple[str, ...] = (".rs",)
     # Cargo build artifacts and dependency lockfile.
     EXCLUDED_DIRS: frozenset[str] = frozenset({"target"})
     EXCLUDED_EXTENSIONS: frozenset[str] = frozenset({".lock"})

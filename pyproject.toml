@@ -39,7 +39,7 @@ allow-direct-references = true
 packages = ["src/iacorrect"]
 
 [dependency-groups]
-dev = ["ruff>=0.9.0"]
+dev = ["ruff>=0.9.0", "mypy>=1.14.0"]
 
 [tool.ruff]
 target-version = "py312"
@@ -48,3 +48,13 @@ line-length = 100
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 ignore = ["E501"]
+
+# Barème pragmatique : le code est annoté, on vérifie la cohérence des types.
+# `python_version` = version minimale supportée (requires-python >=3.12).
+[tool.mypy]
+python_version = "3.12"
+files = ["src/iacorrect"]
+ignore_missing_imports = true
+warn_redundant_casts = true
+no_implicit_optional = true
+strict_equality = true

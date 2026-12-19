@@ -38,7 +38,7 @@ def _collect_headings(node: Node, out: list[Node]) -> None:
 
 
 class MarkdownExtractor:
-    extensions = (".md",)
+    extensions: tuple[str, ...] = (".md",)
     EXCLUDED_DIRS: frozenset[str] = frozenset()
     EXCLUDED_EXTENSIONS: frozenset[str] = frozenset()
     #: Current output version per produced language. Bump the entry of a
@@ -65,7 +65,7 @@ class MarkdownExtractor:
                 sections.append((cur_title, 1, first_line - 1, lines[: first_line - 1]))
             for idx, node in enumerate(heading_nodes):
                 start_l = node.start_point.row + 1
-                raw = node.text.decode("utf-8", "replace")
+                raw = (node.text or b"").decode("utf-8", "replace")
                 title = raw.lstrip().lstrip("#").strip() or cur_title
                 cur_title = title
                 end_l = (
@@ -113,7 +113,7 @@ class MarkdownExtractor:
 class TextConfigExtractor:
     """Generic extractor for config, build, shell, and plain-text files."""
 
-    extensions = (".toml", ".yaml", ".yml", ".sh", ".gradle", ".kts", ".txt")
+    extensions: tuple[str, ...] = (".toml", ".yaml", ".yml", ".sh", ".gradle", ".kts", ".txt")
     EXCLUDED_DIRS: frozenset[str] = frozenset()
     EXCLUDED_EXTENSIONS: frozenset[str] = frozenset()
     #: Current output version per produced language. Bump the entry of a
@@ -149,7 +149,7 @@ class TextConfigExtractor:
 
 
 class PropertiesExtractor:
-    extensions = (".properties",)
+    extensions: tuple[str, ...] = (".properties",)
     EXCLUDED_DIRS: frozenset[str] = frozenset()
     EXCLUDED_EXTENSIONS: frozenset[str] = frozenset()
     #: Current output version per produced language. Bump the entry of a

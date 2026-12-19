@@ -36,11 +36,11 @@ def _tag_name(element: Node) -> str:
     if start_tag is None:
         return ""
     name = next((c for c in start_tag.children if c.type == "tag_name"), None)
-    return name.text.decode("utf-8", "replace").lower() if name else ""
+    return (name.text or b"").decode("utf-8", "replace").lower() if name else ""
 
 
 def _node_text(node: Node) -> str:
-    return node.text.decode("utf-8", "replace")
+    return (node.text or b"").decode("utf-8", "replace")
 
 
 def _subtree_text(node: Node) -> str:
@@ -59,7 +59,7 @@ def _subtree_text(node: Node) -> str:
 
 
 class HtmlExtractor:
-    extensions = (".html", ".htm", ".xhtml")
+    extensions: tuple[str, ...] = (".html", ".htm", ".xhtml")
     EXCLUDED_DIRS: frozenset[str] = frozenset()
     EXCLUDED_EXTENSIONS: frozenset[str] = frozenset()
     #: Current output version per produced language. Bump the entry of a

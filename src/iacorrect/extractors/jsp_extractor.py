@@ -49,7 +49,7 @@ def _parse_attrs(tag_text: str) -> dict[str, str]:
 
 
 class JspExtractor:
-    extensions = (".jsp", ".jspx", ".tag")
+    extensions: tuple[str, ...] = (".jsp", ".jspx", ".tag")
     EXCLUDED_DIRS: frozenset[str] = frozenset()
     EXCLUDED_EXTENSIONS: frozenset[str] = frozenset()
     #: Current output version per produced language. Bump the entry of a

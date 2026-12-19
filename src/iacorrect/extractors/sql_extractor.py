@@ -128,7 +128,7 @@ def _ts_ddl_objects(text: str) -> list[tuple[int, int, str, str]]:
         )
         if name_node is None:
             continue
-        obj_name = " ".join(name_node.text.decode("utf-8", "replace").split())
+        obj_name = " ".join((name_node.text or b"").decode("utf-8", "replace").split())
         # Statement boundary mirrors the regex pass so body_preview spans the
         # same text (tree-sitter statement nodes can end mid-clause).
         end_byte = _find_statement_end(text, child.start_byte, obj_type)
@@ -137,7 +137,7 @@ def _ts_ddl_objects(text: str) -> list[tuple[int, int, str, str]]:
 
 
 class SqlExtractor:
-    extensions = (".sql", ".pls", ".pkb", ".pks")
+    extensions: tuple[str, ...] = (".sql", ".pls", ".pkb", ".pks")
     EXCLUDED_DIRS: frozenset[str] = frozenset()
     EXCLUDED_EXTENSIONS: frozenset[str] = frozenset()
     #: Current output version per produced language. Bump the entry of a

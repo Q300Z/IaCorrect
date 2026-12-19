@@ -301,7 +301,7 @@ def _is_inside_raise(node: Node, source_bytes: bytes) -> bool:
 class ElixirExtractor:
     """Tree-sitter extractor for ``.ex`` / ``.exs`` files (modules, functions)."""
 
-    extensions = (".ex", ".exs")
+    extensions: tuple[str, ...] = (".ex", ".exs")
     # Mix build artifacts; "deps" holds fetched packages.
     EXCLUDED_DIRS: frozenset[str] = frozenset({"_build", "deps"})
     EXCLUDED_EXTENSIONS: frozenset[str] = frozenset()

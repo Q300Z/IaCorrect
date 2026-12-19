@@ -337,7 +337,7 @@ def _handle_search(
             # already; this catches --no-reindex and stale indexes instead of
             # silently returning cross-space results.
             _assert_index_embedding_matches(s)
-        if is_workspace_search:
+        if is_workspace_search and ws is not None:
             with WorkspaceRetriever(ws, args.project, embedder) as retriever:
                 hits = retriever.search_files(
                     lexical_query=args.query,

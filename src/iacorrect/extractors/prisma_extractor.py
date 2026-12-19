@@ -143,7 +143,7 @@ def _field_type_name(col: Node, source_bytes: bytes) -> str:
 class PrismaExtractor:
     """Tree-sitter extractor for Prisma schema files."""
 
-    extensions = (".prisma",)
+    extensions: tuple[str, ...] = (".prisma",)
     #: Prisma tooling (``prisma generate``/``migrate``) writes no build
     #: artifacts inside source trees that matter here.
     EXCLUDED_DIRS: frozenset[str] = frozenset()

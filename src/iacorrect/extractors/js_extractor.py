@@ -55,7 +55,7 @@ def _language_for(rel_path: str) -> Language:
 
 
 def _node_text(node: Node) -> str:
-    return node.text.decode("utf-8", errors="replace")
+    return (node.text or b"").decode("utf-8", errors="replace")
 
 
 def _has_default_export(node: Node) -> bool:
@@ -409,7 +409,7 @@ def extract_js_blocks(
 
 
 class JsExtractor:
-    extensions = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx")
+    extensions: tuple[str, ...] = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx")
     # Build outputs of the JS/TS toolchain (bundlers, frameworks, test runners).
     EXCLUDED_DIRS: frozenset[str] = frozenset(
         {

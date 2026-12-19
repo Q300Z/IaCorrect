@@ -284,8 +284,9 @@ class Settings:
         root = _default_project_root()
         load_dotenv((repo_hint if repo_hint is not None else root) / ".env")
         candidate = toml_path
-        if candidate is None and os.getenv("IACORRECT_CONFIG"):
-            candidate = Path(os.getenv("IACORRECT_CONFIG"))
+        env_config = os.getenv("IACORRECT_CONFIG")
+        if candidate is None and env_config:
+            candidate = Path(env_config)
         if candidate is None and repo_hint is not None:
             candidate = repo_hint / "iacorrect.toml"
         if candidate is None:
@@ -490,29 +491,33 @@ class WorkspaceConfig:
         max_ram_mb = (
             int(raw_max_ram) if raw_max_ram is not None else _env_int("IACORRECT_MAX_RAM_MB", None)
         )
+        raw_max_ram_percent = mem_sec.get("max_ram_percent")
         max_ram_percent = float(
-            mem_sec.get("max_ram_percent")
-            if mem_sec.get("max_ram_percent") is not None
+            raw_max_ram_percent
+            if raw_max_ram_percent is not None
             else os.getenv("IACORRECT_MAX_RAM_PERCENT", "70.0")
         )
+        raw_min_free_ram_mb = mem_sec.get("min_free_ram_mb")
         min_free_ram_mb = int(
-            mem_sec.get("min_free_ram_mb")
-            if mem_sec.get("min_free_ram_mb") is not None
+            raw_min_free_ram_mb
+            if raw_min_free_ram_mb is not None
             else os.getenv("IACORRECT_MIN_FREE_RAM_MB", "1024")
         )
+        raw_embed_batch_size = mem_sec.get("embed_batch_size")
         embed_batch_size = max(
             1,
             int(
-                mem_sec.get("embed_batch_size")
-                if mem_sec.get("embed_batch_size") is not None
+                raw_embed_batch_size
+                if raw_embed_batch_size is not None
                 else os.getenv("IACORRECT_EMBED_BATCH_SIZE", "16")
             ),
         )
+        raw_index_batch_files = mem_sec.get("index_batch_files")
         index_batch_files = max(
             1,
             int(
-                mem_sec.get("index_batch_files")
-                if mem_sec.get("index_batch_files") is not None
+                raw_index_batch_files
+                if raw_index_batch_files is not None
                 else os.getenv("IACORRECT_INDEX_BATCH_FILES", "100")
             ),
         )

@@ -410,7 +410,7 @@ class CppExtractor:
     """Tree-sitter extractor for C++ sources and headers."""
 
     #: ``.h`` is included on purpose: the C++ grammar parses C headers too.
-    extensions = (".cpp", ".cc", ".cxx", ".c++", ".hpp", ".hh", ".hxx", ".h++", ".h")
+    extensions: tuple[str, ...] = (".cpp", ".cc", ".cxx", ".c++", ".hpp", ".hh", ".hxx", ".h++", ".h")
     # Common CMake/IDE build directories (``build`` is not in BASE_EXCLUDED_DIRS).
     EXCLUDED_DIRS: frozenset[str] = frozenset(
         {"build", "out", "cmake-build-debug", "cmake-build-release"}

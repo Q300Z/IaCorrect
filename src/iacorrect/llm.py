@@ -144,10 +144,11 @@ class LLMClient:
                 resp.raise_for_status()
                 return resp
             except (httpx.TimeoutException, httpx.TransportError, httpx.HTTPStatusError) as exc:
-                status = getattr(getattr(exc, "response", None), "status_code", None)
+                response = getattr(exc, "response", None)
+                status = getattr(response, "status_code", None)
                 retryable = status is None or status in _RETRYABLE_STATUS
                 if status == 400 and not retryable:
-                    retryable = _is_transient_400(exc.response)
+                    retryable = _is_transient_400(response)
                 if not retryable or attempt >= self.max_retries:
                     raise
                 delay = min(60.0, 2.0**attempt) + random.uniform(0.0, 1.0)

@@ -192,7 +192,7 @@ def _cmd_config_show(args: argparse.Namespace, ws: WorkspaceConfig | None) -> No
         ),
         (
             "Embeddings — identité (contrat de l'index)",
-            emb_route.identity,
+            shown(emb_route.identity),
             "dérivée",
         ),
         (
@@ -569,10 +569,11 @@ def _cmd_config_validate(args: argparse.Namespace, ws: WorkspaceConfig | None) -
                         f"Exemple : [projects.{pname}]\n  path = \"./mon-repo\"")
                     continue
                 raw_path = Path(str(pdata["path"])).expanduser()
+                base_dir = toml_path.parent if toml_path is not None else Path.cwd()
                 proj_path = (
                     raw_path.resolve()
                     if raw_path.is_absolute()
-                    else (toml_path.parent / raw_path).resolve()
+                    else (base_dir / raw_path).resolve()
                 )
                 if not proj_path.is_dir():
                     add("Projets", "FAIL", f"Projet '{pname}'",

@@ -209,20 +209,20 @@ def _extract_type_names(
     return [t for t in found if t not in _IGNORED_TYPES]
 
 
-def _type_parameter_names(node: Node, source_bytes: bytes) -> set[str]:
+def _type_parameter_names(node: Node, source_bytes: bytes) -> frozenset[str]:
     """Names declared in a ``<T, ...>`` type_parameter_list (if any)."""
     params = node.child_by_field_name("type_parameters") or _child_by_type(
         node, "type_parameter_list"
     )
     names: set[str] = set()
     if params is None:
-        return names
+        return frozenset()
     for ch in params.children:
         if ch.type == "type_parameter":
             ident = ch.child_by_field_name("name") or _child_by_type(ch, "identifier")
             if ident is not None:
                 names.add(_node_text(ident, source_bytes).strip())
-    return names
+    return frozenset(names)
 
 
 def _collapse(text: str) -> str:
@@ -328,7 +328,7 @@ def _is_inside_throw(node: Node) -> bool:
 class CSharpExtractor:
     """Tree-sitter extractor for ``.cs`` files (namespaces, classes, methods)."""
 
-    extensions = (".cs",)
+    extensions: tuple[str, ...] = (".cs",)
     # .NET build output; "bin" is already covered by BASE_EXCLUDED_DIRS.
     EXCLUDED_DIRS: frozenset[str] = frozenset({"obj"})
     EXCLUDED_EXTENSIONS: frozenset[str] = frozenset()

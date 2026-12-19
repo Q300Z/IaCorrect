@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from iacorrect.config import Settings, effective_embedding_model
 from iacorrect.db import connect, init_schema, reset_index_db, split_identifier_tokens
@@ -848,7 +849,7 @@ def index_repository(
     )
     emb_dim = active_embedder.dim
 
-    pipeline_args = dict(
+    pipeline_args: dict[str, Any] = dict(
         vcs=vcs,
         head_rev=head_rev,
         emb_dim=emb_dim,

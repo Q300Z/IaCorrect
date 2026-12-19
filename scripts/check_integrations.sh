@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Vérifie les intégrations IaCorrect (lecture seule — ne modifie aucun fichier) :
 #   1. Syntaxe bash des scripts et hooks
-#   2. Plugin OpenCode : syntaxe TypeScript + smoke fonctionnel du runner
-#   3. Validation stricte du plugin Antigravity (agy, si présent)
-#   4. Dérive de la schema-map vs l'index réel (.iacorrect/index.db)
-#   5. Spécification d'arguments partagée (tool-spec.json ↔ CLI ↔ docs ↔ plugin)
-#   6. E2E OpenCode headless (opt-in : IACORRECT_E2E=1, voir scripts/e2e_opencode.sh)
+#   2. Qualité Python : ruff + mypy
+#   3. Plugin OpenCode : syntaxe TypeScript + smoke fonctionnel du runner
+#   4. Validation stricte du plugin Antigravity (agy, si présent)
+#   5. Dérive de la schema-map vs l'index réel (.iacorrect/index.db)
+#   6. Spécification d'arguments partagée (tool-spec.json ↔ CLI ↔ docs ↔ plugin)
+#   7. E2E OpenCode headless (opt-in : IACORRECT_E2E=1, voir scripts/e2e_opencode.sh)
 # Usage: scripts/check_integrations.sh
 set -uo pipefail
 
@@ -18,7 +19,7 @@ ok()   { printf '  OK   %s\n' "$1"; }
 ko()   { printf '  KO   %s\n' "$1" >&2; FAIL=1; }
 
 # --- 1. Syntaxe bash --------------------------------------------------------
-step "1/6 Syntaxe bash (scripts + hooks)"
+step "1/7 Syntaxe bash (scripts + hooks)"
 while IFS= read -r -d '' f; do
   if bash -n "$f" 2>/dev/null; then
     ok "${f#"${REPO_ROOT}/"}"
@@ -27,8 +28,27 @@ while IFS= read -r -d '' f; do
   fi
 done < <(find "${REPO_ROOT}/integrations" "${REPO_ROOT}/scripts" -name '*.sh' -type f -print0 | sort -z)
 
-# --- 2. Plugin OpenCode (TypeScript) ----------------------------------------
-step "2/6 Plugin OpenCode (TypeScript)"
+# --- 2. Qualité Python (ruff + mypy) ----------------------------------------
+step "2/7 Qualité Python (ruff + mypy)"
+RUFF="${REPO_ROOT}/.venv/bin/ruff"
+MYPY="${REPO_ROOT}/.venv/bin/mypy"
+if [[ -x "${RUFF}" && -x "${MYPY}" ]]; then
+  if "${RUFF}" check "${REPO_ROOT}/src" "${REPO_ROOT}/tests"; then
+    ok "ruff check src tests"
+  else
+    ko "ruff check src tests"
+  fi
+  if "${MYPY}" "${REPO_ROOT}/src/iacorrect"; then
+    ok "mypy src/iacorrect"
+  else
+    ko "mypy src/iacorrect"
+  fi
+else
+  echo "  SKIP .venv introuvable (uv sync pour l'installer)"
+fi
+
+# --- 3. Plugin OpenCode (TypeScript) ----------------------------------------
+step "3/7 Plugin OpenCode (TypeScript)"
 PLUGIN_TS="${REPO_ROOT}/integrations/opencode/.opencode/plugins/iacorrect.ts"
 RUNNER_TS="${REPO_ROOT}/integrations/opencode/.opencode/lib/iacorrect-runner.ts"
 
@@ -72,8 +92,8 @@ else
   ko "runner smoke test"
 fi
 
-# --- 3. Plugin Antigravity (validation stricte) ------------------------------
-step "3/6 Plugin Antigravity (validation stricte)"
+# --- 4. Plugin Antigravity (validation stricte) ------------------------------
+step "4/7 Plugin Antigravity (validation stricte)"
 if command -v agy >/dev/null 2>&1; then
   if agy plugin validate --strict "${REPO_ROOT}/integrations/antigravity/iacorrect" >/dev/null 2>&1; then
     ok "agy plugin validate --strict"
@@ -85,8 +105,8 @@ else
   echo "  SKIP 'agy' introuvable"
 fi
 
-# --- 4. Dérive schema-map vs index réel --------------------------------------
-step "4/6 Dérive schema-map vs index réel"
+# --- 5. Dérive schema-map vs index réel --------------------------------------
+step "5/7 Dérive schema-map vs index réel"
 DB_PATH="${REPO_ROOT}/.iacorrect/index.db"
 if [[ ! -f "${DB_PATH}" ]]; then
   echo "  SKIP index absent (${DB_PATH})"
@@ -130,8 +150,8 @@ PYEOF
   fi
 fi
 
-# --- 5. Spécification d'arguments partagée (P2-10) ----------------------------
-step "5/6 Spécification d'arguments (tool-spec.json ↔ CLI ↔ docs ↔ plugin)"
+# --- 6. Spécification d'arguments partagée (P2-10) ----------------------------
+step "6/7 Spécification d'arguments (tool-spec.json ↔ CLI ↔ docs ↔ plugin)"
 if [[ -x "${REPO_ROOT}/.venv/bin/python" ]]; then
   if "${REPO_ROOT}/.venv/bin/python" -m unittest discover -s "${REPO_ROOT}/tests" -p "test_tool_spec.py" >/dev/null 2>&1; then
     ok "tests/test_tool_spec.py (10 tests)"
@@ -143,10 +163,10 @@ else
   echo "  SKIP .venv absent (spec d'arguments non vérifiée)"
 fi
 
-# --- 6. E2E OpenCode headless (opt-in) ---------------------------------------
+# --- 7. E2E OpenCode headless (opt-in) ---------------------------------------
 # Désactivé par défaut : une session LLM réelle (~1-2 min). Activation :
 #   IACORRECT_E2E=1 ./scripts/check_integrations.sh
-step "6/6 E2E OpenCode headless"
+step "7/7 E2E OpenCode headless"
 if [[ "${IACORRECT_E2E:-0}" == "1" ]]; then
   if "${REPO_ROOT}/scripts/e2e_opencode.sh"; then
     ok "e2e_opencode.sh"

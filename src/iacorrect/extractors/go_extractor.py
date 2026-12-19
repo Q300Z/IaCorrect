@@ -176,18 +176,18 @@ def _extract_type_names(
     return [t for t in found if t not in _IGNORED_TYPES]
 
 
-def _type_parameter_names(node: Node, source_bytes: bytes) -> set[str]:
+def _type_parameter_names(node: Node, source_bytes: bytes) -> frozenset[str]:
     """Names declared in a ``[T any, ...]`` type_parameter_list (if any)."""
     params = _child_by_type(node, "type_parameter_list")
     names: set[str] = set()
     if params is None:
-        return names
+        return frozenset()
     for ch in params.children:
         if ch.type == "type_parameter_declaration":
             ident = ch.child_by_field_name("name") or _child_by_type(ch, "identifier")
             if ident is not None:
                 names.add(_node_text(ident, source_bytes).strip())
-    return names
+    return frozenset(names)
 
 
 def _collapse(text: str) -> str:
@@ -274,7 +274,7 @@ def _is_inside_error_call(node: Node, source_bytes: bytes) -> bool:
 class GoExtractor:
     """Tree-sitter extractor for ``.go`` files (packages, modules, commands)."""
 
-    extensions = (".go",)
+    extensions: tuple[str, ...] = (".go",)
     # Vendored dependencies are third-party code, not the project's own.
     EXCLUDED_DIRS: frozenset[str] = frozenset({"vendor"})
     # go.sum is a dependency lockfile.

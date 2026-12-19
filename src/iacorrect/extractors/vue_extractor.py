@@ -42,7 +42,7 @@ _TEXT_NODES = frozenset({"text", "entity"})
 
 
 def _node_text(node: Node) -> str:
-    return node.text.decode("utf-8", "replace")
+    return (node.text or b"").decode("utf-8", "replace")
 
 
 def _open_tag(node: Node) -> Node | None:
@@ -95,7 +95,7 @@ def _quoted_attr_value(open_tag: Node, attr_name: str) -> str | None:
 class VueExtractor:
     """Extractor for Vue/Nuxt .vue Single File Components."""
 
-    extensions = (".vue",)
+    extensions: tuple[str, ...] = (".vue",)
     # Nuxt/Vite build outputs (node_modules and dist are shared with the JS layer).
     EXCLUDED_DIRS: frozenset[str] = frozenset({"node_modules", "dist", "build", ".output", ".nuxt"})
     EXCLUDED_EXTENSIONS: frozenset[str] = frozenset()

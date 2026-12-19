@@ -67,7 +67,7 @@ def _find_line(text: str, needle: str, start_pos: int = 0) -> tuple[int, int]:
 
 
 class XmlExtractor:
-    extensions = (".xml",)
+    extensions: tuple[str, ...] = (".xml",)
     EXCLUDED_DIRS: frozenset[str] = frozenset()
     EXCLUDED_EXTENSIONS: frozenset[str] = frozenset()
     #: Current output version per produced language. Bump the entry of a
