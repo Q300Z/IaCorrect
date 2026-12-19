@@ -18,11 +18,11 @@ correctif fallback `git grep -F` `returncode not in (0, 1)` — git grep sort
 `tests/test_cli_json_exports.py` (5 tests), `CHANGELOG.md` +
 `ARCHITECTURE.md` créés. Gates verts : ruff OK, mypy **0 erreur/52
 fichiers**, **559/559 tests OK (skipped=1)**, `check_integrations.sh` vert.
-**6 commits non poussés** (`1931464`, `54be725`, `6a67670`, `73e7dcc` backfill
-D, `8cd7920` Lot F + commit de backfill Lot F à venir — origin/main =
-`a3fad0d`) — **push uniquement sur demande
-explicite**. Hash du commit Lot D backfillé dans ce fichier (commit docs
-autonome, précédé par `f084e6e` pour `dc434da`).
+**8 commits non poussés** (`1931464`, `54be725`, `6a67670`, `73e7dcc` backfill
+D, `8cd7920` Lot F, `4d311b6` backfill F, `810d78b` Lot G + commit de
+backfill Lot G à venir — origin/main = `a3fad0d`) — **push uniquement sur
+demande explicite**. Hash du commit Lot G backfillé dans ce fichier (commit
+docs autonome, précédé par `810d78b`).
 
 **Lot F (documentation externe) — F1/F2/F3/F4 FAITS, commit signé `8cd7920`** :
 - **F1 frontmatter** : `src/iacorrect/frontmatter.py` (parseur YAML minimal,
@@ -101,11 +101,11 @@ autonome, précédé par `f084e6e` pour `dc434da`).
   `tests/test_search_score_thresholds.py` (17). Gates verts : ruff OK,
   mypy 0 erreur/56 fichiers, **645/645 tests OK (skipped=1)**,
   `check_integrations.sh` vert. Docs : ROADMAP Lot G ✅, CHANGELOG Lot G
-  (`<hash>` à backfiller), CONFIGURATION.md `[search]`/`[docs]`,
+  (commit signé `810d78b`), CONFIGURATION.md `[search]`/`[docs]`,
   USAGE.md `--min-score`/`--max-score` + section corpus.
 
 Prochain lot : **F5 (différé, v2)** = liens `related_to`, synchronisation
-`_manifest.json`, etag. Lot G à committer (signé GPG) ; premier
+`_manifest.json`, etag. Lot G commité `810d78b` (signé GPG) ; premier
 `iacorrect docs index` réel sur `/home/tboutin/docs` (~4 200 pages) ensuite
 si pertinent.
 
@@ -118,8 +118,8 @@ si pertinent.
 - Hash backfillé dans ce fichier et inclus dans le **commit suivant** (pas de
   commit docs dédié). Backfills enregistrés : programme `dc434da` + `f084e6e`,
   Lot A `88db7cc`, Lot B `a3fad0d`, Lot E `1931464`, Lot C `54be725`, Lot D
-  `6a67670`, Lot F `8cd7920` ; hash du commit de backfill Lot F à backfiller
-  au commit suivant. Baseline
+  `6a67670`, Lot F `8cd7920` (backfill `4d311b6`), Lot G `810d78b` ; hash du
+  commit de backfill Lot G à backfiller au commit suivant. Baseline
   origin/main = `a3fad0d` (lots poussés entre sessions ; ancien repère
   `12b7434`).
 - **« AUCUN commit tant que l'utilisateur ne le demande pas »** : ordre ponctuel
@@ -447,12 +447,12 @@ si pertinent.
 7. Au prochain run d'indexation réel : vérifier que le volume de lectures
    chute (attendu : ~2 lectures/symbole au lieu de ~360 — mesurer via
    `/proc/<pid>/io` pendant le run). La migration v7 est déjà appliquée.
- 8. **Lot G — IMPLÉMENTÉ, À COMMITTER** : corpus « tout format » (G1,
+ 8. **Lot G — FAIT** (commit signé `810d78b`) : corpus « tout format » (G1,
     `GenericTextExtractor` + `allow_generic_text`) + seuils de score
     `[search].min_score`/`max_score` + `--min-score`/`--max-score` (G2).
     Détail dans « Objectif en cours » ci-dessus ; 645/645 tests, gates
-    verts ; CHANGELOG/ROADMAP/NOTES/CONFIGURATION/USAGE mis à jour (hash
-    `<hash>` à backfiller au commit suivant). Après commit : premier
+    verts ; CHANGELOG/ROADMAP/NOTES/CONFIGURATION/USAGE mis à jour ; hash
+    backfillé au commit docs suivant. Après commit : premier
     `iacorrect docs index` réel sur `/home/tboutin/docs` si pertinent.
 
 **ROADMAP réécrite (2026-12-19)** : `docs/ROADMAP.md` ne dit plus « rien n'est

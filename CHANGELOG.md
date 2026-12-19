@@ -10,7 +10,7 @@ le hash du commit correspondant.
 
 ## [Non publié]
 
-### Lot G — Corpus « tout format » + seuils de score (`<hash>`)
+### Lot G — Corpus « tout format » + seuils de score (`810d78b`)
 
 **Ajouté**
 

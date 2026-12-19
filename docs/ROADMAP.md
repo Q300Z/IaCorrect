@@ -181,7 +181,7 @@ recherche multi-corpus).
 
 ## Lot G — Corpus « tout format » + seuils de score (implémenté 2026-12-19)
 
-> **Statut : implémenté** (commit à backfiller). Deux demandes utilisateur
+> **Statut : implémenté** (commit signé `810d78b`). Deux demandes utilisateur
 > post-Lot F, traitées dans le même lot :
 
 ### G1 — Corpus documentaire agnostique au format ✅
