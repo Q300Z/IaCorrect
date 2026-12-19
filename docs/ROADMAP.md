@@ -15,7 +15,7 @@
 | C | Tests `agent_unindexed.py` + `fs_tools.py` (47 tests) + correctif fallback `git grep -F` ; `memory_guard.py` déjà couvert (6 tests) | ✅ commité `54be725` |
 | D | `--json` benchmark/compare + `CHANGELOG.md` + `ARCHITECTURE.md` | ✅ commité `6a67670` |
 | E | Défauts recherche/index + flags + `config init` complet (demande utilisateur 2026-12-19) | ✅ commité `1931464` |
-| F | Documentation externe : frontmatter, index de corpus, recherche multi-corpus (analyse utilisateur 2026-12-19) | ✅ F1–F4 implémentés (commit à backfiller) — détails ci-dessous ; F5 différé |
+| F | Documentation externe : frontmatter, index de corpus, recherche multi-corpus (analyse utilisateur 2026-12-19) | ✅ commité `8cd7920` (F1–F4 ; F5 différé) — détails ci-dessous |
 
 **Ordre d'attaque : E ✅ → C → D → F** (C/D = hygiène déjà cadrées ; F = gros
 lot construit sur E, dont la section `[docs]` de config est prête).

@@ -18,12 +18,13 @@ correctif fallback `git grep -F` `returncode not in (0, 1)` — git grep sort
 `tests/test_cli_json_exports.py` (5 tests), `CHANGELOG.md` +
 `ARCHITECTURE.md` créés. Gates verts : ruff OK, mypy **0 erreur/52
 fichiers**, **559/559 tests OK (skipped=1)**, `check_integrations.sh` vert.
-**4 commits non poussés** (`1931464`, `54be725`, `6a67670` Lot D + commit
-backfill — origin/main = `a3fad0d`) — **push uniquement sur demande
+**6 commits non poussés** (`1931464`, `54be725`, `6a67670`, `73e7dcc` backfill
+D, `8cd7920` Lot F + commit de backfill Lot F à venir — origin/main =
+`a3fad0d`) — **push uniquement sur demande
 explicite**. Hash du commit Lot D backfillé dans ce fichier (commit docs
 autonome, précédé par `f084e6e` pour `dc434da`).
 
-**Lot F (documentation externe) — F1/F2/F3/F4 FAITS, NON COMMITTÉS** :
+**Lot F (documentation externe) — F1/F2/F3/F4 FAITS, commit signé `8cd7920`** :
 - **F1 frontmatter** : `src/iacorrect/frontmatter.py` (parseur YAML minimal,
   sans PyYAML ; clés vides ignorées ; lignes vidées pour préserver la
   numérotation) ; `MarkdownExtractor` intégré (corps nettoyé, squelette
@@ -64,11 +65,11 @@ autonome, précédé par `f084e6e` pour `dc434da`).
   `tests/test_doc_chunks.py` (10 tests).
 - Gates verts : **618/618 tests (skipped=1)**, ruff OK, mypy 0 erreur/56
   fichiers, `check_integrations.sh` OK. Docs mises à jour (ROADMAP F ✅
-  F1–F4, CHANGELOG entrée Lot F). **Commit signé Lot F à faire** + hash
-  backfillé au commit suivant.
+  F1–F4, CHANGELOG entrée Lot F). **Commit signé Lot F fait : `8cd7920`**
+  (backfill dans le commit docs suivant).
 
 Prochain lot : **F5 (différé, v2)** = liens `related_to`, synchronisation
-`_manifest.json`, etag ; avant cela : commit signé Lot F (F1–F4) + backfill.
+`_manifest.json`, etag. Lot F commité `8cd7920` (F1–F4).
 
 ## Décisions prises & contraintes
 
@@ -79,7 +80,8 @@ Prochain lot : **F5 (différé, v2)** = liens `related_to`, synchronisation
 - Hash backfillé dans ce fichier et inclus dans le **commit suivant** (pas de
   commit docs dédié). Backfills enregistrés : programme `dc434da` + `f084e6e`,
   Lot A `88db7cc`, Lot B `a3fad0d`, Lot E `1931464`, Lot C `54be725`, Lot D
-  `6a67670` ; hash du commit Lot F à backfiller au commit suivant. Baseline
+  `6a67670`, Lot F `8cd7920` ; hash du commit de backfill Lot F à backfiller
+  au commit suivant. Baseline
   origin/main = `a3fad0d` (lots poussés entre sessions ; ancien repère
   `12b7434`).
 - **« AUCUN commit tant que l'utilisateur ne le demande pas »** : ordre ponctuel
@@ -389,12 +391,12 @@ Prochain lot : **F5 (différé, v2)** = liens `related_to`, synchronisation
    inclut tests+docs par défaut (inchangé) ; `config init` → toml COMPLET
    commenté ([memory] incluse, [docs] commentée — lot F). Détail dans
    « Fichiers modifiés / clés » ci-dessus ; commit signé `1931464`.
-4. **Lot F — FAIT (non commité)** : documentation externe — F1 frontmatter →
+4. **Lot F — FAIT** : documentation externe — F1 frontmatter →
    table `doc_meta` ; F2 `[docs]` corpus en lecture seule, base propre par
    corpus (`iacorrect docs`) ; F3 recherche multi-corpus fusion RRF +
    provenance (`--no-docs-corpus`) ; F4 chunks ≤ 2 000 car. + réutilisation
    embeddings par hash ; F5 différé (liens, manifest, etag). Détail dans
-   « Fichiers modifiés / clés » ci-dessus ; commit signé à faire.
+   « Fichiers modifiés / clés » ci-dessus ; commit signé `8cd7920`.
 5. **Lot C — FAIT** : `tests/test_fs_tools.py` + `tests/test_agent_unindexed.py`
    (47 tests ; `_exec_tool` + `explore_unindexed` avec LLM scripté) ;
    `memory_guard.py` déjà couvert (6 tests dédiés, aucun gap) ; correctif

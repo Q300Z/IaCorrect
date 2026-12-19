@@ -10,7 +10,7 @@ le hash du commit correspondant.
 
 ## [Non publié]
 
-### Lot F — Documentation externe : frontmatter, corpus `[docs]`, recherche multi-corpus, chunks (`à backfiller`)
+### Lot F — Documentation externe : frontmatter, corpus `[docs]`, recherche multi-corpus, chunks (`8cd7920`)
 
 **Ajouté**
 
