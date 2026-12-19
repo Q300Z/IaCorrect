@@ -284,6 +284,16 @@ def _cmd_config_show(args: argparse.Namespace, ws: WorkspaceConfig | None) -> No
             origin(None, search_sec.get("min_sim") is not None, ()),
         ),
         (
+            "Réglages — search : min-score",
+            shown(s.search_min_score) if s.search_min_score is not None else "(désactivé)",
+            origin(None, search_sec.get("min_score") is not None, ()),
+        ),
+        (
+            "Réglages — search : max-score",
+            shown(s.search_max_score) if s.search_max_score is not None else "(désactivé)",
+            origin(None, search_sec.get("max_score") is not None, ()),
+        ),
+        (
             "Réglages — search : inclure les tests",
             "activé" if s.search_include_tests else "désactivé",
             origin(None, search_sec.get("include_tests") is not None, ()),
@@ -436,6 +446,8 @@ include_docs = false                     # inclure la documentation (rôle « do
 no_reindex = true                        # la recherche ne réindexe pas (--reindex force)
 # scope = "src/main/java"                # préfixes de dossiers (séparés par virgules)
 # min_sim = 0.45                         # seuil de similarité vectorielle minimal (0..1)
+# min_score = 0.02                       # score final minimal accepté (échelle selon le mode)
+# max_score = 1.0                        # score final maximal accepté (optionnel)
 
 [analyze]
 top = 12                                 # fichiers de contexte
@@ -445,8 +457,8 @@ max_tool_turns = 3                       # tours d'outils indexés (Pass 2)
 max_rows = 100                           # lignes max affichées (0 = illimité)
 
 # [docs]                                 # (lot F) documentation externe :
-# enabled = false                        # corpus Markdown additionnel, lecture seule
-# paths = ["~/docs"]                     # répertoires de guides à fusionner (RRF)
+# enabled = false                        # corpus documentaire tout format, lecture seule
+# paths = ["~/docs"]                     # répertoires (MD, .rst, projet de code…) fusionnés (RRF)
 
 [projects.{name}]
 vcs = "auto"                             # auto | git | svn | none
@@ -528,8 +540,8 @@ def _cmd_config_validate(args: argparse.Namespace, ws: WorkspaceConfig | None) -
             "assume_yes",
             "max_cochange_files",
         },
-        "search": {"mode", "top", "scope", "min_sim", "include_tests", "include_docs",
-                   "no_reindex"},
+        "search": {"mode", "top", "scope", "min_sim", "min_score", "max_score",
+                   "include_tests", "include_docs", "no_reindex"},
         "analyze": {"top", "max_tool_turns"},
         "query": {"max_rows"},
     }

@@ -439,6 +439,33 @@ def _handle_search(
             if corpus_lists:
                 hits = fuse_hits_rrf([(1.0, hits), *corpus_lists], top_k=s.search_top)
 
+    # Seuils de score (toml [search].min_score/max_score ou --min-score/--max-score) :
+    # fenêtrage sur le score **final** des hits — après fusion RRF le cas échéant,
+    # donc sur l'échelle effectivement affichée. Indépendant de --min-sim (qui
+    # porte sur la similarité vectorielle brute, pas sur le score de fusion).
+    min_score = s.search_min_score
+    max_score = s.search_max_score
+    if min_score is not None or max_score is not None:
+        before = len(hits)
+        hits = [
+            h
+            for h in hits
+            if (min_score is None or h.score >= min_score)
+            and (max_score is None or h.score <= max_score)
+        ]
+        dropped = before - len(hits)
+        if dropped:
+            bounds = []
+            if min_score is not None:
+                bounds.append(f">= {min_score}")
+            if max_score is not None:
+                bounds.append(f"<= {max_score}")
+            print(
+                f"[IaCorrect] score hors fenêtre ({' et '.join(bounds)}) : "
+                f"{dropped} résultat(s) filtré(s).",
+                file=sys.stderr,
+            )
+
     min_sim = s.search_min_sim
     dropped = 0
     if min_sim is not None:

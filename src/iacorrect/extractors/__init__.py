@@ -30,6 +30,7 @@ from iacorrect.extractors.python_extractor import PythonExtractor
 from iacorrect.extractors.rust_extractor import RustExtractor
 from iacorrect.extractors.sql_extractor import SqlExtractor
 from iacorrect.extractors.text_extractors import (
+    GenericTextExtractor,
     MarkdownExtractor,
     PropertiesExtractor,
     TextConfigExtractor,
@@ -55,9 +56,13 @@ _EXTRACTORS: tuple[FileExtractor, ...] = (
     MarkdownExtractor(),
     PropertiesExtractor(),
     TextConfigExtractor(),
+    GenericTextExtractor(),
 )
 
 _TEXT_CONFIG_EXTRACTOR = TextConfigExtractor()
+#: Repli texte brut (lot F — corpus « tout format ») : jamais dispatché par
+#: extension, seulement via ``get_extractor(..., allow_generic_text=True)``.
+_GENERIC_TEXT_EXTRACTOR = GenericTextExtractor()
 
 REGISTRY: dict[str, FileExtractor] = {
     ext: extractor for extractor in _EXTRACTORS for ext in extractor.extensions
@@ -134,20 +139,30 @@ def default_excluded_extensions() -> frozenset[str]:
     return DEFAULT_EXCLUDED_EXTENSIONS
 
 
-def get_extractor(rel_path: str) -> FileExtractor | None:
-    """Return matching extractor for a relative file path."""
+def get_extractor(rel_path: str, allow_generic_text: bool = False) -> FileExtractor | None:
+    """Return matching extractor for a relative file path.
+
+    ``allow_generic_text`` active le repli texte brut (lot F — corpus
+    documentaires de **n'importe quel format**) : un fichier sans extension
+    connue est alors extrait en texte simple au lieu d'être ignoré. Désactivé
+    par défaut — l'indexation d'un projet de code reste stricte.
+    """
     low = rel_path.lower()
     if Path(low).name in ("makefile", "gnumakefile"):
         return _TEXT_CONFIG_EXTRACTOR
     for ext, extractor in REGISTRY.items():
         if low.endswith(ext):
             return extractor
+    if allow_generic_text:
+        return _GENERIC_TEXT_EXTRACTOR
     return None
 
 
-def extract_file(repo_dir: Path, rel_path: str) -> FileExtraction | None:
+def extract_file(
+    repo_dir: Path, rel_path: str, allow_generic_text: bool = False
+) -> FileExtraction | None:
     """Parse a repository file using the registered language extractor."""
-    extractor = get_extractor(rel_path)
+    extractor = get_extractor(rel_path, allow_generic_text=allow_generic_text)
     if extractor is None:
         return None
     full_path = repo_dir / rel_path

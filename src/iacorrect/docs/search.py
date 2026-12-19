@@ -41,6 +41,13 @@ RRF_K: float = 60.0
 #: dépendances de workspace, ``WorkspaceRetriever``).
 CORPUS_WEIGHT: float = 0.85
 
+#: Rôles autorisés pour un corpus documentaire (lot F) : un corpus est de
+#: fait entièrement documentaire — tous ses fichiers (guides, code, tests,
+#: configs d'un corpus-projet, texte brut…) sont cherchables sans filtre de
+#: rôle. Tuple explicite passé à ``search_files`` : court-circuite
+#: ``resolve_allowed_roles`` (qui ne connaît que code/test/doc).
+CORPUS_ROLES: tuple[str, ...] = ("code", "doc", "test", "config")
+
 
 def fuse_hits_rrf(
     lists: Sequence[tuple[float, Sequence[RetrievalHit]]],
@@ -93,9 +100,10 @@ def search_corpora(
       faire échouer la recherche) ;
     - base indexée avec un autre modèle d'embedding → avertissement et
       corpus ignoré (les vecteurs seraient comparés entre espaces) ;
-    - sinon recherche ``search_files`` avec le rôle ``doc`` toujours inclus
-      (un corpus est fait de pages documentaires), staleness annotée contre
-      le corpus, puis provenance ``source_url`` depuis ``doc_meta``.
+    - sinon recherche ``search_files`` avec les rôles explicites
+      :func:`CORPUS_ROLES` (un corpus est documentaire de bout en bout —
+      code, tests et configs d'un corpus-projet compris), staleness annotée
+      contre le corpus, puis provenance ``source_url`` depuis ``doc_meta``.
 
     Retourne une liste de ``(slug, chemin du corpus, hits)`` dans l'ordre
     des chemins déclarés. Vide si ``docs_enabled`` est faux ou aucun chemin.
@@ -140,7 +148,10 @@ def search_corpora(
                 semantic_query=query,
                 mode=mode,
                 top_k=top_k,
-                include_docs=True,  # corpus = pages doc, toujours incluses
+                # Corpus « tout format » : tous les rôles cherchables (voir
+                # CORPUS_ROLES) — remplace l'ancien ``include_docs=True`` qui
+                # excluait silencieusement code/tests/configs d'un corpus-projet.
+                roles=CORPUS_ROLES,
             )
             annotate_staleness(conn, hits, corpus_path)
             _attach_source_urls(conn, hits)

@@ -1,4 +1,4 @@
-"""Markdown and .properties extractors."""
+"""Markdown, .properties and generic-text extractors."""
 
 from __future__ import annotations
 
@@ -36,6 +36,87 @@ def _collect_headings(node: Node, out: list[Node]) -> None:
         return
     for child in node.children:
         _collect_headings(child, out)
+
+
+def split_chunked(
+    lines: list[str], max_chars: int
+) -> list[tuple[int, int, str]]:
+    """Découpe des lignes en chunks d'au plus ``max_chars`` caractères (Lot F4).
+
+    Le découpage préfère les frontières de paragraphe (lignes vides) ; un
+    paragraphe surdimensionné est découpé à la dure (au caractère, en
+    préférant une frontière d'espace). Retourne des tuples
+    ``(début, fin, texte)`` avec des offsets de **lignes relatifs au
+    début de la section** (bornes incluses), pour préserver la
+    provenance ligne par ligne.
+
+    Partagé par ``MarkdownExtractor`` (sections longues) et
+    ``GenericTextExtractor`` (fichiers sans format connu — corpus
+    documentaires « tout format », lot F).
+    """
+    body = "\n".join(lines).strip()
+    if not body:
+        return []
+    if len(body) <= max_chars:
+        return [(0, len(lines) - 1, body)]
+
+    # Paragraphes = lignes non vides consécutives.
+    paras: list[tuple[int, int, str]] = []
+    start: int | None = None
+    buf: list[str] = []
+    for i, line in enumerate(lines):
+        if line.strip():
+            if start is None:
+                start = i
+            buf.append(line)
+        elif buf:
+            paras.append((start if start is not None else 0, i - 1, "\n".join(buf)))
+            start = None
+            buf = []
+    if buf:
+        paras.append((start if start is not None else 0, len(lines) - 1, "\n".join(buf)))
+
+    chunks: list[tuple[int, int, str]] = []
+    cur: list[tuple[int, int, str]] = []
+    cur_len = 0
+
+    def flush() -> None:
+        nonlocal cur, cur_len
+        if cur:
+            chunks.append((cur[0][0], cur[-1][1], "\n\n".join(p[2] for p in cur)))
+            cur = []
+            cur_len = 0
+
+    for p_start, p_end, p_text in paras:
+        if len(p_text) > max_chars:
+            # Paragraphe surdimensionné : découpe à la dure.
+            flush()
+            pos = 0
+            span = max(1, p_end - p_start + 1)
+            while pos < len(p_text):
+                end = min(pos + max_chars, len(p_text))
+                piece = p_text[pos:end]
+                if end < len(p_text):
+                    cut = piece.rfind(" ")
+                    if cut > max_chars // 2:
+                        piece = piece[:cut]
+                        end = pos + len(piece)
+                # Offsets de lignes : approximation proportionnelle dans
+                # le paragraphe (le découpe dure n'a pas de frontière de
+                # ligne fiable).
+                o_start = p_start + int(pos / len(p_text) * span)
+                o_end = min(p_end, p_start + int(end / len(p_text) * span))
+                chunks.append((o_start, max(o_start, o_end), piece))
+                pos = end
+            continue
+        add = len(p_text) + (2 if cur else 0)
+        if cur_len + add > max_chars:
+            flush()
+            add = len(p_text)
+        cur.append((p_start, p_end, p_text))
+        cur_len += add
+    flush()
+    return chunks
 
 
 class MarkdownExtractor:
@@ -147,79 +228,8 @@ class MarkdownExtractor:
     def _split_chunked(
         lines: list[str], max_chars: int
     ) -> list[tuple[int, int, str]]:
-        """Découpe les lignes d'une section en chunks d'au plus ``max_chars``
-        caractères (Lot F4).
-
-        Le découpage préfère les frontières de paragraphe (lignes vides) ; un
-        paragraphe surdimensionné est découpé à la dure (au caractère, en
-        préférant une frontière d'espace). Retourne des tuples
-        ``(début, fin, texte)`` avec des offsets de **lignes relatifs au
-        début de la section** (bornes incluses), pour préserver la
-        provenance ligne par ligne.
-        """
-        body = "\n".join(lines).strip()
-        if not body:
-            return []
-        if len(body) <= max_chars:
-            return [(0, len(lines) - 1, body)]
-
-        # Paragraphes = lignes non vides consécutives.
-        paras: list[tuple[int, int, str]] = []
-        start: int | None = None
-        buf: list[str] = []
-        for i, line in enumerate(lines):
-            if line.strip():
-                if start is None:
-                    start = i
-                buf.append(line)
-            elif buf:
-                paras.append((start if start is not None else 0, i - 1, "\n".join(buf)))
-                start = None
-                buf = []
-        if buf:
-            paras.append((start if start is not None else 0, len(lines) - 1, "\n".join(buf)))
-
-        chunks: list[tuple[int, int, str]] = []
-        cur: list[tuple[int, int, str]] = []
-        cur_len = 0
-
-        def flush() -> None:
-            nonlocal cur, cur_len
-            if cur:
-                chunks.append((cur[0][0], cur[-1][1], "\n\n".join(p[2] for p in cur)))
-                cur = []
-                cur_len = 0
-
-        for p_start, p_end, p_text in paras:
-            if len(p_text) > max_chars:
-                # Paragraphe surdimensionné : découpe à la dure.
-                flush()
-                pos = 0
-                span = max(1, p_end - p_start + 1)
-                while pos < len(p_text):
-                    end = min(pos + max_chars, len(p_text))
-                    piece = p_text[pos:end]
-                    if end < len(p_text):
-                        cut = piece.rfind(" ")
-                        if cut > max_chars // 2:
-                            piece = piece[:cut]
-                            end = pos + len(piece)
-                    # Offsets de lignes : approximation proportionnelle dans
-                    # le paragraphe (le découpe dure n'a pas de frontière de
-                    # ligne fiable).
-                    o_start = p_start + int(pos / len(p_text) * span)
-                    o_end = min(p_end, p_start + int(end / len(p_text) * span))
-                    chunks.append((o_start, max(o_start, o_end), piece))
-                    pos = end
-                continue
-            add = len(p_text) + (2 if cur else 0)
-            if cur_len + add > max_chars:
-                flush()
-                add = len(p_text)
-            cur.append((p_start, p_end, p_text))
-            cur_len += add
-        flush()
-        return chunks
+        """Délègue à :func:`split_chunked` (partagé avec GenericTextExtractor)."""
+        return split_chunked(lines, max_chars)
 
 
 class TextConfigExtractor:
@@ -257,6 +267,64 @@ class TextConfigExtractor:
             file_role=role,
             class_skeleton=sym.signature,
             symbols=[sym],
+        )
+
+
+class GenericTextExtractor:
+    """Repli « texte brut » : tout fichier sans extracteur dédié (lot F — corpus).
+
+    Activé **uniquement** quand l'appelant l'autorise explicitement
+    (``allow_generic_text`` — indexation des corpus documentaires, qui peuvent
+    avoir n'importe quelle structure : projet de code, ``.rst``/``.adoc``,
+    ``Dockerfile``, fichiers sans extension…). L'indexation d'un projet de code
+    reste stricte (extensions connues uniquement) : ce repli garantit qu'aucun
+    format inattendu n'est silencieusement ignoré dans un corpus.
+    """
+
+    #: Jamais dispatché par extension : le repli est explicite (voir
+    #: ``get_extractor(..., allow_generic_text=True)``).
+    extensions: tuple[str, ...] = ()
+    EXCLUDED_DIRS: frozenset[str] = frozenset()
+    EXCLUDED_EXTENSIONS: frozenset[str] = frozenset()
+    #: Nouveau repli (lot F) : pas d'historique à migrer, version = baseline.
+    OUTPUT_VERSIONS: ClassVar[dict[str, int]] = {"text": 2}
+
+    #: Même coupe que ``MarkdownExtractor`` : un fichier long est découpé en
+    #: chunks entièrement indexés (FTS + embeddings par chunk).
+    MAX_CHUNK_CHARS: ClassVar[int] = 2000
+
+    def extract(self, rel_path: str, text: str, content_hash: str) -> FileExtraction:
+        fname = Path(rel_path).name
+        lines = text.splitlines()
+        chunks = split_chunked(lines, self.MAX_CHUNK_CHARS)
+        total = len(chunks)
+        symbols: list[ExtractedSymbol] = []
+        for idx, (off_start, off_end, chunk_text) in enumerate(chunks, 1):
+            name = fname if total == 1 else f"{fname} ({idx}/{total})"
+            symbols.append(
+                ExtractedSymbol(
+                    parent_name=rel_path,
+                    name=name[:120],
+                    symbol_type="doc_section",
+                    signature=f"text: {fname}",
+                    doc="",
+                    body_preview=chunk_text,
+                    start_line=off_start + 1,
+                    end_line=off_end + 1,
+                    content_hash=sha256_text(chunk_text),
+                )
+            )
+        return FileExtraction(
+            path=rel_path,
+            content_hash=content_hash,
+            language="text",
+            # Un corpus est de la documentation quel que soit son format :
+            # le repli est toujours documentaire.
+            file_role="doc",
+            # Squelette lexical (canal fts_files) : début du fichier — un
+            # format inconnu doit rester matchable directement.
+            class_skeleton=text[:1600],
+            symbols=symbols,
         )
 
 

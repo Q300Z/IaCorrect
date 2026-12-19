@@ -652,7 +652,11 @@ def _index_candidate_batches(
 
         t0 = time.perf_counter()
         for rel_path in batch_paths:
-            ext = extract_file(settings.repo_dir, rel_path)
+            ext = extract_file(
+                settings.repo_dir,
+                rel_path,
+                allow_generic_text=settings.allow_generic_text,
+            )
             if ext is None:
                 continue
             existing = conn.execute(

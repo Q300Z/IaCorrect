@@ -1,11 +1,15 @@
 """Indexation d'un corpus documentaire externe dans sa propre base (Lot F2).
 
-Principe : un corpus est un répertoire de pages Markdown (guides avec
-frontmatter YAML) que IaCorrect **ne modifie jamais**. L'indexation écrit
-uniquement dans une base SQLite dédiée, stockée **hors du corpus** (à côté
-de l'index du projet, ``<dossier de l'index>/corpus/<slug>.db``) — la
-garantie « lecture seule » porte sur les sources, jamais sur l'emplacement
-de la base.
+Principe : un corpus est un répertoire documentaire de **tout format**
+(pages Markdown avec frontmatter, projet de code, texte brut…) que IaCorrect
+**ne modifie jamais**. L'indexation écrit uniquement dans une base SQLite
+dédiée, stockée **hors du corpus** (à côté de l'index du projet,
+``<dossier de l'index>/corpus/<slug>.db``) — la garantie « lecture seule »
+porte sur les sources, jamais sur l'emplacement de la base.
+
+Les fichiers sans extension connue (ou d'extension inconnue) sont extraits
+en texte brut via le repli ``GenericTextExtractor`` activé par
+``index_corpus`` : aucun format n'est silencieusement ignoré dans un corpus.
 
 Aucune obligation LLM : les résumés et messages de commit (phases LLM du
 pipeline) sont désactivés pour les corpus — un corpus de milliers de pages
@@ -57,13 +61,16 @@ def index_corpus(
     embedder: EmbedderProtocol | None = None,
     memory_guard: MemoryGuard | None = None,
 ) -> dict:
-    """Indexe un corpus Markdown externe dans sa propre base.
+    """Indexe un corpus documentaire externe (tout format) dans sa propre base.
 
     Réutilise le pipeline d'indexation standard (extracteurs, FTS5,
     vectoriel, diff par hash sha256, incrémental filesystem pour les
     répertoires sans VCS) avec :
 
     - ``repo_dir`` = le corpus, ``db_path`` = la base dédiée (hors corpus) ;
+    - ``allow_generic_text=True`` : repli texte brut — tout fichier sans
+      extension connue (projet de code, .rst/.adoc, Dockerfile, fichiers
+      sans extension…) est indexé en texte simple au lieu d'être ignoré ;
     - phases LLM désactivées (``summarize=False``,
       ``generate_commit_messages=False``) — indexation sans obligation LLM.
 
@@ -78,6 +85,8 @@ def index_corpus(
         settings,
         repo_dir=corpus,
         db_path=corpus_db_path(settings, corpus),
+        # Corpus « tout format » : aucun fichier texte silencieusement ignoré.
+        allow_generic_text=True,
     )
     return index_repository(
         corpus_settings,

@@ -48,6 +48,8 @@ exclude_patterns = []
 # top = 10                          # number of results
 # scope = "src/main/java"           # folder prefixes (comma-separated)
 # min_sim = 0.45                    # minimal vector similarity (0..1, off by default)
+# min_score = 0.02                  # minimal final score (scale depends on mode, off by default)
+# max_score = 1.0                   # maximal final score (optional, off by default)
 # include_tests = false             # include tests/docs/config files
 # no_reindex = false                # skip re-indexing before search
 

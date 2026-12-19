@@ -402,6 +402,9 @@ volontairement CLI-only (action unique, non réglable).
 # top = 10                          # nombre de résultats (1..200)
 # scope = "src/main/java"           # préfixes de dossiers (séparés par virgules)
 # min_sim = 0.45                    # similarité vectorielle minimale (0..1)
+# min_score = 0.02                  # score final minimal accepté (≥ 0 ; l'échelle
+#                                   # dépend du mode — RRF ≈ 0.02-0.05)
+# max_score = 1.0                   # score final maximal accepté (optionnel)
 # include_tests = false             # inclure les tests (rôle « test ») dans les résultats
 # include_docs = false              # inclure la documentation (rôle « doc »)
 # no_reindex = true                 # la recherche ne réindexe pas (--reindex force ponctuellement)
@@ -412,6 +415,11 @@ volontairement CLI-only (action unique, non réglable).
 
 [query]
 # max_rows = 100                    # lignes max affichées (0 = illimité)
+
+# [docs]                            # documentation externe (« tout format », lot F) :
+# enabled = false                   # corpus indexés en lecture seule dans leur propre base
+# paths = ["~/docs"]                # répertoires (Markdown, .rst, projet de code, texte…)
+#                                   # fusionnés avec le projet par RRF dans `search`
 ```
 
 Notes :

@@ -203,6 +203,16 @@ def _matches_exclude_pattern(rel_path: str, settings: Settings) -> bool:
     )
 
 
+def _looks_binary(path: Path) -> bool:
+    """True si les premiers octets contiennent un NUL — heuristique texte/binaire
+    (celle de git notamment). Utilisée par le repli texte brut des corpus."""
+    try:
+        with path.open("rb") as fh:
+            return b"\x00" in fh.read(8192)
+    except OSError:
+        return True
+
+
 def _is_supported_file(rel_path: str, settings: Settings, check_gitignore: bool = True) -> bool:
     p = Path(rel_path)
     if any(_dir_excluded(part, settings.excluded_dirs) for part in p.parts):
@@ -214,13 +224,24 @@ def _is_supported_file(rel_path: str, settings: Settings, check_gitignore: bool 
     name = p.name.lower()
     if any(name.endswith(ext) for ext in settings.excluded_extensions):
         return False
-    if get_extractor(rel_path) is not None:
+    extractor = get_extractor(rel_path, allow_generic_text=settings.allow_generic_text)
+    if extractor is not None:
         full = settings.repo_dir / rel_path
         if (
             full.is_file()
             and full.stat().st_size <= settings.max_file_bytes
             and not _is_minified_js(full, rel_path)
         ):
+            # Repli texte brut (corpus « tout format », lot F) : les binaires
+            # (images, archives…) ne sont pas du texte — rejetés par sniff du
+            # premier bloc. Sans repli, get_extractor(rel_path) reste None et
+            # le fichier est simplement ignoré (comportement historique).
+            if (
+                settings.allow_generic_text
+                and get_extractor(rel_path) is None
+                and _looks_binary(full)
+            ):
+                return False
             if check_gitignore and _is_git_ignored(settings.repo_dir, rel_path):
                 return False
             return not _is_svn_ignored(rel_path, _ix()._load_svn_ignores(settings.repo_dir))

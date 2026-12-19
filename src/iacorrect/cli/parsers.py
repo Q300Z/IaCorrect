@@ -15,6 +15,7 @@ from .options import (
     _bounded_float,
     _bounded_int,
     _http_url,
+    _nonneg_float,
     make_common_options,
 )
 
@@ -303,6 +304,22 @@ def build_parser(*, full_help: bool = False) -> argparse.ArgumentParser:
         metavar="FLOAT",
         help="Drop hits without lexical evidence whose best vector similarity "
         "is below this value (0..1, default: off, toml : [search].min_sim)",
+    )
+    p_search.add_argument(
+        "--min-score",
+        type=_nonneg_float("--min-score"),
+        default=None,
+        metavar="FLOAT",
+        help="Drop results whose final score is below this threshold "
+        "(score scale depends on the mode; default: off, toml : [search].min_score)",
+    )
+    p_search.add_argument(
+        "--max-score",
+        type=_nonneg_float("--max-score"),
+        default=None,
+        metavar="FLOAT",
+        help="Drop results whose final score is above this threshold "
+        "(score scale depends on the mode; default: off, toml : [search].max_score)",
     )
     # P2-7 : groupe « Debug » — drapeaux de troubleshooting masqués du help
     # par défaut (révélés par --help-all), pleinement fonctionnels ailleurs.

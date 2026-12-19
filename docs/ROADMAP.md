@@ -179,6 +179,58 @@ recherche multi-corpus).
   reconstituable via les chemins (`parent_name` = chemin relatif) — pas de
   nouveau modèle pour v1.
 
+## Lot G — Corpus « tout format » + seuils de score (implémenté 2026-12-19)
+
+> **Statut : implémenté** (commit à backfiller). Deux demandes utilisateur
+> post-Lot F, traitées dans le même lot :
+
+### G1 — Corpus documentaire agnostique au format ✅
+
+Le corpus `[docs]` n'est plus limité au Markdown : **toute structure**
+(peut-être un autre projet de code, `.rst`/`.adoc`, `Dockerfile`, fichiers
+sans extension…) est indexée sans qu'aucun fichier texte ne soit
+silencieusement ignoré.
+
+- `GenericTextExtractor` (`extractors/text_extractors.py`) : repli texte brut
+  (language `"text"`, rôle `doc`, chunks ≤ 2 000 caractères via
+  `split_chunked` extrait au niveau module et partagé avec
+  `MarkdownExtractor`) ; `OUTPUT_VERSIONS = {"text": 2}` (baseline).
+- Activation **explicite uniquement** : champ `Settings.allow_generic_text`
+  (défaut `False`), propagé à `get_extractor`/`extract_file`
+  (`allow_generic_text=`) et `indexer/scan.py::_is_supported_file`.
+  L'indexation d'un projet de code reste **stricte** (extensions connues
+  uniquement) — comportement historique inchangé.
+- `index_corpus` pose `allow_generic_text=True` par `replace(settings, ...)` :
+  les corpus sont de facto entièrement documentaires.
+- Rejet des binaires : sniff d'octet NUL (`scan._looks_binary`) quand le
+  repli est actif — images/archives non plus indexées.
+- `search_corpora` passe `roles=CORPUS_ROLES` (`("code", "doc", "test",
+  "config")`) au lieu de `include_docs=True` : les fichiers code/tests/config
+  d'un corpus-projet sont cherchables (court-circuit de
+  `resolve_allowed_roles`).
+- Libellés « pages Markdown » → « tout format » (`docs/__init__.py`,
+  `docs/corpus.py`, template `[docs]` de `config init`, `iacorrect.example.toml`,
+  `docs/CONFIGURATION.md`, `docs/USAGE.md`).
+- Tests : `tests/test_docs_generic_corpus.py` (10).
+
+### G2 — Seuils de score configurables (`[search]`) ✅
+
+- Clés toml `[search].min_score` / `[search].max_score` (≥ 0, `min ≤ max`,
+  défaut `None` = désactivé) → `Settings.search_min_score` /
+  `search_max_score` (+ `WorkspaceConfig`, `settings_for_project`,
+  propagation). Validation : borne `lo=0.0` via `_toml_float` (message de
+  borne corrigé pour `hi=None`), refus de `min_score > max_score`.
+- Drapeaux CLI `--min-score` / `--max-score` (factory `_nonneg_float`,
+  `cli/options.py` — pas de borne supérieure : l'échelle du score dépend du
+  mode, RRF ≈ 0.02-0.05 vs similarité 0..1) ; `_apply_search_overrides`
+  (CLI > toml).
+- Filtrage dans `_handle_search` sur le score **final** des hits, **après
+  fusion RRF** — fenêtre `min ≤ score ≤ max`, message stderr « score hors
+  fenêtre (n résultat(s) filtré(s)) ». Indépendant de `--min-sim` (similarité
+  vectorielle brute, `_is_low_relevance`).
+- `config show` affiche les deux seuils ; clés connues `config set` étendues.
+- Tests : `tests/test_search_score_thresholds.py` (17).
+
 ## Lots C et D (rappel, déjà cadrés)
 
 - **Lot C — fait** : `tests/test_fs_tools.py` (safe_resolve : vides,

@@ -10,6 +10,30 @@ le hash du commit correspondant.
 
 ## [Non publié]
 
+### Lot G — Corpus « tout format » + seuils de score (`<hash>`)
+
+**Ajouté**
+
+- **G1 — Corpus agnostique au format** : les corpus `[docs]` acceptent
+  **toute structure** (projet de code, `.rst`/`.adoc`, `Dockerfile`, fichiers
+  sans extension…) — aucun fichier texte n'est silencieusement ignoré.
+  Nouveau `GenericTextExtractor` (texte brut, chunks ≤ 2 000 caractères,
+  rôle `doc`) activé **explicitement** par `Settings.allow_generic_text`
+  (posé par `index_corpus`) : l'indexation d'un projet de code reste stricte
+  (extensions connues uniquement). Rejet des binaires par sniff d'octet NUL.
+  `search_corpora` passe désormais les rôles explicites `CORPUS_ROLES`
+  (`code`/`doc`/`test`/`config`) : le code et les configs d'un corpus-projet
+  sont cherchables. Libellés « pages Markdown » → « tout format ».
+- **G2 — Seuils de score** : `[search].min_score` / `[search].max_score`
+  (toml, ≥ 0, `min ≤ max`) et drapeaux `--min-score` / `--max-score`
+  (factory `_nonneg_float`, sans borne supérieure — l'échelle dépend du mode).
+  Fenêtrage sur le score **final** des hits, après fusion RRF, dans
+  `iacorrect search` ; indépendant de `--min-sim` (similarité vectorielle).
+  `config show`/`config set` et templates mis à jour.
+
+**Tests** : `tests/test_docs_generic_corpus.py` (10),
+`tests/test_search_score_thresholds.py` (17) — 645 au total.
+
 ### Lot F — Documentation externe : frontmatter, corpus `[docs]`, recherche multi-corpus, chunks (`8cd7920`)
 
 **Ajouté**

@@ -149,10 +149,12 @@ def _toml_float(
     if isinstance(val, bool) or not isinstance(val, (int, float)):
         raise ValueError(f"{ctx}.{key} : nombre attendu, reçu {val!r}")
     out = float(val)
+    if lo is not None and hi is not None and (out < lo or out > hi):
+        raise ValueError(f"{ctx}.{key} : valeur hors bornes [{lo}..{hi}] — reçu {out}")
     if lo is not None and out < lo:
-        raise ValueError(f"{ctx}.{key} : valeur hors bornes [{lo}..{hi}] — reçu {out}")
+        raise ValueError(f"{ctx}.{key} : valeur minimale {lo} — reçu {out}")
     if hi is not None and out > hi:
-        raise ValueError(f"{ctx}.{key} : valeur hors bornes [{lo}..{hi}] — reçu {out}")
+        raise ValueError(f"{ctx}.{key} : valeur maximale {hi} — reçu {out}")
     return out
 
 
@@ -230,6 +232,12 @@ class Settings:
     search_top: int = 10
     search_scope: str | None = None
     search_min_sim: float | None = None
+    #: Seuils de score de recherche (``[search].min_score`` / ``max_score``) :
+    #: fenêtre valide sur le score **final** des résultats (post-fusion RRF le
+    #: cas échéant). L'échelle dépend du mode (RRF ≈ 0.02-0.05, autres modes
+    #: plus larges) — ``None`` = pas de seuil (défaut).
+    search_min_score: float | None = None
+    search_max_score: float | None = None
     search_include_tests: bool = False
     search_include_docs: bool = False
     #: Défaut : la recherche ne réindexe PAS (E1) — ``--reindex`` force une
@@ -240,11 +248,18 @@ class Settings:
     query_max_rows: int = 100
 
     # --- Documentation externe (toml [docs], lot F) ---
-    #: Corpus Markdown additionnels, indexés en **lecture seule** dans leur
-    #: propre base (``<dossier de l'index>/corpus/<slug>.db``), jamais dans
-    #: le corpus lui-même. ``paths`` : répertoires déclarés (chemins résolus).
+    #: Corpus documentaires additionnels (**tout format** : guides Markdown
+    #: avec frontmatter, projet de code, .rst/.adoc, texte brut…), indexés en
+    #: **lecture seule** dans leur propre base (``<dossier de l'index>/corpus/
+    #: <slug>.db``), jamais dans le corpus lui-même. ``paths`` : répertoires
+    #: déclarés (chemins résolus).
     docs_enabled: bool = False
     docs_paths: tuple[Path, ...] = ()
+    #: Repli texte brut (lot F) : indexe aussi les fichiers **sans extension
+    #: connue** dans un corpus (aucun format n'est silencieusement ignoré).
+    #: Mis à ``True`` par :func:`iacorrect.docs.corpus.index_corpus` ;
+    #: l'indexation d'un projet de code reste stricte (défaut : ``False``).
+    allow_generic_text: bool = False
 
     # --- File discovery exclusions ---
     # Default exclusions are owned per language by the extractors (build artifacts)
@@ -334,6 +349,8 @@ class Settings:
                 search_top=ws.search_top,
                 search_scope=ws.search_scope,
                 search_min_sim=ws.search_min_sim,
+                search_min_score=ws.search_min_score,
+                search_max_score=ws.search_max_score,
                 search_include_tests=ws.search_include_tests,
                 search_include_docs=ws.search_include_docs,
                 search_no_reindex=ws.search_no_reindex,
@@ -414,6 +431,8 @@ class WorkspaceConfig:
     search_top: int = 10
     search_scope: str | None = None
     search_min_sim: float | None = None
+    search_min_score: float | None = None
+    search_max_score: float | None = None
     search_include_tests: bool = False
     search_include_docs: bool = False
     search_no_reindex: bool = True
@@ -570,6 +589,17 @@ class WorkspaceConfig:
         raw_scope = search_sec.get("scope")
         search_scope = str(raw_scope).strip() or None if raw_scope is not None else None
         search_min_sim = _toml_float("[search]", search_sec, "min_sim", None, 0.0, 1.0)
+        search_min_score = _toml_float("[search]", search_sec, "min_score", None, 0.0)
+        search_max_score = _toml_float("[search]", search_sec, "max_score", None, 0.0)
+        if (
+            search_min_score is not None
+            and search_max_score is not None
+            and search_min_score > search_max_score
+        ):
+            raise ValueError(
+                f"[search] : min_score ({search_min_score}) ne peut pas dépasser "
+                f"max_score ({search_max_score})"
+            )
         search_include_tests = _toml_bool("[search]", search_sec, "include_tests", False)
         search_include_docs = _toml_bool("[search]", search_sec, "include_docs", False)
         search_no_reindex = _toml_bool("[search]", search_sec, "no_reindex", True)
@@ -581,7 +611,7 @@ class WorkspaceConfig:
         query_sec = data.get("query") or {}
         query_max_rows = _toml_int("[query]", query_sec, "max_rows", 100, 0, None)
 
-        # Lot F : documentation externe (corpus Markdown en lecture seule).
+        # Lot F : documentation externe (corpus en lecture seule, tout format).
         docs_sec = data.get("docs") or {}
         docs_enabled = _toml_bool("[docs]", docs_sec, "enabled", False)
         raw_docs_paths = docs_sec.get("paths") or []
@@ -667,6 +697,8 @@ class WorkspaceConfig:
             search_top=search_top,
             search_scope=search_scope,
             search_min_sim=search_min_sim,
+            search_min_score=search_min_score,
+            search_max_score=search_max_score,
             search_include_tests=search_include_tests,
             search_include_docs=search_include_docs,
             search_no_reindex=search_no_reindex,
@@ -751,6 +783,8 @@ class WorkspaceConfig:
             search_top=self.search_top,
             search_scope=self.search_scope,
             search_min_sim=self.search_min_sim,
+            search_min_score=self.search_min_score,
+            search_max_score=self.search_max_score,
             search_include_tests=self.search_include_tests,
             search_include_docs=self.search_include_docs,
             search_no_reindex=self.search_no_reindex,

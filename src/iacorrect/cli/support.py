@@ -502,6 +502,10 @@ def _apply_search_overrides(s: Settings, args: argparse.Namespace) -> Settings:
         s.search_scope = args.scope
     if getattr(args, "min_sim", None) is not None:
         s.search_min_sim = args.min_sim
+    if getattr(args, "min_score", None) is not None:
+        s.search_min_score = args.min_score
+    if getattr(args, "max_score", None) is not None:
+        s.search_max_score = args.max_score
     if getattr(args, "include_tests", None) is not None:
         s.search_include_tests = args.include_tests
     if getattr(args, "include_docs", None) is not None:

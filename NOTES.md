@@ -68,8 +68,46 @@ autonome, précédé par `f084e6e` pour `dc434da`).
   F1–F4, CHANGELOG entrée Lot F). **Commit signé Lot F fait : `8cd7920`**
   (backfill dans le commit docs suivant).
 
+**Lot G — Corpus « tout format » + seuils de score (implémenté 2026-12-19)**
+: deux demandes post-Lot F, traitées dans le même lot :
+- **G1 corpus agnostique** : nouveau `GenericTextExtractor`
+  (`extractors/text_extractors.py`, language `"text"`, rôle `doc`,
+  `MAX_CHUNK_CHARS=2000`, `split_chunked` extrait au niveau module et
+  partagé avec `MarkdownExtractor`) ; `OUTPUT_VERSIONS={"text": 2}` (baseline
+  `EXTRACTOR_VERSION=2` — ne pas baisser, sinon
+  `test_extractor_versions.py` échoue) ; activation **explicite** via
+  `Settings.allow_generic_text` (défaut `False`, propagé à `get_extractor`/
+  `extract_file`/`_is_supported_file`/pipeline ; `index_corpus` pose
+  `True` via `replace()`) ; indexation projet **stricte** inchangée ;
+  rejet binaires par sniff NUL (`scan._looks_binary`, repli uniquement) ;
+  `search_corpora` passe `roles=CORPUS_ROLES` (`("code","doc","test","config")`,
+  nouvelle constante `docs/search.py`) au lieu de `include_docs=True` ;
+  libellés « Markdown » → « tout format » (docs/__init__.py, corpus.py,
+  template config_cmd, example.toml, CONFIGURATION/USAGE).
+- **G2 seuils score** : `[search].min_score`/`max_score` (toml, ≥ 0,
+  min ≤ max, défaut None) → `Settings.search_min_score/max_score` ;
+  parsing `_toml_float(..., lo=0.0)` dans `WorkspaceConfig.from_toml`
+  (message de borne corrigé pour `hi=None`) ; drapeaux `--min-score`/
+  `--max-score` (factory `_nonneg_float`, `cli/options.py`) ;
+  `_apply_search_overrides` (`cli/support.py`, CLI > toml) ; filtrage
+  post-fusion RRF dans `_handle_search` (avant `--min-sim`, stderr
+  « score hors fenêtre ») ; `config show`/`config set`/templates.
+- **Pièges tests** : score projet-only = composite (pas RRF, ~0.04) →
+  tests de seuils robustes à l'échelle (min 1 filtre tout, max 0 filtre
+  tout, pas de valeur intermédiaire fragile) ; chemins `files.path`
+  relatifs au repo indexé (`guides/...`) ; embedder factice a besoin
+  d'un attribut `dim` ; toml vide → avertissement stderr (pas d'erreur).
+- Tests : `tests/test_docs_generic_corpus.py` (10),
+  `tests/test_search_score_thresholds.py` (17). Gates verts : ruff OK,
+  mypy 0 erreur/56 fichiers, **645/645 tests OK (skipped=1)**,
+  `check_integrations.sh` vert. Docs : ROADMAP Lot G ✅, CHANGELOG Lot G
+  (`<hash>` à backfiller), CONFIGURATION.md `[search]`/`[docs]`,
+  USAGE.md `--min-score`/`--max-score` + section corpus.
+
 Prochain lot : **F5 (différé, v2)** = liens `related_to`, synchronisation
-`_manifest.json`, etag. Lot F commité `8cd7920` (F1–F4).
+`_manifest.json`, etag. Lot G à committer (signé GPG) ; premier
+`iacorrect docs index` réel sur `/home/tboutin/docs` (~4 200 pages) ensuite
+si pertinent.
 
 ## Décisions prises & contraintes
 
@@ -409,6 +447,13 @@ Prochain lot : **F5 (différé, v2)** = liens `related_to`, synchronisation
 7. Au prochain run d'indexation réel : vérifier que le volume de lectures
    chute (attendu : ~2 lectures/symbole au lieu de ~360 — mesurer via
    `/proc/<pid>/io` pendant le run). La migration v7 est déjà appliquée.
+ 8. **Lot G — IMPLÉMENTÉ, À COMMITTER** : corpus « tout format » (G1,
+    `GenericTextExtractor` + `allow_generic_text`) + seuils de score
+    `[search].min_score`/`max_score` + `--min-score`/`--max-score` (G2).
+    Détail dans « Objectif en cours » ci-dessus ; 645/645 tests, gates
+    verts ; CHANGELOG/ROADMAP/NOTES/CONFIGURATION/USAGE mis à jour (hash
+    `<hash>` à backfiller au commit suivant). Après commit : premier
+    `iacorrect docs index` réel sur `/home/tboutin/docs` si pertinent.
 
 **ROADMAP réécrite (2026-12-19)** : `docs/ROADMAP.md` ne dit plus « rien n'est
 commité » ; tableau des lots A–F (A–E ✅, F ⏳), détails E1-E6/F1-F5

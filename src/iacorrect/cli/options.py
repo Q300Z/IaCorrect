@@ -47,6 +47,27 @@ def _bounded_float(low: float, high: float, name: str) -> Callable[[str], float]
     return parse
 
 
+def _nonneg_float(name: str) -> Callable[[str], float]:
+    """argparse type factory: float >= 0, no upper bound.
+
+    Pour les seuils dont l'échelle dépend du mode de recherche (RRF ≈ 0.02-0.05,
+    similarité 0..1, etc.) — une borne supérieure arbitraire serait fausse.
+    """
+
+    def parse(value: str) -> float:
+        try:
+            number = float(value)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{name} attend un nombre (ex. : 0.02)") from None
+        if number < 0:
+            raise argparse.ArgumentTypeError(
+                f"{name} doit être >= 0 (reçu : {number})"
+            )
+        return number
+
+    return parse
+
+
 def _http_url(value: str) -> str:
     """argparse type factory: http(s) URL with a host (LLM/embedding server)."""
     parsed = urlparse(value)

@@ -210,6 +210,8 @@ Le montage complet du serveur (conteneur, modèle, flags) est décrit dans
 
 - `--top <N>` : nombre de résultats retournés (défaut : `10`, toml : `[search].top`).
 - `--min-sim <FLOAT>` (0..1) : filtre les résultats **sans preuve lexicale** (FTS) dont la similarité vectorielle maximale est inférieure au seuil (ex. : `--min-sim 0.45`, toml : `[search].min_sim`). Utile pour les agents LLM afin d'éviter les faux positifs « voisins vectoriels » sur des requêtes hors périmètre. Les résultats avec preuve FTS sont conservés quel que soit leur score vectoriel.
+- `--min-score <FLOAT>` / `--max-score <FLOAT>` (≥ 0) : fenêtrage sur le score **final** des résultats — après fusion RRF le cas échéant (toml : `[search].min_score` / `[search].max_score`). L'échelle dépend du mode (RRF ≈ 0.02-0.05, autres modes plus larges) : aucune borne supérieure n'est imposée. Indépendant de `--min-sim` (similarité vectorielle brute).
+- `--no-docs-corpus` : exclut les corpus `[docs]` déclarés de la recherche (la fusion RRF projet + corpus est désactivée).
 - `--include-tests` (toml : `[search].include_tests`) : inclut dans les résultats les fichiers dont le rôle est `test`, exclus de la recherche par défaut (seul le code est fouillé).
 - `--include-docs` (toml : `[search].include_docs`) : inclut les fichiers dont le rôle est `doc` (`.md`, `.txt`, etc.).
 - `--all-roles` : équivalent de `--include-tests --include-docs` — ouvre tests **et** docs.
@@ -265,6 +267,32 @@ par `analyze` : si moins de 3 résultats tombent dans le périmètre, la recherc
 automatiquement** sur l'index global — un périmètre trop étroit ne renvoie donc jamais
 vide. En recherche multi-projets (`--with-deps`), le périmètre s'applique projet par
 projet (avec le même repli).
+
+### Corpus documentaires externes (`docs`)
+
+En plus de l'index du projet de code, IaCorrect peut interrogér des **corpus
+documentaires externes** déclarés dans `iacorrect.toml` (`[docs].enabled` +
+`[docs].paths`) : guides Markdown avec frontmatter, projet de code, `.rst`,
+texte brut, fichiers sans extension — **tout format** est indexé (les formats
+inattendus passent par un repli texte brut, rien n'est silencieusement ignoré).
+
+```bash
+# Indexer un corpus (sa propre base SQLite, en lecture seule sur les sources)
+.venv/bin/iacorrect docs ~/docs
+
+# La recherche fusionne alors projet + corpus par RRF, avec provenance
+# (tag [corpus:<slug>] et ligne source: issue du frontmatter)
+.venv/bin/iacorrect search "backpressure"
+
+# Exclure les corpus ponctuellement
+.venv/bin/iacorrect search "backpressure" --no-docs-corpus
+```
+
+Chaque corpus reçoit sa **propre base** (`<dossier de l'index>/corpus/<slug>.db`,
+jamais dans le corpus lui-même) ; les phases LLM (résumés, messages de commit)
+sont désactivées : indexer un corpus ne requiert aucun serveur d'inférence.
+Un corpus non indexé, illisible ou indexé avec un autre modèle d'embedding est
+ignoré avec un avertissement — la recherche projet n'échoue jamais.
 
 ### Console SQL lecture seule (`query`)
 
