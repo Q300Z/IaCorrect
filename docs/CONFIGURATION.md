@@ -204,28 +204,40 @@ Notes :
   l'index et échoue avec une explication ; seul `--force-reembed` (ou `--full`)
   autorise le rebuild complet. `search` applique le même garde fail-fast.
 
-### Sidecar GPU lancé automatiquement (P1-7)
+### Sidecar GPU lancé automatiquement (P1-7, E2)
 
 Sans aucune installation manuelle, IaCorrect peut **lancer lui-même** le serveur
 d'embeddings GPU : si `index`, `search` ou `analyze` ne trouve aucun serveur
 joignable (détection P1-4) et qu'aucune URL n'est configurée explicitement, il
-lance le conteneur `iacorrect-embed-gpu` (llama.cpp Vulkan, mêmes flags que la
-commande manuelle ci-dessus), attend qu'il réponde, puis indexe/recherche sur
-GPU. Le conteneur est détaché (`docker run -d`) : il survit au processus CLI et
-les commandes suivantes le retrouvent via la détection automatique.
+lance le serveur (llama.cpp Vulkan, mêmes flags que la commande manuelle
+ci-dessus), attend qu'il réponde, puis indexe/recherche sur GPU. Le serveur
+survit au processus CLI et les commandes suivantes le retrouvent via la
+détection automatique.
 
-Conditions (toutes requises, sinon repli CPU silencieux) :
+Runtime utilisé, dans cet ordre (E2 — `IACORRECT_GPU_SIDECAR_RUNTIME` pour
+forcer) :
 
-- CLI `docker` disponible et daemon joignable ;
-- image `ghcr.io/ggml-org/llama.cpp:server-vulkan` **déjà présente localement**
+1. **docker** — conteneur détaché `iacorrect-embed-gpu` (`docker run -d`) ;
+2. **podman** — même image, mêmes arguments (API compatible) ;
+3. **native** — binaire `llama-server` du PATH, lancé détaché sur
+   `127.0.0.1` (log : `~/.cache/iacorrect/sidecar.log`).
+
+Conditions (selon le runtime retenu, sinon repli CPU silencieux) :
+
+- docker/podman : CLI disponible, daemon joignable, et image
+  `ghcr.io/ggml-org/llama.cpp:server-vulkan` **déjà présente localement**
   (pas de pull automatique : un premier pull peut durer plusieurs minutes —
   `docker pull ghcr.io/ggml-org/llama.cpp:server-vulkan` une seule fois) ;
+- natif : `llama-server` installé dans le PATH ;
 - modèle GGUF dans `~/.cache/iacorrect/models/` (téléchargé automatiquement via
-  `curl` s'il manque, ~146 Mo).
+  `curl` s'il manque, ~146 Mo) — quel que soit le runtime.
 
 Contrôles :
 
 - `IACORRECT_GPU_SIDECAR=off` : désactive tout lancement automatique ;
+- `IACORRECT_GPU_SIDECAR_RUNTIME` : force `docker`, `podman` ou `native`
+  (défaut `auto` = détection dans l'ordre ci-dessus ; valeur inconnue =
+  avertissement puis détection auto) ;
 - `IACORRECT_GPU_SIDECAR_IMAGE` / `IACORRECT_GPU_SIDECAR_MODEL` : image et
   fichier GGUF personnalisés ;
 - `IACORRECT_EMBEDDING_AUTO_URL` (partagé avec la détection P1-4) : chaîne vide
@@ -234,12 +246,13 @@ Contrôles :
   `[embeddings].base_url`) : le sidecar ne fait jamais rien si une URL est déjà
   configurée ;
 - `iacorrect doctor` ne lance **jamais** le sidecar (diagnostic pur) — il se
-  contente d'afficher un indice INFO quand Docker est détecté.
+  contente d'afficher un indice INFO quand un runtime est détecté.
 
 Le conteneur relancé par le sidecar remplace toute instance précédente
-(`docker rm -f` préalable, idempotent). Arrêt : `docker rm -f iacorrect-embed-gpu`.
-Sous Windows, le flag `--device /dev/dri/...` n'est ajouté que si le nœud
-existe (Linux) ; Docker Desktop gère l'accès GPU autrement.
+(`<runtime> rm -f` préalable, idempotent). Arrêt : `docker rm -f
+iacorrect-embed-gpu` (ou `podman rm -f` ; en natif, terminer le processus
+`llama-server`). Sous Windows, le flag `--device /dev/dri/...` n'est ajouté que
+si le nœud existe (Linux) ; Docker Desktop gère l'accès GPU autrement.
 
 ---
 

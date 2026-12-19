@@ -1,19 +1,30 @@
-"""P1-7 : sidecar GPU d'embeddings, lancé automatiquement via Docker.
+"""P1-7 / E2 : sidecar GPU d'embeddings, lancé automatiquement.
 
 Quand aucun serveur d'embeddings GPU n'est joignable (P1-4 a sondé sans
 succès) et qu'aucune URL n'est configurée explicitement, IaCorrect peut
-lancer lui-même le conteneur ``iacorrect-embed-gpu`` (llama.cpp Vulkan,
-modèle ``nomic-embed-text-v1.5`` Q8_0, 768 dimensions) au lieu d'exiger
-une installation manuelle.
+lancer lui-même le serveur d'embeddings (llama.cpp Vulkan, modèle
+``nomic-embed-text-v1.5`` Q8_0, 768 dimensions) au lieu d'exiger une
+installation manuelle.
 
-Le conteneur est détaché (``docker run -d``) : il survit au processus CLI
-et les commandes suivantes le retrouvent via la détection auto (P1-4).
-Arrêt : ``docker rm -f iacorrect-embed-gpu``.
+Runtime utilisé, dans cet ordre (E2) :
+
+1. ``docker`` — conteneur détaché ``iacorrect-embed-gpu`` ;
+2. ``podman`` — même image, mêmes arguments (API compatible) ;
+3. ``native`` — binaire ``llama-server`` du PATH, lancé détaché sur
+   127.0.0.1 (log : ``~/.cache/iacorrect/sidecar.log``).
+
+Le serveur survit au processus CLI et les commandes suivantes le retrouvent
+via la détection auto (P1-4). Arrêt : ``docker rm -f iacorrect-embed-gpu``
+(ou ``podman rm -f`` ; en mode natif, terminer le processus ``llama-server``
+qui écoute sur le port).
 
 Variables d'environnement :
 - ``IACORRECT_GPU_SIDECAR`` : ``off`` désactive tout lancement auto
-  (défaut : ``auto`` — lancer si Docker + image + modèle sont disponibles) ;
-- ``IACORRECT_GPU_SIDECAR_IMAGE`` : image Docker (défaut
+  (défaut : ``auto`` — lancer si un runtime + image + modèle sont dispo) ;
+- ``IACORRECT_GPU_SIDECAR_RUNTIME`` : force un runtime (``docker``,
+  ``podman``, ``native``) ; défaut ``auto`` = détection dans l'ordre
+  docker → podman → native ;
+- ``IACORRECT_GPU_SIDECAR_IMAGE`` : image du conteneur (défaut
   ``ghcr.io/ggml-org/llama.cpp:server-vulkan``) ;
 - ``IACORRECT_GPU_SIDECAR_MODEL`` : nom du fichier GGUF dans le cache
   (défaut ``nomic-embed-text-v1.5.Q8_0.gguf``) ;
@@ -55,12 +66,16 @@ GPU_EMBEDDING_MODELS_DIR = Path.home() / ".cache" / "iacorrect" / "models"
 GPU_EMBEDDING_DEVICE = "/dev/dri/renderD128"
 
 _docker_ok: bool | None = None
+#: Résultat de :func:`sidecar_runtime` (None = pas encore résolu ; le tuple
+#: mémorise « résolu » pour distinguer None « aucun runtime » de « pas sondé »).
+_runtime_cache: tuple[bool, str | None] | None = None
 
 
 def reset_sidecar_cache() -> None:
-    """Réinitialise la détection mémoïsée de Docker (tests)."""
-    global _docker_ok
+    """Réinitialise les détections mémoïsées (Docker, runtime — tests)."""
+    global _docker_ok, _runtime_cache
     _docker_ok = None
+    _runtime_cache = None
 
 
 def sidecar_mode() -> str:
@@ -83,6 +98,64 @@ def docker_available() -> bool:
     return _docker_ok
 
 
+def _podman_available() -> bool:
+    """True si podman est installé et son machine/daemon répond (E2)."""
+    return (
+        shutil.which("podman") is not None
+        and _quiet(["podman", "version"], timeout=10).returncode == 0
+    )
+
+
+def _native_server_bin() -> str | None:
+    """Chemin du binaire ``llama-server`` (mode natif E2), ou None."""
+    return shutil.which("llama-server")
+
+
+def sidecar_runtime() -> str | None:
+    """Runtime du sidecar : ``docker``, ``podman``, ``native`` ou None.
+
+    Résolution (E2) : ``IACORRECT_GPU_SIDECAR_RUNTIME`` s'il force un runtime
+    (valeur inconnue = avertissement puis détection auto), sinon détection
+    dans l'ordre docker → podman → native. ``None`` = aucun runtime
+    exploitable, ou sidecar désactivé. Mémoïsé par processus (voir
+    :func:`reset_sidecar_cache`).
+    """
+    if sidecar_mode() == "off":
+        return None
+    global _runtime_cache
+    if _runtime_cache is not None:
+        return _runtime_cache[1]
+    forced = (os.getenv("IACORRECT_GPU_SIDECAR_RUNTIME") or "").strip().lower()
+    if forced and forced not in {"docker", "podman", "native"}:
+        logger.warning(
+            "Sidecar GPU : IACORRECT_GPU_SIDECAR_RUNTIME=%r inconnu — détection auto.",
+            forced,
+        )
+        forced = ""
+    runtime: str | None = None
+    if forced:
+        if forced == "docker":
+            runtime = "docker" if docker_available() else None
+        elif forced == "podman":
+            runtime = "podman" if _podman_available() else None
+        else:
+            runtime = "native" if _native_server_bin() else None
+        if runtime is None:
+            logger.warning(
+                "Sidecar GPU : runtime forcé %r indisponible — embeddings CPU.", forced
+            )
+    elif docker_available():
+        runtime = "docker"
+    elif _podman_available():
+        runtime = "podman"
+    elif _native_server_bin():
+        runtime = "native"
+    if runtime is None:
+        logger.info("Sidecar GPU : aucun runtime (docker/podman/native) — embeddings CPU.")
+    _runtime_cache = (True, runtime)
+    return runtime
+
+
 def _quiet(args: list[str], timeout: float | None = None) -> subprocess.CompletedProcess[str]:
     """subprocess.run sans jamais lever d'exception (timeout/OSError → rc 127)."""
     try:
@@ -101,11 +174,11 @@ def _target_url() -> str | None:
     return target or None
 
 
-def image_present(image: str) -> bool:
-    """True si l'image Docker est déjà locale (pas de pull automatique :
-    un pull initial peut durer plusieurs minutes, hors du temps d'attente
-    d'un sidecar)."""
-    return _quiet(["docker", "image", "inspect", image]).returncode == 0
+def image_present(runtime: str, image: str) -> bool:
+    """True si l'image est déjà locale pour ce runtime (pas de pull
+    automatique : un pull initial peut durer plusieurs minutes, hors du
+    temps d'attente d'un sidecar)."""
+    return _quiet([runtime, "image", "inspect", image]).returncode == 0
 
 
 def model_path() -> Path:
@@ -135,10 +208,13 @@ def _download_model(dest: Path) -> bool:
     return True
 
 
-def _run_args(target: str, image: str, model_file: str, models_dir: Path) -> list[str]:
-    """Commande ``docker run`` du sidecar (mêmes flags que iacorrect-gpu-server)."""
+def _run_args(runtime: str, target: str, image: str, model_file: str, models_dir: Path) -> list[str]:
+    """Commande ``<runtime> run`` du sidecar (mêmes flags que iacorrect-gpu-server).
+
+    ``runtime`` ∈ {``docker``, ``podman``} : API compatible, mêmes arguments.
+    """
     port = urlsplit(target).port or 80
-    args: list[str] = ["docker", "run", "-d", "--name", GPU_EMBEDDING_CONTAINER]
+    args: list[str] = [runtime, "run", "-d", "--name", GPU_EMBEDDING_CONTAINER]
     if Path(GPU_EMBEDDING_DEVICE).exists():  # iGPU AMD : Linux uniquement
         args += ["--device", f"{GPU_EMBEDDING_DEVICE}:{GPU_EMBEDDING_DEVICE}"]
     args += [
@@ -166,17 +242,82 @@ def _run_args(target: str, image: str, model_file: str, models_dir: Path) -> lis
     return args
 
 
+def _native_args(target: str, model: Path) -> list[str]:
+    """Commande ``llama-server`` du mode natif (E2) : binds sur 127.0.0.1,
+    mêmes flags de vectorisation que le conteneur."""
+    port = urlsplit(target).port or 80
+    return [
+        "llama-server",
+        "-m",
+        str(model),
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(port),
+        "-ngl",
+        "99",
+        "-c",
+        "2048",
+        "-b",
+        "2048",
+        "-ub",
+        "2048",
+        "--embeddings",
+    ]
+
+
+def _ensure_native(target: str, timeout: float) -> str | None:
+    """Lance ``llama-server`` en natif (E2) : détaché, log dans le cache.
+
+    Retourne l'URL une fois le serveur joignable, None sinon (jamais
+    d'exception propagée : repli CPU garanti).
+    """
+    binary = _native_server_bin()
+    if binary is None:
+        logger.info("Sidecar GPU : llama-server introuvable — embeddings CPU.")
+        return None
+    model = model_path()
+    if not model.is_file() and not _download_model(model):
+        return None
+    log_path = GPU_EMBEDDING_MODELS_DIR.parent / "sidecar.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with open(log_path, "ab") as log:
+            subprocess.Popen(
+                _native_args(target, model),
+                stdout=log,
+                stderr=log,
+                stdin=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+    except OSError as exc:
+        logger.warning("Sidecar GPU : lancement natif échoué (%s) — embeddings CPU.", exc)
+        return None
+    logger.info(
+        "Sidecar GPU : llama-server lancé sur %s (log : %s) ...", target, log_path
+    )
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if probe_embedding_server(target):
+            logger.info("Sidecar GPU prêt (%s) — embeddings GPU automatiques.", target)
+            return target
+        time.sleep(0.5)
+    logger.warning("Sidecar GPU : aucune réponse après %.0f s — voir %s.", timeout, log_path)
+    return None
+
+
 def ensure_gpu_sidecar(timeout: float = 30.0) -> str | None:
     """Retourne l'URL d'un serveur d'embeddings GPU joignable, ou None.
 
     Déclenchement : serveur déjà joignable → URL retournée sans effet de
-    bord ; sinon (mode auto, Docker joignable, image locale, modèle
-    disponible/téléchargé) le conteneur est (re)lancé puis attendu jusqu'à
-    ``timeout`` secondes. Toute anomalie (docker absent, image manquante,
-    port occupé, timeout) retourne None : l'appelant retombe sur le CPU.
+    bord ; sinon (mode auto, runtime disponible — docker, podman ou natif —,
+    image locale ou modèle disponible/téléchargé) le serveur est (re)lancé
+    puis attendu jusqu'à ``timeout`` secondes. Toute anomalie (runtime
+    absent, image manquante, port occupé, timeout) retourne None :
+    l'appelant retombe sur le CPU.
 
     Note : les lancements concurrents se neutralisent mutuellement
-    (``docker rm -f`` avant run) — un cas limite acceptable pour un outil
+    (``<runtime> rm -f`` avant run) — un cas limite acceptable pour un outil
     CLI ponctuel.
     """
     if sidecar_mode() == "off":
@@ -186,15 +327,18 @@ def ensure_gpu_sidecar(timeout: float = 30.0) -> str | None:
         return None
     if probe_embedding_server(target):
         return target
-    if not docker_available():
-        logger.info("Sidecar GPU indisponible : Docker absent — embeddings CPU.")
+    runtime = sidecar_runtime()
+    if runtime is None:  # déjà journalisé par sidecar_runtime
         return None
+    if runtime == "native":
+        return _ensure_native(target, timeout)
     image = (os.getenv("IACORRECT_GPU_SIDECAR_IMAGE") or "").strip() or GPU_EMBEDDING_IMAGE
-    if not image_present(image):
+    if not image_present(runtime, image):
         logger.warning(
-            "Sidecar GPU : image %s absente — lancez `docker pull %s` "
+            "Sidecar GPU : image %s absente — lancez `%s pull %s` "
             "(ou utilisez iacorrect-gpu-server) — embeddings CPU.",
             image,
+            runtime,
             image,
         )
         return None
@@ -205,14 +349,20 @@ def ensure_gpu_sidecar(timeout: float = 30.0) -> str | None:
     if not model.is_file() and not _download_model(model):
         return None
     # (Re)démarrage idempotent du conteneur.
-    _quiet(["docker", "rm", "-f", GPU_EMBEDDING_CONTAINER])
+    _quiet([runtime, "rm", "-f", GPU_EMBEDDING_CONTAINER])
     logger.info(
-        "Sidecar GPU : lancement du conteneur %s sur %s ...", GPU_EMBEDDING_CONTAINER, target
+        "Sidecar GPU : lancement du conteneur %s via %s sur %s ...",
+        GPU_EMBEDDING_CONTAINER,
+        runtime,
+        target,
     )
-    run = _quiet(_run_args(target, image, model_file, GPU_EMBEDDING_MODELS_DIR), timeout=120)
+    run = _quiet(
+        _run_args(runtime, target, image, model_file, GPU_EMBEDDING_MODELS_DIR), timeout=120
+    )
     if run.returncode != 0:
         logger.warning(
-            "Sidecar GPU : docker run échoué (%s) — embeddings CPU.",
+            "Sidecar GPU : %s run échoué (%s) — embeddings CPU.",
+            runtime,
             run.stderr.strip().splitlines()[-1] if run.stderr.strip() else "erreur inconnue",
         )
         return None
@@ -223,8 +373,9 @@ def ensure_gpu_sidecar(timeout: float = 30.0) -> str | None:
             return target
         time.sleep(0.5)
     logger.warning(
-        "Sidecar GPU : aucune réponse après %.0f s — voir `docker logs %s`.",
+        "Sidecar GPU : aucune réponse après %.0f s — voir `%s logs %s`.",
         timeout,
+        runtime,
         GPU_EMBEDDING_CONTAINER,
     )
     return None

@@ -176,7 +176,7 @@ item**). Avancement :
   5. `tests/test_config_actions.py` (21 tests) + `docs/CONFIGURATION.md`
      (sections init/validate + env show). Pas de resync plugin nécessaire :
      `config` absent de `tool-spec.json` (6 outils plugin uniquement).
-- **E3 ✅** (commit en cours) — `scripts/e2e_opencode.sh` renforcé : analyse
+- **E3 ✅** `b89969d` — `scripts/e2e_opencode.sh` renforcé : analyse
   du flux JSONL en **gates + rapport d'utilisation E3** (`e2e_report.json`,
   écrit même en cas d'échec pour diagnostic) :
   1. gates inchangés (exit 1) : `iacorrect_search` appelé (direct ou Code
@@ -194,11 +194,27 @@ item**). Avancement :
      cheminement à rationaliser ;
   4. docs : README + `docs/USAGE.md` (comptes de tests 346/299 → 377 après
      re-run réel, mention `e2e_report.json`).
-- **Prochain** : E2 (sidecar embeddings docker→podman→natif), puis E5
-  (simplification CLI). Programme d'évolutions validé par l'utilisateur
-  le 2026-12-19.
-- État : **377/377 tests** (skipped=1), ruff OK, intégrations 5/5 (+6e étape E2E
-  opt-in). Commits P0-1→E3 **non poussés** (push sur demande utilisateur).
+- **E2 ✅** (commit en cours) — sidecar embeddings : repli de runtime
+  **docker → podman → natif** (`gpu_sidecar.py`) :
+  1. nouveau `sidecar_runtime()` (mémoïsé, reset via `reset_sidecar_cache`) :
+     `IACORRECT_GPU_SIDECAR_RUNTIME` force un runtime (docker/podman/native ;
+     valeur inconnue = warning + auto), sinon détection dans l'ordre ;
+  2. docker/podman : mêmes arguments (`_run_args(runtime, …)`, image, rm -f,
+     pull guide) ; natif : `llama-server` du PATH lancé détaché
+     (`Popen start_new_session`) sur 127.0.0.1, log
+     `~/.cache/iacorrect/sidecar.log`, pas de `rm -f` ;
+  3. `ensure_gpu_sidecar` : branche runtime avant conteneur/natif ; messages
+     et indices génériques (`<runtime> pull/logs`) ;
+  4. doctor : INFO « Runtime docker/podman/native détecté » (plus « Docker
+     détecté ») ; `docker_cli_present`/`docker_available` conservés ;
+  5. +7 tests (podman fallback, natif Popen, timeout natif, runtime forcé
+     indisponible, résolution d'ordre, env force/auto) — 384/384 ;
+  6. docs : `.env.example`, `docs/CONFIGURATION.md`, `docs/USAGE.md`, README ;
+     vérifié live (`sidecar_runtime()` → docker ; forcé native → None + warning).
+- **Prochain** : E5 (simplification CLI). Programme d'évolutions validé par
+  l'utilisateur le 2026-12-19.
+- État : **384/384 tests** (skipped=1), ruff OK, intégrations 5/5 (+6e étape E2E
+  opt-in). Commits P0-1→E2 **non poussés** (push sur demande utilisateur).
 
 ## Décisions prises & contraintes
 

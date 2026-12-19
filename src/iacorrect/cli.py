@@ -1371,15 +1371,16 @@ def _cmd_doctor(args: argparse.Namespace, ws: WorkspaceConfig | None) -> None:
     else:
         add("Backends", "OK", "Embeddings", backend_desc)
         if probe:
-            from iacorrect.gpu_sidecar import docker_cli_present, sidecar_mode
+            from iacorrect.gpu_sidecar import sidecar_runtime
 
-            if sidecar_mode() != "off" and docker_cli_present():
+            runtime = sidecar_runtime()
+            if runtime:
                 add(
                     "Backends",
                     "INFO",
                     "Sidecar GPU",
-                    "Docker détecté : le sidecar GPU sera lancé automatiquement au prochain "
-                    "index/search (IACORRECT_GPU_SIDECAR=off pour désactiver).",
+                    f"Runtime {runtime} détecté : le sidecar GPU sera lancé automatiquement "
+                    "au prochain index/search (IACORRECT_GPU_SIDECAR=off pour désactiver).",
                 )
 
     # LLM : pures dépendances optionnelles (analyze, --summarize) → jamais FAIL.

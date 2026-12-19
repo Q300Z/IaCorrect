@@ -150,13 +150,15 @@ sinon il replie sur CPU. Cible modifiable via `IACORRECT_EMBEDDING_AUTO_URL`
 (chaîne vide = détection désactivée). Vous pouvez aussi l'activer explicitement,
 dans l'ordre de priorité (le plus prioritaire en premier) :
 
-**Sidecar auto-lancé (P1-7)** : si aucun serveur n'est joignable et qu'aucune URL
-n'est configurée, `index`/`search`/`analyze` peuvent lancer eux-mêmes le conteneur
-`iacorrect-embed-gpu` (Docker requis, image llama.cpp Vulkan déjà présente
-localement, modèle GGUF téléchargé automatiquement si absent). Le conteneur
-détaché survit à la commande ; `IACORRECT_GPU_SIDECAR=off` désactive ce
-lancement, `iacorrect doctor` ne le déclenche jamais. Détails :
-[docs/CONFIGURATION.md](CONFIGURATION.md).
+**Sidecar auto-lancé (P1-7, E2)** : si aucun serveur n'est joignable et qu'aucune
+URL n'est configurée, `index`/`search`/`analyze` peuvent lancer eux-mêmes le
+serveur d'embeddings — runtime détecté dans l'ordre **docker → podman → natif**
+(`llama-server` du PATH ; conteneur `iacorrect-embed-gpu` avec l'image llama.cpp
+Vulkan déjà présente localement, ou natif ; modèle GGUF téléchargé
+automatiquement si absent). Le serveur détaché survit à la commande ;
+`IACORRECT_GPU_SIDECAR=off` désactive ce lancement,
+`IACORRECT_GPU_SIDECAR_RUNTIME` force un runtime, `iacorrect doctor` ne le
+déclenche jamais. Détails : [docs/CONFIGURATION.md](CONFIGURATION.md).
 
 ```bash
 iacorrect index --embedding-url http://localhost:8090/v1   # surcharge CLI
@@ -475,7 +477,7 @@ Compare le pipeline indexé (`iacorrect`) face à un agent sans index (style Ope
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 
-# Suite de tests unitaires et E2E (377 tests)
+# Suite de tests unitaires et E2E (384 tests)
 .venv/bin/python -m unittest discover -s tests -v
 ```
 

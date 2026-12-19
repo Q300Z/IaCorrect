@@ -1,10 +1,11 @@
-"""Tests P1-7 : sidecar GPU d'embeddings lancé automatiquement.
+"""Tests P1-7 / E2 : sidecar GPU d'embeddings lancé automatiquement.
 
-Aucun Docker n'est invoqué : la CLI ``docker`` est bouchonnée via un faux
-runner qui enregistre les appels, la sonde HTTP via ``probe_embedding_server``
-et le cache modèle via un répertoire temporaire. Ces tests vérifient que le
-lancement n'a lieu que dans les conditions voulues et qu'aucune exception
-n'est jamais propagée (repli CPU garanti).
+Aucun runtime n'est invoqué (docker, podman ou binaire natif ``llama-server``
+bouchonnés via un faux runner/Popen qui enregistre les appels), la sonde HTTP
+via ``probe_embedding_server`` et le cache modèle via un répertoire
+temporaire. Ces tests vérifient que le lancement n'a lieu que dans les
+conditions voulues, que le repli docker → podman → natif suit l'ordre E2, et
+qu'aucune exception n'est jamais propagée (repli CPU garanti).
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from iacorrect.gpu_sidecar import (
     ensure_gpu_sidecar,
     reset_sidecar_cache,
     sidecar_mode,
+    sidecar_runtime,
 )
 
 
@@ -40,18 +42,30 @@ class _FakeRunner:
     def __call__(self, args, **_kwargs):
         args = list(args)
         self.calls.append(args)
-        if args[:2] == ["docker", "run"]:
-            return subprocess.CompletedProcess(args, self.run_rc, "containerid\n", "")
-        if args[:2] == ["docker", "image"]:
-            rc = 0 if self.image_ok else 1
-            return subprocess.CompletedProcess(args, rc, "", "")
+        if len(args) >= 2 and args[0] in {"docker", "podman"}:
+            if args[1] == "run":
+                return subprocess.CompletedProcess(args, self.run_rc, "containerid\n", "")
+            if args[1] == "image":
+                rc = 0 if self.image_ok else 1
+                return subprocess.CompletedProcess(args, rc, "", "")
         return subprocess.CompletedProcess(args, 0, "", "")  # version / rm -f / curl
 
-    def run_call(self) -> list[str]:
+    def run_call(self, runtime: str = "docker") -> list[str]:
         for call in self.calls:
-            if call[:2] == ["docker", "run"]:
+            if call[:2] == [runtime, "run"]:
                 return call
-        raise AssertionError("docker run non appelé")
+        raise AssertionError(f"{runtime} run non appelé")
+
+
+class _FakePopen:
+    """Faux ``subprocess.Popen`` : enregistre les appels (mode natif E2)."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[list[str], dict]] = []
+
+    def __call__(self, args, **kwargs):
+        self.calls.append((list(args), kwargs))
+        return object()
 
 
 def _fake_probe(results: list[bool]):
@@ -109,11 +123,13 @@ class TestEnsureGpuSidecar(unittest.TestCase):
             self.assertEqual(ensure_gpu_sidecar(), DEFAULT_GPU_EMBEDDING_URL)
         self.assertEqual(runner.calls, [])  # serveur déjà là : aucun docker
 
-    def test_no_docker_returns_none(self) -> None:
+    def test_no_runtime_returns_none(self) -> None:
         runner = _FakeRunner()
         with (
             patch("iacorrect.gpu_sidecar.probe_embedding_server", _fake_probe([False])),
             patch("iacorrect.gpu_sidecar.docker_available", return_value=False),
+            patch("iacorrect.gpu_sidecar._podman_available", return_value=False),
+            patch("iacorrect.gpu_sidecar._native_server_bin", return_value=None),
             patch("iacorrect.gpu_sidecar.subprocess.run", runner),
         ):
             self.assertIsNone(ensure_gpu_sidecar())
@@ -244,6 +260,154 @@ class TestEnsureGpuSidecar(unittest.TestCase):
             ):
                 self.assertIsNone(ensure_gpu_sidecar(timeout=0.01))
             self.assertTrue(any("docker logs" in line for line in logs.output))
+
+    # --- E2 : repli podman puis natif ---
+
+    def test_podman_fallback_launches_container(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / GPU_EMBEDDING_MODEL_FILE).write_bytes(b"gguf")
+            runner = _FakeRunner()
+            with (
+                patch(
+                    "iacorrect.gpu_sidecar.probe_embedding_server",
+                    _fake_probe([False, False, True]),
+                ),
+                patch("iacorrect.gpu_sidecar.docker_available", return_value=False),
+                patch("iacorrect.gpu_sidecar._podman_available", return_value=True),
+                patch("iacorrect.gpu_sidecar.GPU_EMBEDDING_MODELS_DIR", Path(tmp)),
+                patch("iacorrect.gpu_sidecar.subprocess.run", runner),
+                patch("iacorrect.gpu_sidecar.time.sleep"),
+            ):
+                self.assertEqual(ensure_gpu_sidecar(timeout=5), DEFAULT_GPU_EMBEDDING_URL)
+            run = runner.run_call("podman")
+            self.assertIn("-d", run)
+            self.assertIn(GPU_EMBEDDING_IMAGE, run)
+            self.assertIn("--embeddings", run)
+            # rm -f (idempotence) via podman précède le run
+            rm_idx = next(i for i, c in enumerate(runner.calls) if c[:2] == ["podman", "rm"])
+            run_idx = next(i for i, c in enumerate(runner.calls) if c[:2] == ["podman", "run"])
+            self.assertLess(rm_idx, run_idx)
+            # Aucune invocation docker.
+            self.assertFalse(any(c and c[0] == "docker" for c in runner.calls))
+
+    def test_native_launches_llama_server(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            model = Path(tmp) / GPU_EMBEDDING_MODEL_FILE
+            model.write_bytes(b"gguf")
+            popen = _FakePopen()
+            runner = _FakeRunner()
+            with (
+                patch(
+                    "iacorrect.gpu_sidecar.probe_embedding_server",
+                    _fake_probe([False, True]),
+                ),
+                patch("iacorrect.gpu_sidecar.docker_available", return_value=False),
+                patch("iacorrect.gpu_sidecar._podman_available", return_value=False),
+                patch("iacorrect.gpu_sidecar._native_server_bin", return_value="/usr/bin/llama-server"),
+                patch("iacorrect.gpu_sidecar.GPU_EMBEDDING_MODELS_DIR", Path(tmp)),
+                patch("iacorrect.gpu_sidecar.subprocess.Popen", popen),
+                patch("iacorrect.gpu_sidecar.subprocess.run", runner),
+                patch("iacorrect.gpu_sidecar.time.sleep"),
+            ):
+                self.assertEqual(ensure_gpu_sidecar(timeout=5), DEFAULT_GPU_EMBEDDING_URL)
+            self.assertEqual(len(popen.calls), 1)
+            args, kwargs = popen.calls[0]
+            self.assertEqual(args[0], "llama-server")
+            self.assertIn(str(model), args)
+            self.assertIn("--embeddings", args)
+            host_idx = args.index("--host")
+            self.assertEqual(args[host_idx + 1], "127.0.0.1")  # natif : localhost uniquement
+            self.assertTrue(kwargs.get("start_new_session"))  # détaché du CLI
+            # Aucun conteneur lancé.
+            self.assertEqual(runner.calls, [])
+
+    def test_native_timeout_returns_none_with_log_hint(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / GPU_EMBEDDING_MODEL_FILE).write_bytes(b"gguf")
+            with (
+                patch("iacorrect.gpu_sidecar.probe_embedding_server", _fake_probe([False])),
+                patch("iacorrect.gpu_sidecar.docker_available", return_value=False),
+                patch("iacorrect.gpu_sidecar._podman_available", return_value=False),
+                patch("iacorrect.gpu_sidecar._native_server_bin", return_value="/usr/bin/llama-server"),
+                patch("iacorrect.gpu_sidecar.GPU_EMBEDDING_MODELS_DIR", Path(tmp)),
+                patch("iacorrect.gpu_sidecar.subprocess.Popen", _FakePopen()),
+                patch("iacorrect.gpu_sidecar.time.sleep"),
+                self.assertLogs("iacorrect.gpu_sidecar", level="WARNING") as logs,
+            ):
+                self.assertIsNone(ensure_gpu_sidecar(timeout=0.01))
+            self.assertTrue(any("sidecar.log" in line for line in logs.output))
+
+    def test_forced_runtime_unavailable_returns_none(self) -> None:
+        os.environ["IACORRECT_GPU_SIDECAR_RUNTIME"] = "podman"
+        runner = _FakeRunner()
+        with (
+            patch("iacorrect.gpu_sidecar.probe_embedding_server", _fake_probe([False])),
+            patch("iacorrect.gpu_sidecar.docker_available", return_value=True),
+            patch("iacorrect.gpu_sidecar._podman_available", return_value=False),
+            patch("iacorrect.gpu_sidecar.subprocess.run", runner),
+        ):
+            # Runtime forcé indisponible : pas de repli silencieux vers docker.
+            self.assertIsNone(ensure_gpu_sidecar())
+        self.assertFalse(any(c and c[0] == "docker" for c in runner.calls))
+
+
+class TestSidecarRuntime(unittest.TestCase):
+    """E2 : résolution docker → podman → natif, mémoïsée."""
+
+    def setUp(self) -> None:
+        reset_sidecar_cache()
+        self.addCleanup(reset_sidecar_cache)
+
+    def test_off_means_no_runtime(self) -> None:
+        with patch.dict(os.environ, {"IACORRECT_GPU_SIDECAR": "off"}, clear=True):
+            runner = _FakeRunner()
+            with patch("iacorrect.gpu_sidecar.subprocess.run", runner):
+                self.assertIsNone(sidecar_runtime())
+            self.assertEqual(runner.calls, [])  # aucune détection subprocess
+
+    def test_prefers_docker_then_podman_then_native(self) -> None:
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch("iacorrect.gpu_sidecar.docker_available", return_value=True),
+            patch("iacorrect.gpu_sidecar._podman_available", return_value=True),
+            patch("iacorrect.gpu_sidecar._native_server_bin", return_value="/usr/bin/llama-server"),
+        ):
+            self.assertEqual(sidecar_runtime(), "docker")
+        reset_sidecar_cache()
+        with (
+            patch("iacorrect.gpu_sidecar.docker_available", return_value=False),
+            patch("iacorrect.gpu_sidecar._podman_available", return_value=True),
+        ):
+            self.assertEqual(sidecar_runtime(), "podman")
+        reset_sidecar_cache()
+        with (
+            patch("iacorrect.gpu_sidecar.docker_available", return_value=False),
+            patch("iacorrect.gpu_sidecar._podman_available", return_value=False),
+            patch("iacorrect.gpu_sidecar._native_server_bin", return_value="/usr/bin/llama-server"),
+        ):
+            self.assertEqual(sidecar_runtime(), "native")
+        reset_sidecar_cache()
+        with (
+            patch("iacorrect.gpu_sidecar.docker_available", return_value=False),
+            patch("iacorrect.gpu_sidecar._podman_available", return_value=False),
+            patch("iacorrect.gpu_sidecar._native_server_bin", return_value=None),
+        ):
+            self.assertIsNone(sidecar_runtime())
+
+    def test_runtime_env_forces_and_unknown_falls_back(self) -> None:
+        with (
+            patch.dict(os.environ, {"IACORRECT_GPU_SIDECAR_RUNTIME": "native"}, clear=True),
+            patch("iacorrect.gpu_sidecar.docker_available", return_value=True),
+            patch("iacorrect.gpu_sidecar._native_server_bin", return_value="/usr/bin/llama-server"),
+        ):
+            self.assertEqual(sidecar_runtime(), "native")
+        reset_sidecar_cache()
+        with (
+            patch.dict(os.environ, {"IACORRECT_GPU_SIDECAR_RUNTIME": "rktio"}, clear=True),
+            patch("iacorrect.gpu_sidecar.docker_available", return_value=True),
+        ):
+            # Valeur inconnue : avertissement puis détection auto.
+            self.assertEqual(sidecar_runtime(), "docker")
 
 
 class TestSidecarMode(unittest.TestCase):
