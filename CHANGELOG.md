@@ -10,7 +10,7 @@ le hash du commit correspondant.
 
 ## [Non publié]
 
-### Lot D — exports `--json` benchmark/compare + documentation (`<hash>`)
+### Lot D — exports `--json` benchmark/compare + documentation (`6a67670`)
 
 **Ajouté**
 

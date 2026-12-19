@@ -13,7 +13,7 @@
 | A | CI GitHub Actions + mypy (0 erreur / 52 fichiers) | ✅ commité `88db7cc` |
 | B | Découpage `indexer.py` (1 964 l., 50 defs) → sous-paquet `src/iacorrect/indexer/` sans rupture | ✅ commité `a3fad0d` |
 | C | Tests `agent_unindexed.py` + `fs_tools.py` (47 tests) + correctif fallback `git grep -F` ; `memory_guard.py` déjà couvert (6 tests) | ✅ commité `54be725` |
-| D | `--json` benchmark/compare + `CHANGELOG.md` + `ARCHITECTURE.md` | ✅ commité (hash backfillé au prochain commit) |
+| D | `--json` benchmark/compare + `CHANGELOG.md` + `ARCHITECTURE.md` | ✅ commité `6a67670` |
 | E | Défauts recherche/index + flags + `config init` complet (demande utilisateur 2026-12-19) | ✅ commité `1931464` |
 | F | Documentation externe : frontmatter, index de corpus, recherche multi-corpus (analyse utilisateur 2026-12-19) | ⏳ proposé — détails ci-dessous |
 

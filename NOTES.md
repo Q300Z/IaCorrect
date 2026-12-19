@@ -18,8 +18,10 @@ correctif fallback `git grep -F` `returncode not in (0, 1)` — git grep sort
 `tests/test_cli_json_exports.py` (5 tests), `CHANGELOG.md` +
 `ARCHITECTURE.md` créés. Gates verts : ruff OK, mypy **0 erreur/52
 fichiers**, **559/559 tests OK (skipped=1)**, `check_integrations.sh` vert.
-**3 commits non poussés** (`1931464`, `54be725` + commit Lot D à venir —
-origin/main = `a3fad0d`) — **push uniquement sur demande explicite**.
+**4 commits non poussés** (`1931464`, `54be725`, `6a67670` Lot D + commit
+backfill — origin/main = `a3fad0d`) — **push uniquement sur demande
+explicite**. Hash du commit Lot D backfillé dans ce fichier (commit docs
+autonome, précédé par `f084e6e` pour `dc434da`).
 Prochain lot : **F** = documentation externe (corpus `/home/tboutin/docs`,
 section `[docs]` du template `config init` déjà commentée).
 
@@ -31,9 +33,10 @@ section `[docs]` du template `config init` déjà commentée).
   > 180 s → lancer en background (timeout ~420 s).
 - Hash backfillé dans ce fichier et inclus dans le **commit suivant** (pas de
   commit docs dédié). Backfills enregistrés : programme `dc434da` + `f084e6e`,
-  Lot A `88db7cc`, Lot B `a3fad0d`, Lot E `1931464`, Lot C `54be725` ; hash du
-  commit Lot D à backfiller au prochain commit. Baseline origin/main =
-  `a3fad0d` (lots poussés entre sessions ; ancien repère `12b7434`).
+  Lot A `88db7cc`, Lot B `a3fad0d`, Lot E `1931464`, Lot C `54be725`, Lot D
+  `6a67670` ; hash du commit Lot F à backfiller au commit suivant. Baseline
+  origin/main = `a3fad0d` (lots poussés entre sessions ; ancien repère
+  `12b7434`).
 - **« AUCUN commit tant que l'utilisateur ne le demande pas »** : ordre ponctuel
   du 2026-12-19 pendant P2-5 (travail alors laissé dans l'arbre) — **supplanté**
   depuis : workflow validé = commit signé GPG par lot (A, B, E commités ; P2-5 →
