@@ -454,6 +454,16 @@ si pertinent.
     verts ; CHANGELOG/ROADMAP/NOTES/CONFIGURATION/USAGE mis à jour ; hash
     backfillé au commit docs suivant. Après commit : premier
     `iacorrect docs index` réel sur `/home/tboutin/docs` si pertinent.
+ 9. **Critique algorithmes d'indexation/recherche — FAITE (docs)** :
+    `docs/ANALYSE_ALGORITHMES.md` (critique consolidée, gaps vérifiés
+    contre le code : G1 pas de reranking, G2 RRF sans intensité, G3/G4
+    sqlite-vec brute-force sans quantification, G5 pas de query routing ;
+    3 gaps du rapport initial contredits par le code) + rapport de recherche
+    sourcé pérennisé dans `docs/research/ALGORITHMES_INDEXATION_RETRIEVAL.md`.
+    Améliorations proposées P1→P4 (P1 : contextualisation structurelle des
+    textes embedés sans LLM + reranker ONNX top-30 ; P2 : benchmark en gate
+    CI + modèle d'embedding ; P3 : LTR auto-labelé co-changes + quantification).
+    Hash à backfiller au commit suivant. Candidat « Lot H » si implémentation.
 
 **ROADMAP réécrite (2026-12-19)** : `docs/ROADMAP.md` ne dit plus « rien n'est
 commité » ; tableau des lots A–F (A–E ✅, F ⏳), détails E1-E6/F1-F5
