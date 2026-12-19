@@ -21,11 +21,13 @@ from __future__ import annotations
 import argparse
 import io
 import sys
+import tomllib
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+import iacorrect
 from iacorrect.cli import build_parser, main
 
 ADVANCED_FLAGS = (
@@ -140,6 +142,68 @@ class TestHelpAllFlag(unittest.TestCase):
         text = self._run_main(["index", "--help"])
         for flag in ADVANCED_FLAGS:
             self.assertNotIn(flag, text)
+
+
+class TestVersionFlag(unittest.TestCase):
+    """P1 : `iacorrect --version` — version de la distribution installée
+    (``importlib.metadata`` avec repli sur ``iacorrect.__version__``)."""
+
+    def test_version_flag_exits_zero_and_prints_version(self) -> None:
+        out = io.StringIO()
+        with (
+            patch.object(sys, "argv", ["iacorrect", "--version"]),
+            redirect_stdout(out),
+            self.assertRaises(SystemExit) as ctx,
+        ):
+            main()
+        self.assertEqual(ctx.exception.code, 0)
+        text = out.getvalue().strip()
+        self.assertRegex(text, r"^iacorrect \d+\.\d+")
+
+    def test_version_string_matches_installed_metadata(self) -> None:
+        from importlib.metadata import PackageNotFoundError
+        from importlib.metadata import version as dist_version
+
+        from iacorrect.cli import _version_string
+
+        try:
+            expected = dist_version("iacorrect")
+        except PackageNotFoundError:
+            expected = iacorrect.__version__
+        self.assertEqual(_version_string(), expected)
+
+    def test_version_constant_matches_pyproject(self) -> None:
+        # Anti-dérive : le repli `iacorrect.__version__` doit rester aligné
+        # sur `pyproject.toml` (source de vérité du build).
+        pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+        with pyproject.open("rb") as fh:
+            data = tomllib.load(fh)
+        self.assertEqual(iacorrect.__version__, data["project"]["version"])
+
+
+class TestP1SurfaceAndLabeling(unittest.TestCase):
+    """P1 : surface `--json` homogène + guidage des modes `search` et des
+    commandes avancées (`benchmark`, `compare`) dans le help."""
+
+    def test_stats_and_analyze_expose_json_flag(self) -> None:
+        subparsers = _subparsers(build_parser())
+        for name in ("stats", "analyze"):
+            with self.subTest(command=name):
+                options = {
+                    opt for action in subparsers[name]._actions for opt in action.option_strings
+                }
+                self.assertIn("--json", options)
+
+    def test_search_mode_help_marks_recommended_and_debug(self) -> None:
+        # Normalisation des espaces : le rendu argparse replie le texte.
+        text = " ".join(_subparsers(build_parser())["search"].format_help().split())
+        self.assertIn("Recommended: hybrid_graph, hybrid_rrf, intent", text)
+        self.assertIn("Debug-only", text)
+
+    def test_benchmark_and_compare_marked_advanced(self) -> None:
+        text = " ".join(build_parser().format_help().split())
+        self.assertIn("Advanced: Recall@K benchmark", text)
+        self.assertIn("Advanced: compare indexed", text)
 
 
 if __name__ == "__main__":

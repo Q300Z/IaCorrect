@@ -188,12 +188,14 @@ Manuellement, sinon :
 .venv/bin/iacorrect index --summarize --max-summaries 60
 
 # Statistiques, diagnostic, recherche, analyse d'issue, requêtes structurelles, benchmark, comparatif A/B
+.venv/bin/iacorrect --version          # version de la distribution installée
 .venv/bin/iacorrect stats
 .venv/bin/iacorrect doctor              # diagnostic : config, cohérence de l'index, backends (--json, --no-probe)
 .venv/bin/iacorrect config show         # configuration résolue + origine de chaque valeur (--json, --all)
 .venv/bin/iacorrect search "refresh_token null overwrite" --mode hybrid_graph --top 10
 .venv/bin/iacorrect search "refreshToken null" --scope src/main/java  # périmètre adaptatif (repli global si < 3 résultats)
 .venv/bin/iacorrect analyze "Votre ticket..."
+.venv/bin/iacorrect analyze "Votre ticket..." --json   # export machine (pass1, candidates, diagnosis, metrics)
 .venv/bin/iacorrect query --sql "SELECT relation, target_type FROM type_relations WHERE target_type = 'User'"
 .venv/bin/iacorrect benchmark --limit 40
 .venv/bin/iacorrect compare --max-turns 12
@@ -202,7 +204,7 @@ Manuellement, sinon :
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 
-# Suite de tests unitaires et E2E (393 tests)
+# Suite de tests unitaires et E2E (405 tests)
 .venv/bin/python -m unittest discover -s tests -v
 
 # E2E headless OpenCode ↔ plugin IaCorrect (opt-in : session LLM réelle, ~1-2 min)

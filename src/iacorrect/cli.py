@@ -1453,6 +1453,26 @@ _HELP_ALL_NOTE = (
 )
 
 
+def _version_string() -> str:
+    """Version installée (P1) : ``importlib.metadata`` d'abord, ``__version__`` en repli.
+
+    ``importlib.metadata.version("iacorrect")`` reflète la distribution réellement
+    installée (installations éditables comprises) ; le repli sur
+    ``iacorrect.__version__`` couvre l'usage direct depuis les sources sans
+    installation. ``iacorrect.__version__`` est gardé aligné sur
+    ``pyproject.toml`` par ``tests/test_cli_help.py`` (anti-dérive).
+    """
+    try:
+        from importlib.metadata import PackageNotFoundError
+        from importlib.metadata import version as _dist_version
+
+        return _dist_version("iacorrect")
+    except PackageNotFoundError:
+        from iacorrect import __version__
+
+        return __version__
+
+
 def build_parser(*, full_help: bool = False) -> argparse.ArgumentParser:
     """Parser argparse complet — extrait de `main()` pour inspection par les
     tests (spec d'arguments partagée, P2-10 : `tests/test_tool_spec.py`).
@@ -1539,6 +1559,13 @@ def build_parser(*, full_help: bool = False) -> argparse.ArgumentParser:
         description="Codebase Intelligence POC (SQLite + FTS5 + sqlite-vec + Qwen4)",
         epilog=_HELP_ALL_NOTE,
     )
+    # P1 : `iacorrect --version` (version de la distribution installée).
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"{parser.prog} {_version_string()}",
+        help="Show the installed version and exit",
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_idx = sub.add_parser(
@@ -1609,7 +1636,15 @@ def build_parser(*, full_help: bool = False) -> argparse.ArgumentParser:
         help="Skip interactive Ollama parallelization confirmation on --summarize",
     )
 
-    sub.add_parser("stats", parents=[common], help="Show index statistics")
+    p_stats = sub.add_parser("stats", parents=[common], help="Show index statistics")
+    # P1 : surface homogène — `stats` émet déjà du JSON par défaut ; le flag est
+    # accepté (no-op assumé) pour la cohérence avec doctor/config/query/search/analyze.
+    p_stats.add_argument(
+        "--json",
+        action="store_true",
+        help="Output as JSON (already the default output of this command; flag "
+        "accepted for consistency with the other data commands)",
+    )
 
     p_doc = sub.add_parser(
         "doctor",
@@ -1668,8 +1703,9 @@ def build_parser(*, full_help: bool = False) -> argparse.ArgumentParser:
         choices=("fts", "vector", "hybrid_rrf", "hybrid_graph", "intent"),
         default="hybrid_graph",
         help=(
-            "Search mode: fts | vector | hybrid_rrf | hybrid_graph | "
-            "intent (default: hybrid_graph)"
+            "Search mode (default: hybrid_graph). Recommended: hybrid_graph, "
+            "hybrid_rrf, intent. Debug-only (single retrieval stage, for "
+            "troubleshooting): fts = lexical only, vector = semantic only."
         ),
     )
     p_search.add_argument(
@@ -1725,8 +1761,18 @@ def build_parser(*, full_help: bool = False) -> argparse.ArgumentParser:
         default=3,
         help="Max Pass 2 indexed tool-calling turns (default: 3, ex. : 3)",
     )
+    # P1 : export machine de l'analyse complète (pass1, candidates, test_files,
+    # tool_trace, diagnosis, metrics) — le rapport texte reste le défaut (zéro rupture).
+    p_analyze.add_argument(
+        "--json",
+        action="store_true",
+        help="Output the full analysis (pass1, candidates, test_files, tool_trace, "
+        "diagnosis, metrics) as JSON instead of the text report",
+    )
 
-    p_bench = sub.add_parser("benchmark", help="Run Recall@K benchmark on real commits")
+    p_bench = sub.add_parser(
+        "benchmark", help="Advanced: Recall@K benchmark on real commits (needs git history)"
+    )
     p_bench.add_argument(
         "--limit",
         type=_bounded_int(1, 10000, "--limit"),
@@ -1737,7 +1783,7 @@ def build_parser(*, full_help: bool = False) -> argparse.ArgumentParser:
 
     p_cmp = sub.add_parser(
         "compare",
-        help="Compare indexed (iacorrect) vs unindexed OpenCode-style agent",
+        help="Advanced: compare indexed (iacorrect) vs unindexed OpenCode-style agent",
     )
     p_cmp.add_argument(
         "--max-turns",
@@ -1873,6 +1919,38 @@ def _warn_db_env_ignored(args: argparse.Namespace) -> None:
         )
 
 
+#: P1 : flags avancés acceptés par le parser commun mais ignorés par les
+#: commandes sans inférence (aucun appel LLM, aucun embedding, pas de
+#: MemoryGuard). Les passer n'est pas une erreur (zéro rupture) : on avertit.
+_ADV_INFERENCE_FLAGS: tuple[tuple[str, str], ...] = (
+    ("llm_url", "--llm-url"),
+    ("llm_model", "--llm-model"),
+    ("embedding_model", "--embedding-model"),
+    ("embedding_url", "--embedding-url"),
+    ("max_ram_mb", "--max-ram-mb"),
+    ("min_free_ram_mb", "--min-free-ram-mb"),
+)
+
+
+def _warn_ignored_flags(command: str, args: argparse.Namespace) -> None:
+    """Warn when inference flags are accepted but silently ignored by a command.
+
+    ``stats`` and ``query`` partagent le parser commun et acceptent donc toutes
+    les options avancées, mais n'appellent jamais le LLM, ne vectorisent rien
+    et ne démarrent pas de MemoryGuard. Ces flags ne changent rien : on avertit
+    (stderr) puis on continue — zéro rupture.
+    """
+    ignored = [
+        flag for attr, flag in _ADV_INFERENCE_FLAGS if getattr(args, attr, None) is not None
+    ]
+    if ignored:
+        print(
+            f"[IaCorrect] Avertissement : {' '.join(ignored)} ignoré(s) par la commande "
+            f"'{command}' (aucun appel LLM, embeddings ni MemoryGuard dans cette commande).",
+            file=sys.stderr,
+        )
+
+
 def _format_cell(value: object) -> str:
     """Render a query result cell as display text (NULL-aware, truncated, single-line)."""
     if value is None:
@@ -1979,6 +2057,7 @@ def _dispatch(
             print(json.dumps(res, indent=2, ensure_ascii=False))
 
     elif args.command == "stats":
+        _warn_ignored_flags("stats", args)
         if args.all_projects:
             if ws is None:
                 parser.error("--all requires --config or iacorrect.toml in current directory")
@@ -2004,6 +2083,7 @@ def _dispatch(
         _cmd_doctor(args, ws)
 
     elif args.command == "query":
+        _warn_ignored_flags("query", args)
         s = _resolve_settings(ws, args.project, args.repo, args.db, args.config)
         _warn_index_repo_mismatch(s)
         sql = args.sql.strip()
@@ -2264,6 +2344,11 @@ def _dispatch(
                     max_tool_turns=args.max_tool_turns,
                     memory_guard=guard,
                 )
+        if args.json:
+            # P1 : export machine complet (zéro rupture : le rapport texte reste
+            # le défaut sans --json).
+            print(json.dumps(res, indent=2, ensure_ascii=False, default=str))
+            return
         print("=== PASS 1 (LLM Query Plan) ===")
         print(json.dumps(res["pass1"], indent=2, ensure_ascii=False))
         print("\n=== CANDIDATES ===")

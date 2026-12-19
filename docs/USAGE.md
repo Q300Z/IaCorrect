@@ -27,9 +27,9 @@ Options globales disponibles sur `index`, `stats`, `search`, `analyze` et `docto
 - `--config <chemin>` : chemin explicite vers `iacorrect.toml` (sinon `./iacorrect.toml` est détecté automatiquement avec `--project`, `--all` ou `--with-deps`).
 - `--repo <chemin>` : surcharge ponctuelle du répertoire du dépôt.
 - `--db <chemin>` : surcharge ponctuelle du fichier SQLite.
-- `--llm-url <url>` / `--llm-model <modèle>` / `--embedding-model <modèle>` / `--embedding-url <url>` : surcharge ponctuelle du LLM principal, du modèle d'embedding et de l'URL d'un serveur d'embeddings distant (GPU). **Appliquées par toutes les sous-commandes** qui consomment ces réglages (`index`, `search`, `analyze`, `doctor`) — ordre de priorité : CLI > `iacorrect.toml` > variables d'environnement > défauts.
+- `--llm-url <url>` / `--llm-model <modèle>` / `--embedding-model <modèle>` / `--embedding-url <url>` : surcharge ponctuelle du LLM principal, du modèle d'embedding et de l'URL d'un serveur d'embeddings distant (GPU). **Appliquées par toutes les sous-commandes** qui consomment ces réglages (`index`, `search`, `analyze`, `doctor`) — ordre de priorité : CLI > `iacorrect.toml` > variables d'environnement > défauts. `stats` et `query` n'utilisent aucune inférence : ces flags y sont acceptés mais ignorés (un avertissement sur stderr le signale).
 - `--summary-url <url>` / `--summary-model <modèle>` / `--workers <N>` : surcharge du modèle léger et du parallélisme pour `--summarize`.
-- `--max-ram-mb <MiB>` / `--min-free-ram-mb <MiB>` : plafonds RAM du watchdog `MemoryGuard` (tue le processus avant qu'il sature la mémoire du PC).
+- `--max-ram-mb <MiB>` / `--min-free-ram-mb <MiB>` : plafonds RAM du watchdog `MemoryGuard` (tue le processus avant qu'il sature la mémoire du PC). Sans inférence (`stats`, `query`), ces deux flags sont également ignorés avec un avertissement.
 
 L'aide de chaque sous-commande est épurée : les options avancées
 (`--llm-url`, `--llm-model`, `--embedding-model`, `--embedding-url`,
@@ -135,12 +135,17 @@ hors IaCorrect.
 
 ### Modes disponibles (`--mode`)
 
+Modes recommandés : `hybrid_graph` (défaut), `hybrid_rrf` et `intent` combinent
+plusieurs canaux de rappel. Les modes `fts` et `vector` sont des **modes
+diagnostic** (un seul étage de récupération) destinés au dépannage — par
+exemple pour isoler un résultat purement lexical ou purement sémantique.
+
 | Mode | Description | Cas d'usage |
 |---|---|---|
-| `fts` | Recherche lexicale SQLite **FTS5** (`fts_symbols`, `fts_files`, `fts_ui` avec découpage acronymes/CamelCase) | Noms exacts de classes, méthodes, constantes, clés i18n, requêtes SQL |
-| `vector` | Recherche sémantique pure sur `vec_symbols` et `vec_summaries` (cosinus 768 dims, CPU via `fastembed`) | Questions en langage naturel / vocabulaire métier |
+| `fts` *(diagnostic)* | Recherche lexicale SQLite **FTS5** (`fts_symbols`, `fts_files`, `fts_ui` avec découpage acronymes/CamelCase) | Noms exacts de classes, méthodes, constantes, clés i18n, requêtes SQL |
+| `vector` *(diagnostic)* | Recherche sémantique pure sur `vec_symbols` et `vec_summaries` (cosinus 768 dims, CPU via `fastembed`) | Questions en langage naturel / vocabulaire métier |
 | `hybrid_rrf` | Fusion *Reciprocal Rank Fusion* combinant `fts` et `vector` | Bon équilibre général lexical + sémantique |
-| `hybrid_graph` *(défaut)* | Fusion hybride enrichie par le graphe (`type_relations`, `co_changes`) **et** par l'intention des commits (4ᵉ canal : messages de commit proches de la requête → fichiers touchés) | Meilleur rappel global sur les tickets et évolutions |
+| `hybrid_graph` *(défaut, recommandé)* | Fusion hybride enrichie par le graphe (`type_relations`, `co_changes`) **et** par l'intention des commits (4ᵉ canal : messages de commit proches de la requête → fichiers touchés) | Meilleur rappel global sur les tickets et évolutions |
 | `intent` | Canal dédié « intent de changement » : KNN sur les **messages de commit** (`vec_commits`), expansion par `commit_files` → les fichiers que des changements passés au message proche ont touchés | « Qu'a-t-on modifié pour un besoin similaire ? » — explorations par intention, impact de changements antérieurs |
 
 ### Vectorisation via un serveur d'embeddings (GPU, optionnel)
@@ -310,6 +315,17 @@ La commande `analyze` orchestre un pipeline en **2 passes** conçu pour limiter 
 .venv/bin/iacorrect analyze "Erreur NullPointerException lors de la génération PDF d'une facture d'avoir" --project app-web --with-deps
 ```
 
+**4. Export machine de l'analyse complète (`--json`) :**
+
+```bash
+.venv/bin/iacorrect analyze "Votre ticket..." --json
+```
+
+Sans `--json`, `analyze` affiche le rapport texte historique (plan Pass 1,
+candidats, diagnostic). Avec `--json`, la sortie stdout est un JSON complet :
+`pass1`, `candidates`, `test_files`, `tool_trace`, `diagnosis` et `metrics` —
+pratique pour consommer l'analyse depuis un script ou un agent.
+
 ---
 
 ## 5. Utilisation multi-projets
@@ -393,6 +409,10 @@ Consultez [integrations/antigravity/iacorrect/README.md](../integrations/antigra
 ## 7. Vérification qualité & benchmarks
 
 ### Statistiques de l'index (`stats`)
+
+`stats` émet déjà sa sortie en **JSON** ; le flag `--json` est accepté sans
+effet pour la cohérence de surface avec `doctor`, `config show`, `search`,
+`query` et `analyze`.
 
 ```bash
 # Projet par défaut
@@ -485,7 +505,7 @@ Compare le pipeline indexé (`iacorrect`) face à un agent sans index (style Ope
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 
-# Suite de tests unitaires et E2E (393 tests)
+# Suite de tests unitaires et E2E (405 tests)
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
