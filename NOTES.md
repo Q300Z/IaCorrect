@@ -18,11 +18,11 @@ correctif fallback `git grep -F` `returncode not in (0, 1)` — git grep sort
 `tests/test_cli_json_exports.py` (5 tests), `CHANGELOG.md` +
 `ARCHITECTURE.md` créés. Gates verts : ruff OK, mypy **0 erreur/52
 fichiers**, **559/559 tests OK (skipped=1)**, `check_integrations.sh` vert.
-**8 commits non poussés** (`1931464`, `54be725`, `6a67670`, `73e7dcc` backfill
-D, `8cd7920` Lot F, `4d311b6` backfill F, `810d78b` Lot G + commit de
-backfill Lot G à venir — origin/main = `a3fad0d`) — **push uniquement sur
-demande explicite**. Hash du commit Lot G backfillé dans ce fichier (commit
-docs autonome, précédé par `810d78b`).
+**9 commits non poussés** (`1931464`, `54be725`, `6a67670`, `73e7dcc` backfill
+D, `8cd7920` Lot F, `4d311b6` backfill F, `810d78b` Lot G, `3c4bb31` backfill
+G, `db3d035` docs critique algorithmes — origin/main = `a3fad0d`) — **push
+uniquement sur demande explicite**. Hash du commit Lot G backfillé dans ce
+fichier (commit docs autonome, précédé par `810d78b`).
 
 **Lot F (documentation externe) — F1/F2/F3/F4 FAITS, commit signé `8cd7920`** :
 - **F1 frontmatter** : `src/iacorrect/frontmatter.py` (parseur YAML minimal,
@@ -463,7 +463,18 @@ si pertinent.
     Améliorations proposées P1→P4 (P1 : contextualisation structurelle des
     textes embedés sans LLM + reranker ONNX top-30 ; P2 : benchmark en gate
     CI + modèle d'embedding ; P3 : LTR auto-labelé co-changes + quantification).
-    Hash à backfiller au commit suivant. Candidat « Lot H » si implémentation.
+    Commit signé `db3d035` (backfillé ici).
+ 10. **ROADMAP — Lot H planifié et détaillé (docs)** : section « Lot H —
+    Programme algorithmique » ajoutée à `docs/ROADMAP.md` (H0 gate benchmark
+    = prérequis ; H1 contextualisation structurelle des textes embedés, avec
+    mécanisme `EMBED_CONTEXT_VERSION` car le `content_hash` symbole ne couvre
+    pas le texte embedé ; H2 reranker ONNX top-30 derrière `--rerank`,
+    onnxruntime 1.32.0/fastembed 0.9.1 déjà installés ; H3 modèle
+    d'embedding en config seule ; H4 LTR auto-labelé ; H5 quantification
+    conditionnelle) + tableau des refus P4 + ordre d'attaque H0→H1→H2→H3/H4/H5
+    + renvoi croisé depuis `docs/ANALYSE_ALGORITHMES.md` § 4. Aucun code
+    implémenté — plan sur papier pour persistance. Hash à backfiller au
+    commit suivant.
 
 **ROADMAP réécrite (2026-12-19)** : `docs/ROADMAP.md` ne dit plus « rien n'est
 commité » ; tableau des lots A–F (A–E ✅, F ⏳), détails E1-E6/F1-F5

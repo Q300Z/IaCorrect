@@ -1,10 +1,12 @@
 # Feuille de route — prochaines étapes
 
 > Fichier de suivi des améliorations validées mais non implémentées.
-> État vérifié dans le code le 2026-12-19. Lots A, B et E commités et signés
-> (`88db7cc`, `a3fad0d`, `1931464`) ; historique
-> P1→P3-8/GPU-1/URL/TOML commité (`dc434da`, `f084e6e`). Baseline
-> origin/main = `a3fad0d` (lots poussés ; seul `1931464` est en attente).
+> État vérifié dans le code le 2026-12-19. Lots A–G commités et signés ;
+> **Lot H (programme algorithmique) planifié et détaillé ci-dessous**
+> (source : `docs/ANALYSE_ALGORITHMES.md` +
+> `docs/research/ALGORITHMES_INDEXATION_RETRIEVAL.md`). Historique P1→P3-8/GPU-1/URL/TOML
+> commité (`dc434da`, `f084e6e`). Baseline origin/main = `a3fad0d` ; le reste
+> est en attente de push (push uniquement sur demande explicite).
 
 ## Programme en cours
 
@@ -16,9 +18,10 @@
 | D | `--json` benchmark/compare + `CHANGELOG.md` + `ARCHITECTURE.md` | ✅ commité `6a67670` |
 | E | Défauts recherche/index + flags + `config init` complet (demande utilisateur 2026-12-19) | ✅ commité `1931464` |
 | F | Documentation externe : frontmatter, index de corpus, recherche multi-corpus (analyse utilisateur 2026-12-19) | ✅ commité `8cd7920` (F1–F4 ; F5 différé) — détails ci-dessous |
+| H | Programme algorithmique : contextualisation H1, reranker H2, gate H0, modèle H3, LTR H4, quantification H5 (détail complet ci-dessous, planifié 2026-12-19) | 📋 planifié — rien d'implémenté |
 
-**Ordre d'attaque : E ✅ → C → D → F** (C/D = hygiène déjà cadrées ; F = gros
-lot construit sur E, dont la section `[docs]` de config est prête).
+**Ordre d'attaque : E ✅ → C ✅ → D ✅ → F ✅ → H** (H0 = prerequis de H1/H2/H4 ;
+détail par étape dans « Lot H » ci-dessous).
 
 ## Lot E — Défauts recherche/index, flags, `config init` (terminé 2026-12-19)
 
@@ -230,6 +233,253 @@ silencieusement ignoré.
   vectorielle brute, `_is_low_relevance`).
 - `config show` affiche les deux seuils ; clés connues `config set` étendues.
 - Tests : `tests/test_search_score_thresholds.py` (17).
+
+## Lot H — Programme algorithmique d'indexation et de recherche (planifié 2026-12-19)
+
+> Source : [`docs/ANALYSE_ALGORITHMES.md`](ANALYSE_ALGORITHMES.md) (critique
+> consolidée, gaps vérifiés contre le code) + rapport de recherche sourcé
+> [`docs/research/ALGORITHMES_INDEXATION_RETRIEVAL.md`](research/ALGORITHMES_INDEXATION_RETRIEVAL.md).
+> Ce lot est un **plan documenté, pas du code** : chaque étape détaille
+> l'algorithme, le pourquoi, le comment et les garde-fous, pour persistance
+> dans le temps. Aucun changement de comportement par défaut (garde-fou
+> permanent du dépôt) : tout est derrière des flags/config désactivés par
+> défaut, sauf le gate CI (H0) qui est additif.
+>
+> **Ordre d'attaque : H0 → H1 → H2 → puis H3/H4/H5 conditionnels.**
+> H0 (harness en gate) est le prérequis de tout le reste : sans lui, chaque
+> amélioration risque de régresser en silence.
+
+### H0 — `benchmark` en gate de non-régression (prérequis)
+
+- **Algorithme** : aucun algorithme nouveau — transformer le harness
+  existant (`src/iacorrect/benchmark.py` : `mine_commit_cases`, requêtes =
+  messages de commit minés, vérité terrain = fichiers modifiés, co-changes
+  strictement antérieurs, leave-one-out ; métriques recall@5/10/20,
+  precision@K, MRR, latence) en **gate CI automatique avec seuil plancher**.
+- **Pourquoi** : le harness est l'une des forces rares d'IaCorrect (la
+  quasi-totalité des outils du marché n'a aucune évaluation) mais il n'est
+  câblé nulle part. H1, H2 et H4 modifient la qualité du retrieval : sans
+  mesure automatisée, ces chantiers régresseraient silencieusement. C'est
+  aussi le **jeu de labels gratuit** de H4 (mêmes commits minés).
+- **Comment l'implémenter** :
+  1. Nouveau script `scripts/check_benchmark.sh` (ou job CI optionnel dans
+     `check_integrations.sh`) : exécute `benchmark --json` sur un **petit
+     dépôt fixture** (sous-dépôt de `tests/fixtures/` ou le projet lui-même
+     avec un `limit` réduit) pour borner la durée CI ;
+  2. **Seuils plancher par mode** (`fts`, `vector`, `hybrid_rrf`,
+     `hybrid_graph`, `sym_hybrid`) sur recall@10 et MRR, stockés dans une
+     fixture JSON versionnée (ex. `tests/baseline_benchmark.json`) ; le
+     gate échoue si une métrique passe sous le plancher ;
+  3. **Jeu de requêtes en langage naturel** (20–30 paires requête→fichiers
+     attendus, ex. « corriger le pointeur nul dans le module paiement ») en
+     complément des messages de commit — les messages de commit sont un
+     proxy imparfait du langage utilisateur réel ;
+  4. Monter le `limit` du gate (40 → 100+) **uniquement** dans le script CI,
+     le défaut CLI restant 40 (`benchmark.py:90,152`).
+- **Comment il faut l'implémenter** (garde-fous) :
+  - Planchers **conservateurs** au départ (= baseline courante − tolérance) ;
+    toute remontée des seuils se fait par un **commit dédié et explicite**
+    (même workflow que le backfill des hashes) — jamais en silent ;
+  - Déterminisme : seed fixe, modes déterministes, pas de réseau (embeddings
+    fastembed locaux) — sinon le gate est flaky et perd sa valeur ;
+  - Le benchmark du gate doit tourner sur un dépôt **figé** (fixture), pas
+    sur le dépôt live, pour que les résultats soient comparables dans le
+    temps.
+- **Risques** : durée CI (→ fixture petit dépôt + `limit` réduit) ;
+  dérive du dépôt fixture (→ le figer volontairement, mise à jour par
+  commit explicite).
+- **Statut** : planifié — **prérequis de H1, H2, H4**.
+
+### H1 — Contextualisation structurelle des textes embedés (P1.1)
+
+- **Algorithme** : *Contextual Retrieval* (Anthropic) **sans LLM** —
+  préfixer chaque texte envoyé à l'embedder par son contexte structurel :
+  chemin relatif complet, hiérarchie (package/parent), et pour la doc le
+  `title`/`description` du frontmatter. L'idée d'Anthropic (préfixer chaque
+  chunk de contexte généré → −49 % d'échec recall@20) se transpose au code
+  sans modèle : le contexte existe **déjà parsé** (tree-sitter + frontmatter
+  F1), il suffit de le mettre dans le texte embedé.
+- **Pourquoi** : gap vérifié *réduit mais réel* (analyse § 2) —
+  `_build_symbol_embed_text` (`indexer/llm_phases.py:30`) ne préfixe que
+  `nomfichier | qualname (type)` : il manque le **chemin relatif complet**
+  (deux `Parser.java` distincts sont indistinguables aujourd'hui) et la
+  hiérarchie ; les chunks `doc_section` n'injectent ni le titre du
+  document ni sa description. Coût ≈ 0 (pas de LLM, pas de nouveau modèle,
+  ~10 lignes), bénéfice mesurable immédiatement via le harness H0.
+- **Comment l'implémenter** :
+  1. **Symboles code** : enrichir `_build_symbol_embed_text` avec
+     `ext.path` (chemin relatif complet — déjà disponible) et
+     `ext.package_name` + chaîne des `parent_name` (déjà extraits) ;
+  2. **Chunks doc** : `FileExtraction.frontmatter` (`extractors/base.py:118`,
+     lot F1) porte déjà `title`/`source`/`description` — les injecter dans
+     le texte embedé des symboles `doc_section` (tous les symboles passent
+     par `_build_symbol_embed_text`, `indexer/pipeline.py:717`, aucun filtrage
+     par rôle) ;
+  3. **Invalidation du cache — point critique** : le `content_hash` d'un
+     symbole = sha256 du **contenu du symbole** (calculé par l'extracteur,
+     ex. `cpp_extractor.py:695`), **pas du texte embedé**. Changer le texte
+     embedé ne déclenchera donc AUCUNE re-vectorisation automatique. Mécanisme
+     requis : constante `EMBED_CONTEXT_VERSION` (défaut 1 → 2 après ce lot),
+     stockée en meta DB et comparée à l'appel d'indexation ; si divergence →
+     re-embed de **tous** les vecteurs (même patron que
+     `EmbeddingModelMismatchError` / bump `extractor_version`). Ne PAS
+     toucher `OUTPUT_VERSIONS` (la sortie d'extraction, elle, ne change pas).
+- **Comment il faut l'implémenter** (garde-fous) :
+  - Après H0 ; mesurer **avant/après** avec `benchmark` (mêmes cas, même
+    seed) : recall@10/MRR par mode ;
+  - Tests : construction du texte embedé (préfixes présents, ordre stable),
+    re-vectorisation déclenchée par le bump de version, cache inchangé quand
+    la version ne bouge pas ;
+  - Le canal FTS5/BM25 n'est **pas** touché (seul le texte embedé change) —
+    zéro impact sur le canal lexical ;
+  - Coût réel unique : un re-embed complet de l'index (one-shot, après le
+    bump) — à annoncerc explicitement (message CLI + CHANGELOG).
+- **Risques** : quasi nuls (texte plus long dans la fenêtre d'embedding →
+  tronquer proprement si dépassement ; les textes actuels sont déjà bornés
+  ~2 000 car.).
+- **Statut** : planifié — première implémentation du lot.
+
+### H2 — Reranker cross-encoder ONNX sur top-N (P1.2)
+
+- **Algorithme** : reranking par **cross-encoder** du top-N issu de la
+  fusion (RRF + bonus graphe) : chaque paire (requête, candidat) est scorée
+  **ensemble** par le modèle (bien plus discriminant que la fusion de
+  similarités indépendantes), puis re-tri. Modèles candidats :
+  - `bge-reranker-v2-m3` (ONNX multilingue, embarquable CPU) ;
+  - **ColBERTv2 via fastembed** — même stack qu'IaCorrect (fastembed 0.9.1 +
+    onnxruntime 1.32.0 **déjà installés**, vérifié — aucune dépendance
+    nouvelle), late interaction validé sur du code par LightOn/ColGrep
+    (70 % de victoires vs grep, −15,7 % de tokens). À utiliser en **reranker**
+    (recommandation Qdrant), jamais en 1re étape (index token-level trop
+    volumineux).
+- **Pourquoi** : gap **G1** (gravité élevée) — la chaîne s'arrête à RRF +
+  bonus graphe (`retriever.py:612` `search_files`, aucune 2e passe). C'est
+  le levier n°2 le mieux documenté : Anthropic mesure un reranker sur
+  top-150 divisant l'échec de retrieval par ~3 (−67 % cumulé avec le
+  contextual retrieval). Sur top-30 uniquement, la latence CPU reste de
+  l'ordre de quelques centaines de ms — compatible mono-thread.
+- **Comment l'implémenter** :
+  1. Nouveau module `src/iacorrect/reranker.py` : chargement **lazy** du
+     modèle ONNX (cache dans `cache_dir`, comme fastembed), API
+     `rerank(query, hits) -> hits` ; nouveau champ optionnel `rerank_score`
+     sur `RetrievalHit` (défaut `None` → sorties JSON/texte inchangées tant
+     que le rerank est éteint) ;
+  2. Point d'intégration : `_handle_search` (`cli/commands.py`) **après** la
+     fusion RRF + bonus graphe, **avant** la fenêtre min/max de score (lot
+     G2) — décision à documenter : quand le rerank est actif, la fenêtre
+     `min_score`/`max_score` s'applique au score **post-rerank** ; sinon
+     comportement G2 inchangé ;
+  3. Configuration : `[search].rerank` (défaut `false`),
+     `[search].rerank_model`, `[search].rerank_top_n` (défaut 30) ; drapeaux
+     `--rerank`/`--no-rerank` ; précédence CLI > toml > défaut (même patron
+     que G2, `_apply_search_overrides`) ;
+  4. Garde-fou latence : candidats bornés (30), inférence mono-thread,
+     **timeout → repli sans rerank + avertissement stderr** (la recherche
+     ne doit jamais être bloquée par le reranker).
+- **Comment il faut l'implémenter** (garde-fous) :
+  - Après H0, derrière flag **défaut off** ; mesurer avec `benchmark`
+    (`compare` avec/sans rerank, recall@10/MRR + latence) ;
+  - Tests : reranker factice déterministe (scores synthétiques), repli propre
+    quand le modèle est absent/corrompu, budget latence, champ `rerank_score`
+    absent des sorties quand désactivé ;
+  - Modèle **non téléchargé au démarrage** (lazy + cache) — pas de surprise
+    réseau ni de délai au premier run hors ligne.
+- **Risques** : latence CPU sur gros top-N (→ top-30 + timeout) ; qualité du
+  modèle sur corpus techniques français (→ mesurer H0 avant de rendre le
+  défaut `true`, éventuellement jamais).
+- **Statut** : planifié — après H1.
+
+### H3 — Modèle d'embedding plus fort (P2.4, config seule)
+
+- **Algorithme** : aucun code — changer le modèle fastembed par défaut vers
+  un modèle code plus fort. État SOTA (rapport de recherche) :
+  voyage-code-3 (+13,80 % vs OpenAI, Matryoshka 256–2048, int8/binaire —
+  mais API payante), jina-code 0.5B (CoIR 78,41 — licence **CC-BY-NC**,
+  non adoptable par défaut), modèles fastembed locaux à évaluer.
+- **Pourquoi** : le choix du modèle est le **levier de qualité n°1** (analyse
+  § 4 P2.4) — mais la contrainte est triple : latence CPU, licence, et
+  cohérence de l'espace vectoriel (`EmbeddingModelMismatchError` protège déjà
+  le mélange des espaces).
+- **Comment l'implémenter** :
+  1. Mesurer les candidats via le harness H0 **avant** toute adoption
+     (recall@10/MRR + latence d'embed par symbole) ;
+  2. Adoption en **config seule** (`[embeddings].model`) — aucune modification
+     de code ; bascule = re-index complet (les vecteurs existants deviennent
+     hétérogènes → `EmbeddingModelMismatchError` s'en charge) ;
+  3. Décision consignée dans CHANGELOG + ce fichier (modèle, licence,
+     métriques avant/après).
+- **Comment il faut l'implémenter** (garde-fous) : pas de modèle sous licence
+  restrictive (CC-BY-NC…) par défaut — proposé en option explicite ;
+  latence mesurée sur le corpus le plus gros disponible avant adoption.
+- **Statut** : planifié — décision en attente de mesure H0.
+
+### H4 — Learning-to-Rank auto-labelé (P3.5)
+
+- **Algorithme** : LTR (LightGBM/ranklib, ou modèle logistic/lambdaRank
+  simple) sur des **features de fusion existantes** : score BM25, cosinus
+  dense, rang graphe, degré, récence, distance de proximité ; **labels =
+  commits minés** (`mine_commit_cases` les produit déjà : fichiers modifiés
+  = positifs, co-changes strictement antérieurs = signal, leave-one-out déjà
+  en place). C'est la famille « search-and-score » de GitHub Code Search.
+- **Pourquoi** : gap **G2** — RRF (K=60) fusionne par **rangs uniquement** :
+  l'intensité des scores est jetée (un match BM25 écrasant et un match
+  marginal au rang 2 pèsent pareil). Les labels sont **gratuits** (l'historique
+  Git est déjà dans la DB) : c'est le seul endroit où IaCorrect a un avantage
+  structurel sur un moteur générique.
+- **Comment l'implémenter** :
+  1. Extraction des features depuis les hits existants (aucun nouvel index
+     nécessaire) ;
+  2. Script d'entraînement (ex. `iacorrect ltr train` ou
+     `scripts/train_ltr.py`) → fichier modèle dans le data dir ; inférence
+     µs ;
+  3. Intégration : étape post-fusion (ou nouveau mode de recherche dédié),
+     clé `[search].ltr_model` (défaut off) ;
+  4. Anti-sur-ajustement : split **temporel** (le commit du cas est exclu —
+     leave-one-out déjà implémenté), gate plancher H0, re-entraînement
+    périodique sur les nouveaux commits (péremption du modèle).
+- **Comment il faut l'implémenter** (garde-fous) : **dernier chantier du lot**
+  (après H0–H2) car il exige un harness stable et des baselines mesurées ;
+  éviter les dépendances lourdes (LightGBM ~ des MB ; préférer ranklib/logistic
+  ou un petit modèle ONNX) ; risque principal = sur-ajustement au dépôt
+  d'entraînement → mesurer sur dépôt fixture distinct.
+- **Statut** : planifié — long terme, conditionné par H0.
+
+### H5 — Quantification et ANN (P3.6, conditionnel)
+
+- **Algorithme** : escalier en deux marches —
+  1. **int8** sur les vecteurs stockés (÷4 RAM, perte de précision négligeable) ;
+  2. **binaire + rescoring** (÷32 RAM) si le corpus dépasse ~100 k chunks
+     (rescoring = re-scorer le top-k avec les originaux float32) ;
+  3. **HNSW** (via vectorlite) uniquement si la latence le justifie —
+     sqlite-vec est brute-force (confirmé par le mainteneur, issue #172).
+- **Pourquoi** : gaps **G3/G4** — latence vectorielle linéaire en N,
+  float32 partout ; plafond pratique ~50–100 k chunks en CPU. Devient
+  contraignant avec la croissance des corpus (corpus 4 200 pages + projets
+  de code volumineux), pas avant.
+- **Comment l'implémenter** :
+  1. Déclencheur **mesuré, pas supposé** : > 100 k chunks indexés OU
+     recherche vectorielle > 2 s (mesures H0) ;
+  2. int8 d'abord (vectorlite/vec0 : vérifier le support int8 de la version
+     installée de sqlite-vec avant d'engager) ; binaire ensuite avec rescoring
+     (conserver les originaux float32 ou re-embed pour le rescoring) ;
+  3. Migration : bump `SCHEMA_VERSION`, re-embed ou cast des vecteurs ;
+     test de non-régression H0 **obligatoire** (la quantification dégrade le
+     ranking — le mesurer).
+- **Comment il faut l'implémenter** (garde-fous) : HNSW = dépendance C
+  (vectorlite) → dernier recours, arbitrage explicite utilisateur ; ne pas
+  engager tant que le brute-force tient les objectifs de latence.
+- **Statut** : planifié — **conditionnel**, déclenché par mesure.
+
+### Ce qui NE sera PAS fait (P4 de l'analyse — arbitrages consignés)
+
+| Technology | Raison du refus |
+|---|---|
+| Query routing (G5) | Bénéfice de second rang ; un mauvais routage régresse silencieusement — risque > gain tant que H0 n'existe pas |
+| SPLADE (sparse appris) | Modèles entraînés sur texte naturel, indexation ~1,8× BM25, licences restrictives (CC BY-NC-SA) |
+| Index trigramme / Zoekt | ~3× la taille du corpus, bénéfice marginal face au grep/ripgrep que l'agent itère déjà |
+| RAPTOR / GraphRAG | Coût LLM à l'indexation, conçus pour corpus documentaire ; pour du code la hiérarchie AST existe déjà et le niveau fichier est déjà indexé (`fts_files`/`vec_summaries`) |
+| Kythe / CPG Joern | Orientés analyse/compilation, hors contrainte SQLite mono-thread |
+| HyDE | Exige un LLM à la requête ; Anthropic le classe sous contextual retrieval avec un gain moindre |
 
 ## Lots C et D (rappel, déjà cadrés)
 

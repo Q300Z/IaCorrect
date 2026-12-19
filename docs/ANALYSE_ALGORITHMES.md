@@ -77,6 +77,11 @@
 
 ## 4. Améliorations proposées (priorisées coût/bénéfice)
 
+> **Mise en œuvre** : chaque proposition P1→P4 est détaillée étape par étape
+> (algorithme, pourquoi, comment l'implémenter, garde-fous, risques) dans
+> [`docs/ROADMAP.md`](ROADMAP.md), section « Lot H » — planifié 2026-12-19.
+> Ce document reste la critique ; la ROADMAP porte le plan d'implémentation.
+
 ### P1 — fort bénéfice, coût maîtrisé
 
 1. **Contextualisation structurelle des textes embedés** (gap réduit, voir § 2).
