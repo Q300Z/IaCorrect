@@ -574,6 +574,11 @@ def _handle_benchmark(
 
     settings = Settings()
     res = run_benchmark(settings, limit=args.limit)
+    if args.json:
+        # Lot D : export machine complet (zéro rupture : le tableau texte
+        # reste le défaut sans --json).
+        print(json.dumps(res, indent=2, ensure_ascii=False, default=str))
+        return
     print(f"Evaluated on {res['cases_count']} real historical commits:\n")
     header = (
         f"{'Mode':<14} | {'Prec@5':>7} | {'Prec@10':>8} | {'Recall@5':>9} | {'Recall@10':>10} | "
@@ -599,6 +604,11 @@ def _handle_compare(
 
     settings = Settings()
     res = run_comparison(settings, max_turns=args.max_turns)
+    if args.json:
+        # Lot D : export machine complet (zéro rupture : le tableau texte
+        # reste le défaut sans --json).
+        print(json.dumps(res, indent=2, ensure_ascii=False, default=str))
+        return
     header = (
         f"{'Ticket':<6} | {'Mode':<10} | {'Files':>5} | {'Facts':>5} | {'LLM':>3} | {'Tools':>5} | "
         f"{'Prompt':>7} | {'Cached':>7} | {'PeakCtx':>7} | {'Total':>7} | {'Time(s)':>7}"

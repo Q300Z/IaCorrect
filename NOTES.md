@@ -9,19 +9,19 @@
 type checking) FAIT** (commit signé `88db7cc`). **Lot B (découpage indexer)
 FAIT** (commit signé `a3fad0d`). **Lot E (recherche sans reindex + flags
 rôles + fingerprint + `config init` complet) FAIT** (commit signé
-`1931464`, hash backfillé ici, à inclure dans le commit Lot C). **Lot C
-(tests + durcissement) FAIT** : `tests/test_fs_tools.py` +
-`tests/test_agent_unindexed.py` (**47 tests nouveaux**, total **554/554
-OK, skipped=1**) ; `memory_guard.py` déjà couvert (6 tests dédiés, aucun
-gap identifié) ; correctif `agent_unindexed.py` : fallback `git grep -F`
-déclenché par `returncode not in (0, 1)` (git grep sort **128**, pas 2,
-sur regex invalide — l'ancienne branche `== 2` était du code mort). Gates
-verts : ruff OK, mypy **0 erreur/52 fichiers**, `check_integrations.sh`
-vert. **2 commits non poussés** (`1931464` Lot E + commit Lot C à venir —
-origin/main = `a3fad0d`, les lots précédents ont été poussés entre les
-sessions) — **push uniquement sur demande explicite**. Prochain lot :
-**D** = `--json` pour benchmark/compare + `CHANGELOG.md` +
-`ARCHITECTURE.md` ; puis **F** = documentation externe.
+`1931464`). **Lot C (tests + durcissement) FAIT** (commit signé `54be725` :
+`tests/test_fs_tools.py` + `tests/test_agent_unindexed.py`, 47 tests ;
+correctif fallback `git grep -F` `returncode not in (0, 1)` — git grep sort
+128 sur regex invalide, pas 2 ; `memory_guard.py` déjà couvert, aucun gap).
+**Lot D (exports `--json` + docs) FAIT** : `benchmark --json` / `compare
+--json` (parsers + handlers, tableau texte inchangé par défaut),
+`tests/test_cli_json_exports.py` (5 tests), `CHANGELOG.md` +
+`ARCHITECTURE.md` créés. Gates verts : ruff OK, mypy **0 erreur/52
+fichiers**, **559/559 tests OK (skipped=1)**, `check_integrations.sh` vert.
+**3 commits non poussés** (`1931464`, `54be725` + commit Lot D à venir —
+origin/main = `a3fad0d`) — **push uniquement sur demande explicite**.
+Prochain lot : **F** = documentation externe (corpus `/home/tboutin/docs`,
+section `[docs]` du template `config init` déjà commentée).
 
 ## Décisions prises & contraintes
 
@@ -31,9 +31,9 @@ sessions) — **push uniquement sur demande explicite**. Prochain lot :
   > 180 s → lancer en background (timeout ~420 s).
 - Hash backfillé dans ce fichier et inclus dans le **commit suivant** (pas de
   commit docs dédié). Backfills enregistrés : programme `dc434da` + `f084e6e`,
-  Lot A `88db7cc`, Lot B `a3fad0d`, Lot E `1931464` ; hash du commit Lot C à
-  backfiller au commit Lot D. Baseline origin/main = `a3fad0d` (lots poussés
-  entre sessions ; ancien repère `12b7434`).
+  Lot A `88db7cc`, Lot B `a3fad0d`, Lot E `1931464`, Lot C `54be725` ; hash du
+  commit Lot D à backfiller au prochain commit. Baseline origin/main =
+  `a3fad0d` (lots poussés entre sessions ; ancien repère `12b7434`).
 - **« AUCUN commit tant que l'utilisateur ne le demande pas »** : ordre ponctuel
   du 2026-12-19 pendant P2-5 (travail alors laissé dans l'arbre) — **supplanté**
   depuis : workflow validé = commit signé GPG par lot (A, B, E commités ; P2-5 →
@@ -349,15 +349,17 @@ sessions) — **push uniquement sur demande explicite**. Prochain lot :
    (47 tests ; `_exec_tool` + `explore_unindexed` avec LLM scripté) ;
    `memory_guard.py` déjà couvert (6 tests dédiés, aucun gap) ; correctif
    fallback `git grep -F` (`returncode not in (0, 1)`, sort 128 sur regex
-   invalide). Commit Lot C : hash à backfiller au commit Lot D.
-6. **Lot D** : `--json` pour benchmark/compare (`cli/parsers.py` p_bench
-   ~L312, p_cmp ~L323 — confirmé absence), `CHANGELOG.md`, `ARCHITECTURE.md`.
+   invalide). Commit Lot C : `54be725`.
+6. **Lot D — FAIT** : `--json` pour benchmark/compare (parsers + handlers,
+   texte par défaut inchangé), `tests/test_cli_json_exports.py` (5 tests),
+   `CHANGELOG.md` + `ARCHITECTURE.md` créés. Commit Lot D : hash à
+   backfiller au prochain commit.
 7. Au prochain run d'indexation réel : vérifier que le volume de lectures
    chute (attendu : ~2 lectures/symbole au lieu de ~360 — mesurer via
    `/proc/<pid>/io` pendant le run). La migration v7 est déjà appliquée.
 
 **ROADMAP réécrite (2026-12-19)** : `docs/ROADMAP.md` ne dit plus « rien n'est
-commité » ; tableau des lots A–F (A/B/C/E ✅, D/F ⏳), détails E1-E6/F1-F5
+commité » ; tableau des lots A–F (A–E ✅, F ⏳), détails E1-E6/F1-F5
 sourcés fichier:ligne, ordre d'attaque D → F, historique P1→P3-8
 compressé, garde-fous conservés. Réécriture initiale committed dans `1931464`
 (lot E) ; mise à jour Lot C incluse dans le commit Lot C.

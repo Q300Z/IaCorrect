@@ -12,8 +12,8 @@
 |---|---|---|
 | A | CI GitHub Actions + mypy (0 erreur / 52 fichiers) | ✅ commité `88db7cc` |
 | B | Découpage `indexer.py` (1 964 l., 50 defs) → sous-paquet `src/iacorrect/indexer/` sans rupture | ✅ commité `a3fad0d` |
-| C | Tests `agent_unindexed.py` + `fs_tools.py` (47 tests) + correctif fallback `git grep -F` ; `memory_guard.py` déjà couvert (6 tests) | ✅ commité (hash backfillé au commit Lot D) |
-| D | `--json` benchmark/compare + `CHANGELOG.md` + `ARCHITECTURE.md` | ⏳ à faire — confirmé live : aucun `--json` aux parsers benchmark/compare (`cli/parsers.py` ≥ L312) ni dans leurs handlers (`cli/commands.py:544-604`) |
+| C | Tests `agent_unindexed.py` + `fs_tools.py` (47 tests) + correctif fallback `git grep -F` ; `memory_guard.py` déjà couvert (6 tests) | ✅ commité `54be725` |
+| D | `--json` benchmark/compare + `CHANGELOG.md` + `ARCHITECTURE.md` | ✅ commité (hash backfillé au prochain commit) |
 | E | Défauts recherche/index + flags + `config init` complet (demande utilisateur 2026-12-19) | ✅ commité `1931464` |
 | F | Documentation externe : frontmatter, index de corpus, recherche multi-corpus (analyse utilisateur 2026-12-19) | ⏳ proposé — détails ci-dessous |
 
@@ -173,8 +173,12 @@ recherche multi-corpus).
  par `tests/test_memory_guard.py` (6 tests), aucun gap. Correctif inclus :
  fallback `git grep -F` sur `returncode not in (0, 1)` (128 = regex
  invalide, pas 2).
-- **Lot D** : `--json` pour `benchmark`/`compare` (confirmé absent),
-  `CHANGELOG.md`, `ARCHITECTURE.md`.
+- **Lot D — fait** : `--json` pour `benchmark`/`compare` (parsers
+  `cli/parsers.py` + handlers `cli/commands.py` ; tableau texte inchangé
+  par défaut, zéro rupture), `tests/test_cli_json_exports.py` (5 tests :
+  déclaration du flag, export JSON, texte par défaut), `CHANGELOG.md`
+  (Keep a Changelog, lots A–E + pré-changelog P1→P3-8) et `ARCHITECTURE.md`
+  (paquets, flux, CLI, sécurité, tests) créés à la racine.
 
 ## Historique — terminé et commité
 

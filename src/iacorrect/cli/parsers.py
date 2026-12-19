@@ -337,6 +337,14 @@ def build_parser(*, full_help: bool = False) -> argparse.ArgumentParser:
         metavar="N",
         help="Max commits to evaluate (default: 40, ex. : 40)",
     )
+    # Lot D : export machine du benchmark (zéro rupture : le tableau texte
+    # reste le défaut sans --json), dans le sillage de analyze --json (P1).
+    p_bench.add_argument(
+        "--json",
+        action="store_true",
+        help="Output the full benchmark results (cases_count, per-mode metrics, "
+        "sample_cases) as JSON instead of the text table",
+    )
 
     p_cmp = sub.add_parser(
         "compare",
@@ -348,6 +356,14 @@ def build_parser(*, full_help: bool = False) -> argparse.ArgumentParser:
         default=12,
         metavar="N",
         help="Max agent turns (default: 12, ex. : 12)",
+    )
+    # Lot D : export machine de la comparaison indexed vs unindexed (zéro
+    # rupture : le tableau texte reste le défaut sans --json).
+    p_cmp.add_argument(
+        "--json",
+        action="store_true",
+        help="Output the full comparison (per-ticket and totals metrics, "
+        "diagnoses) as JSON instead of the text table",
     )
 
     p_comp = sub.add_parser(
