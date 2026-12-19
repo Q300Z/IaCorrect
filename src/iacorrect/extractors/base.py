@@ -112,6 +112,10 @@ class FileExtraction:
     relations: list[ExtractedRelation] = field(default_factory=list)
     symbols: list[ExtractedSymbol] = field(default_factory=list)
     ui_strings: list[ExtractedString] = field(default_factory=list)
+    #: Lot F1 : métadonnées YAML du frontmatter (``title``, ``source``,
+    #: ``description``, ...). Vide pour les fichiers sans en-tête ; persisté
+    #: en base (table ``doc_meta``) quand non vide.
+    frontmatter: dict[str, str] = field(default_factory=dict)
 
 
 class FileExtractor(Protocol):

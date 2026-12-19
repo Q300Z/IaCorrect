@@ -15,7 +15,7 @@
 | C | Tests `agent_unindexed.py` + `fs_tools.py` (47 tests) + correctif fallback `git grep -F` ; `memory_guard.py` déjà couvert (6 tests) | ✅ commité `54be725` |
 | D | `--json` benchmark/compare + `CHANGELOG.md` + `ARCHITECTURE.md` | ✅ commité `6a67670` |
 | E | Défauts recherche/index + flags + `config init` complet (demande utilisateur 2026-12-19) | ✅ commité `1931464` |
-| F | Documentation externe : frontmatter, index de corpus, recherche multi-corpus (analyse utilisateur 2026-12-19) | ⏳ proposé — détails ci-dessous |
+| F | Documentation externe : frontmatter, index de corpus, recherche multi-corpus (analyse utilisateur 2026-12-19) | ✅ F1–F4 implémentés (commit à backfiller) — détails ci-dessous ; F5 différé |
 
 **Ordre d'attaque : E ✅ → C → D → F** (C/D = hygiène déjà cadrées ; F = gros
 lot construit sur E, dont la section `[docs]` de config est prête).
@@ -113,7 +113,25 @@ défaut (code seul) ; `--include-tests`, `--include-docs` et `--all-roles` les
 rapportent ponctuellement, et le toml `[search].include_tests` /
 `[search].include_docs` fixe le comportement par défaut de l'utilisateur.
 
-## Lot F — Documentation externe (proposé 2026-12-19)
+## Lot F — Documentation externe (F1–F4 implémentés 2026-12-19)
+
+> **Statut : F1 à F4 implémentés** (F5 différé en v2). Récapitulatif du livré :
+> F1 — parseur frontmatter YAML minimal (`src/iacorrect/frontmatter.py`, sans
+> PyYAML), table `doc_meta` + migration v8, `MarkdownExtractor` intégré
+> (corps nettoyé, squelette enrichi) ; F2 — section `[docs]` (`enabled`,
+> `paths`), base SQLite dédiée **hors corpus** (`<db>.parent/corpus/<slug>.db`,
+> slug = basename assaini + hash 8 hex), CLI `iacorrect docs [paths...]`,
+> résumé/commit-messages LLM désactivés sur les corpus ; F3 — recherche
+> multi-corpus : fusion RRF projet + corpus (`docs/search.py` :
+> `fuse_hits_rrf`, `search_corpora`, poids corpus 0.85), provenance
+> (`corpus` + `source_url` dans `RetrievalHit`, sortie JSON/texte), flag
+> `--no-docs-corpus`, bases ouvertes en lecture seule, corpus non indexé ou
+> avec modèle d'embedding divergent ignorés avec avertissement ; F4 —
+> chunks par taille max (`MAX_CHUNK_CHARS = 2000`, `_split_chunked`), version
+> extracteur markdown 5, réutilisation des embeddings par `content_hash` au
+> niveau symbole (vérifiée par test). Tests : `test_doc_frontmatter.py` (18),
+> `test_docs_corpus.py` (13), `test_docs_search.py` (18), `test_doc_chunks.py`
+> (10).
 
 Contexte : corpus documentaire externe de l'utilisateur (16 guides, ~4 200
 pages, ~130 Mo Markdown ; frontmatter `title`/`source`/`description`,
@@ -139,24 +157,24 @@ recherche multi-corpus).
   à compléter par un split par taille max pour 4 200 pages.
 
 ### Contenu
-- **F1 — Frontmatter** : parser le YAML d'en-tête (`title`, `source`,
+- **F1 — Frontmatter ✅** : parser le YAML d'en-tête (`title`, `source`,
   `description`), le stocker en DB (colonnes ou métadonnées), enrichir le
   texte d'embedding et le squelette, conserver les liens du contenu,
   l'exclure du corps de la première section.
-- **F2 — Section `[docs]`** : déclaration de corpus externes en **lecture
+- **F2 — Section `[docs]` ✅** : déclaration de corpus externes en **lecture
   seule** (chemins) ; indexation d'un corpus → sa **propre base** (indépendante
   de l'index projet, comme recommandé par l'analyse) ; commande/cible claire
   (`iacorrect index` sur un corpus, ou piloté par config).
-- **F3 — Recherche multi-corpus** : fusion projet + corpus déclarés (RRF déjà
+- **F3 — Recherche multi-corpus ✅** : fusion projet + corpus déclarés (RRF déjà
   en place pour les modes hybrides), provenance dans les résultats (corpus,
   URL `source` du frontmatter), garantie lecture seule (jamais d'écriture dans
   un corpus).
-- **F4 — Échelle** : split section → chunks par taille max ; réutilisation
+- **F4 — Échelle ✅** : split section → chunks par taille max ; réutilisation
   des embeddings par symbole via `content_hash` (mécanisme file-level existant,
   `pipeline.py:559-570`, à vérifier/étendre au niveau symbole) ; résumés LLM
   **désactivés par défaut** sur les corpus (4 200 pages — pas d'obligation
   LLM pour indexer).
-- **F5 — Différé (v2)** : liens `related_to` entre pages, synchronisation par
+- **F5 — Différé (v2) ⏸** : liens `related_to` entre pages, synchronisation par
   `_manifest.json`, versioning/etag. Hiérarchie guide/chapitre/page :
   reconstituable via les chemins (`parent_name` = chemin relatif) — pas de
   nouveau modèle pour v1.

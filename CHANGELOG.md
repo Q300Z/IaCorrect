@@ -10,6 +10,41 @@ le hash du commit correspondant.
 
 ## [Non publié]
 
+### Lot F — Documentation externe : frontmatter, corpus `[docs]`, recherche multi-corpus, chunks (`à backfiller`)
+
+**Ajouté**
+
+- **F1 — Frontmatter YAML** : parseur minimal sans PyYAML
+  (`src/iacorrect/frontmatter.py`) ; `MarkdownExtractor` l'intègre — le
+  frontmatter (`title`, `source`, `description`) est retiré du corps,
+  `title` devient le titre de la page, le squelette lexical est enrichi ;
+  métadonnées persistées dans la nouvelle table `doc_meta` (migration v8,
+  `SCHEMA_VERSION 7→8`).
+- **F2 — Corpus externes `[docs]`** : `enabled` + `paths` dans
+  `iacorrect.toml` ; chaque corpus déclaré est indexé dans sa **propre base**
+  (`<dossier index>/corpus/<slug>.db`, slug = basename assaini + hash du
+  chemin), **hors du corpus** (lecture seule stricte sur les sources) ;
+  CLI `iacorrect docs [paths...]` ; résumés LLM et messages de commit
+  désactivés par défaut sur les corpus (pas d'obligation LLM pour indexer).
+- **F3 — Recherche multi-corpus** : `iacorrect search` fusionne les résultats
+  du projet et des corpus déclarés par **RRF** (poids projet 1.0 / corpus
+  0.85) ; provenance sur chaque hit (`corpus` = slug, `source_url` = URL
+  `source` du frontmatter) en sortie JSON et texte (tag `[corpus:<slug>]` +
+  ligne `source:`) ; flag `--no-docs-corpus` pour exclure les corpus ;
+  corpus non indexé ou indexé avec un autre modèle d'embedding ignoré avec
+  avertissement (la recherche projet n'échoue jamais).
+- **F4 — Échelle** : les pages Markdown sont découpées en chunks ≤ 2 000
+  caractères (frontières de paragraphe préférées) ; un chunk = un symbole
+  `doc_section` nommé `Titre (i/n)` ; les embeddings sont réutilisés par
+  `content_hash` au niveau du symbole (seuls les chunks modifiés sont
+  ré-embedés) ; version d'extracteur markdown portée en 5.
+
+**Testé**
+
+- `tests/test_doc_frontmatter.py` (18), `tests/test_docs_corpus.py` (13),
+  `tests/test_docs_search.py` (18), `tests/test_doc_chunks.py` (10) —
+  suite complète **618/618 (skipped=1)**.
+
 ### Lot D — exports `--json` benchmark/compare + documentation (`6a67670`)
 
 **Ajouté**

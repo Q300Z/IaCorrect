@@ -221,6 +221,28 @@ def build_parser(*, full_help: bool = False) -> argparse.ArgumentParser:
         help="Max rows to display (0 = unlimited, default 100, toml : [query].max_rows)",
     )
 
+    p_docs = sub.add_parser(
+        "docs",
+        parents=[common],
+        help="Index external documentation corpora ([docs], read-only)",
+    )
+    p_docs.add_argument(
+        "paths",
+        nargs="*",
+        help=(
+            "Corpus directories to index (default: [docs].paths from iacorrect.toml). "
+            "Each corpus gets its own read-only index database outside the corpus."
+        ),
+    )
+    p_docs.add_argument(
+        "--full", action="store_true", help="Force a full rebuild of each corpus index"
+    )
+    p_docs.add_argument(
+        "--force-reembed",
+        action="store_true",
+        help="Recompute every embedding (corpus embedding model change)",
+    )
+
     p_search = sub.add_parser("search", parents=[common], help="Run hybrid search")
     p_search.add_argument("query", help='Search query (ex. : "refresh token null overwrite")')
     p_search.add_argument(
@@ -254,6 +276,14 @@ def build_parser(*, full_help: bool = False) -> argparse.ArgumentParser:
     p_search.add_argument(
         "--all-roles", action="store_true", default=None,
         help="Équivalent de --include-tests --include-docs (tests + docs) "
+        "(default: false)",
+    )
+    p_search.add_argument(
+        "--no-docs-corpus",
+        action="store_true",
+        default=False,
+        help="Exclure les corpus externes déclarés ([docs].paths) de la "
+        "recherche, même quand [docs].enabled = true "
         "(default: false)",
     )
     p_search.add_argument(

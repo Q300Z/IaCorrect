@@ -239,6 +239,13 @@ class Settings:
     analyze_max_tool_turns: int = 3
     query_max_rows: int = 100
 
+    # --- Documentation externe (toml [docs], lot F) ---
+    #: Corpus Markdown additionnels, indexés en **lecture seule** dans leur
+    #: propre base (``<dossier de l'index>/corpus/<slug>.db``), jamais dans
+    #: le corpus lui-même. ``paths`` : répertoires déclarés (chemins résolus).
+    docs_enabled: bool = False
+    docs_paths: tuple[Path, ...] = ()
+
     # --- File discovery exclusions ---
     # Default exclusions are owned per language by the extractors (build artifacts)
     # plus a tooling layer (VCS, editors, caches, binaries); user config only adds
@@ -333,6 +340,8 @@ class Settings:
                 analyze_top=ws.analyze_top,
                 analyze_max_tool_turns=ws.analyze_max_tool_turns,
                 query_max_rows=ws.query_max_rows,
+                docs_enabled=ws.docs_enabled,
+                docs_paths=ws.docs_paths,
             )
         return cls()
 
@@ -411,6 +420,9 @@ class WorkspaceConfig:
     analyze_top: int = 12
     analyze_max_tool_turns: int = 3
     query_max_rows: int = 100
+    #: Documentation externe (section [docs]) — répercuté dans Settings.
+    docs_enabled: bool = False
+    docs_paths: tuple[Path, ...] = ()
     projects: dict[str, ProjectConfig] = field(default_factory=dict)
     #: URL-3 : profils d'inférence nommés ``[profiles.<nom>]`` (clés : url,
     #: model, embedding, embedding_url, summary_url, summary_model).
@@ -568,6 +580,19 @@ class WorkspaceConfig:
 
         query_sec = data.get("query") or {}
         query_max_rows = _toml_int("[query]", query_sec, "max_rows", 100, 0, None)
+
+        # Lot F : documentation externe (corpus Markdown en lecture seule).
+        docs_sec = data.get("docs") or {}
+        docs_enabled = _toml_bool("[docs]", docs_sec, "enabled", False)
+        raw_docs_paths = docs_sec.get("paths") or []
+        if not isinstance(raw_docs_paths, list):
+            raise ValueError("[docs].paths : liste de répertoires attendue")
+        docs_paths: list[Path] = []
+        for raw_doc in raw_docs_paths:
+            doc_p = Path(str(raw_doc)).expanduser()
+            docs_paths.append(
+                doc_p.resolve() if doc_p.is_absolute() else (root_dir / doc_p).resolve()
+            )
         projects: dict[str, ProjectConfig] = {}
         for name, pdata in (data.get("projects") or {}).items():
             if "path" not in pdata:
@@ -648,6 +673,8 @@ class WorkspaceConfig:
             analyze_top=analyze_top,
             analyze_max_tool_turns=analyze_max_tool_turns,
             query_max_rows=query_max_rows,
+            docs_enabled=docs_enabled,
+            docs_paths=tuple(docs_paths),
             projects=projects,
             profiles=profiles,
         )
@@ -730,4 +757,6 @@ class WorkspaceConfig:
             analyze_top=self.analyze_top,
             analyze_max_tool_turns=self.analyze_max_tool_turns,
             query_max_rows=self.query_max_rows,
+            docs_enabled=self.docs_enabled,
+            docs_paths=self.docs_paths,
         )

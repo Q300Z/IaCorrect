@@ -23,6 +23,7 @@ from iacorrect.compare import run_comparison
 from iacorrect.completion import render_completion
 from iacorrect.config import Settings, WorkspaceConfig
 from iacorrect.db import connect
+from iacorrect.docs import CORPUS_WEIGHT, fuse_hits_rrf, index_corpus, search_corpora
 from iacorrect.index_lock import IndexRunLock
 from iacorrect.indexer import get_stats, index_repository
 from iacorrect.memory_guard import MemoryGuard
@@ -183,6 +184,59 @@ def _handle_index(
                 max_summaries=s.index_max_summaries,
                 generate_commit_messages=s.index_generate_commit_messages,
                 max_generated_commit_messages=s.index_max_commit_messages,
+                memory_guard=guard,
+            )
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+
+
+def _handle_docs(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+    ws: WorkspaceConfig | None,
+) -> None:
+    """Handler de la sous-commande ``docs`` (Lot F2) : indexation de corpus.
+
+    Chaque corpus (argument ou ``[docs].paths``) est indexé dans sa propre
+    base — ``<dossier de l'index>/corpus/<slug>.db`` — sans jamais écrire
+    dans le corpus lui-même. Les phases LLM sont désactivées (pas
+    d'obligation d'inférence pour indexer un corpus).
+    """
+
+    s = _resolve_settings(
+        ws,
+        getattr(args, "project", None),
+        getattr(args, "repo", None),
+        getattr(args, "db", None),
+        getattr(args, "config", None),
+        profile=getattr(args, "profile", None),
+    )
+    corpus_paths: list[Path] = [Path(p) for p in (args.paths or [])]
+    if not corpus_paths:
+        corpus_paths = list(s.docs_paths)
+    if not corpus_paths:
+        raise CliError(
+            "Aucun corpus à indexer.\n"
+            "  Indiquez un répertoire : iacorrect docs /chemin/vers/corpus\n"
+            "  ou déclarez [docs] dans iacorrect.toml :\n"
+            "    [docs]\n"
+            '    enabled = true\n    paths = ["~/docs"]'
+        )
+
+    _maybe_start_gpu_sidecar(s)
+    embedder = pkg.make_embedder(s.embedding_model, s.cache_dir, s.embedding_url)
+    for corpus in corpus_paths:
+        corpus_path = Path(corpus).expanduser().resolve()
+        print(f"[IaCorrect] Corpus : {corpus_path}", file=sys.stderr)
+        with (
+            IndexRunLock(repo_hint=f"corpus : {corpus_path}"),
+            MemoryGuard.from_settings(s, hard_kill=True) as guard,
+        ):
+            res = index_corpus(
+                s,
+                corpus_path,
+                full=args.full,
+                force_reembed=args.force_reembed,
+                embedder=embedder,
                 memory_guard=guard,
             )
         print(json.dumps(res, indent=2, ensure_ascii=False))
@@ -366,6 +420,25 @@ def _handle_search(
             finally:
                 conn.close()
 
+        # Lot F3 : fusion projet + corpus externes déclarés ([docs].enabled).
+        # RRF sur les rangs — les scores internes des bases (FTS/vectoriel/
+        # graphes) ne sont pas comparables entre le projet et un corpus. Les
+        # bases de corpus sont ouvertes en lecture seule : aucune écriture.
+        if s.docs_enabled and not getattr(args, "no_docs_corpus", False):
+            corpus_lists = [
+                (CORPUS_WEIGHT, corpus_hits)
+                for _slug, _corpus_root, corpus_hits in search_corpora(
+                    s,
+                    embedder,
+                    args.query,
+                    top_k=s.search_top,
+                    mode=s.search_mode,
+                    warn=lambda message: print(f"[IaCorrect] {message}", file=sys.stderr),
+                )
+            ]
+            if corpus_lists:
+                hits = fuse_hits_rrf([(1.0, hits), *corpus_lists], top_k=s.search_top)
+
     min_sim = s.search_min_sim
     dropped = 0
     if min_sim is not None:
@@ -405,6 +478,9 @@ def _handle_search(
                 ),
                 "sources": h.sources,
                 "stale": h.stale,
+                # Lot F3 : provenance multi-corpus (vides en recherche projet seule).
+                "corpus": h.corpus,
+                "source_url": h.source_url,
             }
             for h in hits
         ]
@@ -473,6 +549,8 @@ def _handle_search(
                     )
         for i, h in enumerate(hits, start=1):
             proj_tag = f"[{h.project}] " if h.project else ""
+            # Lot F3 : provenance corpus externe (slug) + URL source du frontmatter.
+            corpus_tag = f"[corpus:{h.corpus}] " if h.corpus else ""
             loc = (
                 f"{h.file_path}:{h.start_line}-{h.end_line}"
                 if h.symbol_id is not None
@@ -489,9 +567,11 @@ def _handle_search(
                 else ""
             )
             print(
-                f"{i:2d}. {proj_tag}{loc}{sym_tag}  "
+                f"{i:2d}. {proj_tag}{corpus_tag}{loc}{sym_tag}  "
                 f"(score={h.score:.4f}{sim_tag}, via={','.join(h.sources)}){stale_tag}"
             )
+            if h.source_url:
+                print(f"      source: {h.source_url}")
             if getattr(args, "explain", False) and h.signature:
                 print(f"      sig: {h.signature[:120]}")
 
@@ -641,6 +721,7 @@ def _handle_compare(
 COMMANDS: dict[str, Callable] = {
     "completion": _handle_completion,
     "config": _handle_config,
+    "docs": _handle_docs,
     "index": _handle_index,
     "stats": _handle_stats,
     "doctor": _handle_doctor,

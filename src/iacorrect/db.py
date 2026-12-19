@@ -219,7 +219,7 @@ def connect(db_path: Path, read_only: bool = False) -> sqlite3.Connection:
 #: Current schema version. Bump this AND add a migration entry in _MIGRATIONS
 #: when the schema changes (ALTER TABLE etc.); existing databases are migrated
 #: in order on the next init_schema() call.
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 
 def get_schema_version(conn: sqlite3.Connection) -> int:
@@ -368,6 +368,31 @@ def _migrate_v7_vec_map_composite_index(conn: sqlite3.Connection) -> None:
         "CREATE INDEX IF NOT EXISTS idx_vec_map_file_type "
         "ON vec_item_map(file_path, item_type)"
     )
+
+
+def _migrate_v8_doc_meta(conn: sqlite3.Connection) -> None:
+    """v8 : table ``doc_meta`` — métadonnées de frontmatter YAML (Lot F1).
+
+    Une ligne par fichier Markdown porteur d'un en-tête ``---`` :
+    ``title``/``source``/``description`` (champs connus), ``guide``/
+    ``chapter`` (hiérarchie documentaire reconstruite depuis le chemin :
+    premier puis second segment), ``extra_json`` (clés supplémentaires).
+    Les bases fraîches la créent déjà via ``init_schema`` ; cette migration
+    ne rattrape que les bases antérieures. Idempotente.
+    """
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS doc_meta (
+            file_path TEXT PRIMARY KEY,
+            title TEXT,
+            source TEXT,
+            description TEXT,
+            guide TEXT,
+            chapter TEXT,
+            extra_json TEXT
+        )
+        """
+    )
     conn.execute("DROP INDEX IF EXISTS idx_vec_map_file")
 
 
@@ -380,6 +405,7 @@ _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     5: _migrate_v5_commit_messages,
     6: _migrate_v6_commit_message_source,
     7: _migrate_v7_vec_map_composite_index,
+    8: _migrate_v8_doc_meta,
 }
 
 
@@ -403,6 +429,16 @@ def init_schema(conn: sqlite3.Connection, embedding_dim: int = 768) -> None:
             class_skeleton TEXT,
             summary TEXT,
             updated_at TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS doc_meta (
+            file_path TEXT PRIMARY KEY,
+            title TEXT,
+            source TEXT,
+            description TEXT,
+            guide TEXT,
+            chapter TEXT,
+            extra_json TEXT
         );
 
         CREATE TABLE IF NOT EXISTS symbols (

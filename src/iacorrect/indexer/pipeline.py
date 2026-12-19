@@ -55,6 +55,7 @@ def _delete_file_data(
     conn.execute("DELETE FROM file_imports WHERE file_path = ?", (file_path,))
     conn.execute("DELETE FROM type_relations WHERE file_path = ?", (file_path,))
     conn.execute("DELETE FROM ui_strings WHERE file_path = ?", (file_path,))
+    conn.execute("DELETE FROM doc_meta WHERE file_path = ?", (file_path,))
     conn.execute("DELETE FROM fts_ui WHERE file_path = ?", (file_path,))
     conn.execute("DELETE FROM fts_files WHERE file_path = ?", (file_path,))
 
@@ -773,6 +774,43 @@ def _index_candidate_batches(
                         now_iso,
                     ),
                 )
+                # Lot F1 : métadonnées de frontmatter YAML (title/source/
+                # description...) dans doc_meta ; hiérarchie guide/chapitre
+                # reconstruite depuis le chemin (1er puis 2e segment). Si le
+                # fichier n'a plus de frontmatter, l'ancienne ligne est purgée.
+                if ext.frontmatter:
+                    parts = [p for p in ext.path.split("/") if p]
+                    extra = {
+                        k: v
+                        for k, v in ext.frontmatter.items()
+                        if k not in ("title", "source", "description")
+                    }
+                    conn.execute(
+                        """
+                        INSERT INTO doc_meta(
+                            file_path, title, source, description, guide, chapter, extra_json
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(file_path) DO UPDATE SET
+                            title = excluded.title,
+                            source = excluded.source,
+                            description = excluded.description,
+                            guide = excluded.guide,
+                            chapter = excluded.chapter,
+                            extra_json = excluded.extra_json
+                        """,
+                        (
+                            ext.path,
+                            ext.frontmatter.get("title"),
+                            ext.frontmatter.get("source"),
+                            ext.frontmatter.get("description"),
+                            parts[0] if len(parts) > 1 else "",
+                            parts[1] if len(parts) > 2 else "",
+                            json.dumps(extra, ensure_ascii=False) if extra else None,
+                        ),
+                    )
+                else:
+                    conn.execute("DELETE FROM doc_meta WHERE file_path = ?", (ext.path,))
                 preserved = preserved_meta.get(ext.path)
                 conn.execute(
                     """

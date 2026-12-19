@@ -22,8 +22,53 @@ fichiers**, **559/559 tests OK (skipped=1)**, `check_integrations.sh` vert.
 backfill — origin/main = `a3fad0d`) — **push uniquement sur demande
 explicite**. Hash du commit Lot D backfillé dans ce fichier (commit docs
 autonome, précédé par `f084e6e` pour `dc434da`).
-Prochain lot : **F** = documentation externe (corpus `/home/tboutin/docs`,
-section `[docs]` du template `config init` déjà commentée).
+
+**Lot F (documentation externe) — F1/F2/F3/F4 FAITS, NON COMMITTÉS** :
+- **F1 frontmatter** : `src/iacorrect/frontmatter.py` (parseur YAML minimal,
+  sans PyYAML ; clés vides ignorées ; lignes vidées pour préserver la
+  numérotation) ; `MarkdownExtractor` intégré (corps nettoyé, squelette
+  enrichi, `title` comme titre de page sans ATX) ; table `doc_meta` +
+  migration v8 (`SCHEMA_VERSION 7→8`) ; persistance/purge pipeline ;
+  `tests/test_doc_frontmatter.py` (18 tests).
+- **F2 corpus `[docs]`** : `Settings.docs_enabled`/`docs_paths` (+
+  `WorkspaceConfig` et ses 3 sites de construction) ; sous-paquet
+  `src/iacorrect/docs/` (`corpus_slug` = basename assaini + hash 8 hex du
+  chemin résolu, `corpus_db_path` = `<dossier index>/corpus/<slug>.db` —
+  **hors corpus** = lecture seule stricte, `index_corpus` =
+  `dataclasses.replace(settings, repo_dir=corpus, db_path=...)` +
+  `index_repository` avec `summarize=False`/`generate_commit_messages=False`)
+  ; CLI `iacorrect docs [paths...] --full --force-reembed` ;
+  `tests/test_docs_corpus.py` (13 tests).
+- **F3 recherche multi-corpus** : NOUVEAU `src/iacorrect/docs/search.py`
+  (`fuse_hits_rrf` — RRF sur rangs, clé `(corpus, file_path)`, poids projet
+  1.0 / corpus `CORPUS_WEIGHT=0.85`, `RRF_K=60` ; `search_corpora` — itère
+  `docs_paths`, base absente ou modèle d'embedding divergent → warning stderr
+  + skip, `search_files(include_docs=True)`, `annotate_staleness` contre le
+  corpus, `source_url` depuis `doc_meta`) ; `RetrievalHit` gagne `corpus` et
+  `source_url` (défauts `""`, construction par mots-clés partout → sûr) ;
+  `_handle_search` : fusion **seulement s'il y a des listes corpus** (aucune
+  régression de score sinon), avant le filtrage `--min-sim` ; flag
+  `--no-docs-corpus` (parsers, via `getattr(args, ...)`) ; sortie texte
+  tag `[corpus:<slug>]` + ligne `source:` ; JSON champs `corpus`/`source_url`
+  ; `tests/test_docs_search.py` (18 tests : unitaires RRF + intégration CLI
+  hermitique `mode="fts"`). **Piège tests** : `index` résout l'embedder via
+  `iacorrect.indexer.make_embedder` (pipeline `_ix()`), `docs`/`search` via
+  `iacorrect.cli.make_embedder` → patcher **les deux** ; un `Settings`
+  recréé sans `embedding_model` diverge de la meta corpus → corpus ignoré.
+- **F4 échelle** : `MarkdownExtractor.MAX_CHUNK_CHARS = 2000`,
+  `_split_chunked` (frontières de paragraphe préférées, découpe à la dure
+  sinon, offsets de lignes relatifs) ; un chunk = un symbole `doc_section`
+  nommé `Titre (i/n)` ; `OUTPUT_VERSIONS` markdown **4→5** ; réutilisation
+  embeddings par `content_hash` déjà au niveau symbole (vérifié par test :
+  fichier modifié → seul le chunk changé est ré-embedé) ;
+  `tests/test_doc_chunks.py` (10 tests).
+- Gates verts : **618/618 tests (skipped=1)**, ruff OK, mypy 0 erreur/56
+  fichiers, `check_integrations.sh` OK. Docs mises à jour (ROADMAP F ✅
+  F1–F4, CHANGELOG entrée Lot F). **Commit signé Lot F à faire** + hash
+  backfillé au commit suivant.
+
+Prochain lot : **F5 (différé, v2)** = liens `related_to`, synchronisation
+`_manifest.json`, etag ; avant cela : commit signé Lot F (F1–F4) + backfill.
 
 ## Décisions prises & contraintes
 
@@ -344,10 +389,12 @@ section `[docs]` du template `config init` déjà commentée).
    inclut tests+docs par défaut (inchangé) ; `config init` → toml COMPLET
    commenté ([memory] incluse, [docs] commentée — lot F). Détail dans
    « Fichiers modifiés / clés » ci-dessus ; commit signé `1931464`.
-4. **Lot F (proposé)** : documentation externe — F1 frontmatter → métadonnées
-   DB ; F2 `[docs]` corpus en lecture seule, base propre par corpus ; F3
-   recherche multi-corpus fusion RRF + provenance ; F4 chunks + réutilisation
-   embeddings par hash ; F5 différé (liens, manifest, etag).
+4. **Lot F — FAIT (non commité)** : documentation externe — F1 frontmatter →
+   table `doc_meta` ; F2 `[docs]` corpus en lecture seule, base propre par
+   corpus (`iacorrect docs`) ; F3 recherche multi-corpus fusion RRF +
+   provenance (`--no-docs-corpus`) ; F4 chunks ≤ 2 000 car. + réutilisation
+   embeddings par hash ; F5 différé (liens, manifest, etag). Détail dans
+   « Fichiers modifiés / clés » ci-dessus ; commit signé à faire.
 5. **Lot C — FAIT** : `tests/test_fs_tools.py` + `tests/test_agent_unindexed.py`
    (47 tests ; `_exec_tool` + `explore_unindexed` avec LLM scripté) ;
    `memory_guard.py` déjà couvert (6 tests dédiés, aucun gap) ; correctif

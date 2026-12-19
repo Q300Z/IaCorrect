@@ -50,6 +50,11 @@ class RetrievalHit:
     # True when the file changed on disk after it was indexed (line spans and
     # content may be outdated). Set by annotate_staleness() after retrieval.
     stale: bool = False
+    # Lot F3 : provenance multi-corpus. ``corpus`` = slug du corpus externe
+    # d'origine (vide pour les hits du projet de code) ; ``source_url`` = URL
+    # ``source`` du frontmatter YAML (table ``doc_meta``), quand disponible.
+    corpus: str = ""
+    source_url: str = ""
 
 
 def annotate_staleness(conn: sqlite3.Connection, hits: list[RetrievalHit], repo_dir: Path) -> int:
