@@ -628,6 +628,47 @@ def _read_raw_toml(toml_path: Path | None) -> dict:
         return {}
 
 
+# E1 : anciens noms sans préfixe encore acceptés (warning de dépréciation) →
+# nom préfixé vers lequel migrer. Utilisé par `config show` / `config validate`.
+_LEGACY_ENV_MAP: dict[str, str] = {
+    "LLM_BASE_URL": "IACORRECT_LLM_BASE_URL",
+    "LLM_MODEL": "IACORRECT_LLM_MODEL",
+    "SUMMARY_LLM_BASE_URL": "IACORRECT_SUMMARY_LLM_BASE_URL",
+    "SUMMARY_LLM_MODEL": "IACORRECT_SUMMARY_LLM_MODEL",
+    "SUMMARY_WORKERS": "IACORRECT_SUMMARY_WORKERS",
+    "EMBEDDING_MODEL": "IACORRECT_EMBEDDING_MODEL",
+    "EMBEDDING_URL": "IACORRECT_EMBEDDING_URL",
+}
+
+
+def _collect_iacorrect_env() -> list[dict]:
+    """Variables d'environnement IaCorrect définies dans le processus (E4).
+
+    Les fichiers ``.env`` comptent comme env (chargés par ``load_dotenv``).
+    Les anciens noms sans préfixe sont marqués ``legacy`` avec la cible de
+    migration ; les variables préfixées ``IACORRECT_*`` sont listées telles
+    quelles (audit complet de l'environnement IaCorrect).
+    """
+    entries: list[dict] = []
+    for name in sorted(_LEGACY_ENV_MAP):
+        value = os.getenv(name)
+        if value:
+            entries.append(
+                {
+                    "name": name,
+                    "value": value,
+                    "legacy": True,
+                    "migrate_to": _LEGACY_ENV_MAP[name],
+                }
+            )
+    for name in sorted(os.environ):
+        if name.startswith("IACORRECT_"):
+            entries.append(
+                {"name": name, "value": os.environ[name], "legacy": False, "migrate_to": None}
+            )
+    return entries
+
+
 def _cmd_config_show(args: argparse.Namespace, ws: WorkspaceConfig | None) -> None:
     """P2-8 : affiche la configuration résolue et l'origine de chaque valeur.
 
@@ -640,10 +681,14 @@ def _cmd_config_show(args: argparse.Namespace, ws: WorkspaceConfig | None) -> No
     comptent comme env (chargés par ``load_dotenv``). ``--json`` produit un
     rapport machine-readable (intégrations/E2E).
     """
+    from iacorrect.embeddings import detect_gpu_embedding_url
     from iacorrect.gpu_sidecar import sidecar_mode
 
     source, toml_path = _explain_config_source(args)
     raw = _read_raw_toml(toml_path)
+    # Détection mémoïsée (P1-4) : déjà sondée par effective_embedding_model
+    # ci-dessous — aucun appel réseau supplémentaire.
+    gpu_url = detect_gpu_embedding_url()
 
     project_name = args.project
     if project_name is None and ws is not None and len(ws.projects) == 1:
@@ -746,6 +791,11 @@ def _cmd_config_show(args: argparse.Namespace, ws: WorkspaceConfig | None) -> No
             effective_embedding_model(s),
             "dérivée",
         ),
+        (
+            "Embeddings — détection GPU auto",
+            f"détecté : {gpu_url}" if gpu_url else "aucun serveur — embeddings CPU",
+            origin(None, False, ("IACORRECT_EMBEDDING_AUTO_URL",)),
+        ),
         ("GPU sidecar", sidecar_mode(), origin(None, False, ("IACORRECT_GPU_SIDECAR",))),
         (
             "Indexation — RAM max (MiB)",
@@ -786,6 +836,7 @@ def _cmd_config_show(args: argparse.Namespace, ws: WorkspaceConfig | None) -> No
             "toml_found": bool(toml_path and toml_path.is_file()),
             "project": project_name,
             "workspace_projects": workspace_names,
+            "env": _collect_iacorrect_env(),
             "fields": [{"name": n, "value": v, "source": o} for n, v, o in rows],
         }
         if args.all_projects and ws is not None and ws.projects:
@@ -819,6 +870,16 @@ def _cmd_config_show(args: argparse.Namespace, ws: WorkspaceConfig | None) -> No
     width = max(len(n) for n, _, _ in rows)
     for name, value, org in rows:
         print(f"  {name:<{width}} : {value}  [{org}]")
+    env_entries = _collect_iacorrect_env()
+    print("\nVariables d'environnement IaCorrect définies :")
+    if env_entries:
+        for entry in env_entries:
+            suffix = (
+                f"  ⚠ déprécié — migrer vers {entry['migrate_to']}" if entry["legacy"] else ""
+            )
+            print(f"  {entry['name']}={entry['value']}{suffix}")
+    else:
+        print("  (aucune — valeurs du iacorrect.toml et par défaut)")
     if args.all_projects and ws is not None and ws.projects:
         print("\nProjets résolus (--all) :")
         for pname in sorted(ws.projects):
@@ -829,6 +890,268 @@ def _cmd_config_show(args: argparse.Namespace, ws: WorkspaceConfig | None) -> No
             )
     elif len(workspace_names) > 1:
         print("\n  Plusieurs projets dans le workspace : utilisez --project NOM pour le détail.")
+
+
+_INIT_TOML_TEMPLATE = """\
+# Configuration IaCorrect — générée par `iacorrect config init`.
+# Documentation : docs/CONFIGURATION.md.
+# Priorité de résolution : CLI > ce fichier > variables d'environnement
+# IACORRECT_* > défauts.
+
+[llm]
+# base_url = "http://localhost:11434/v1"   # Ollama ou serveur OpenAI-compatible
+# model = "qwen4:32b"
+
+[embeddings]
+# base_url = "http://localhost:8090/v1"    # serveur d'embeddings GPU (auto-détecté sinon)
+# model = "jinaai/jina-embeddings-v2-base-code"
+
+[storage]
+# data_dir = "./data"
+
+[projects.{name}]
+vcs = "auto"
+path = "."
+"""
+
+
+def _cmd_config_init(args: argparse.Namespace) -> None:
+    """E4 : génère un ``iacorrect.toml`` modèle dans le dépôt cible.
+
+    N'écrase jamais un fichier existant sans ``--force``. Le nom de projet
+    vient de ``--name`` ou du nom du répertoire cible, nettoyé pour rester
+    une clé TOML valide. Aucune sonde réseau, aucun sidecar.
+    """
+    target = Path(args.repo).expanduser().resolve() if args.repo else Path.cwd().resolve()
+    if not target.is_dir():
+        raise CliError(f"Répertoire cible introuvable : {target}")
+    toml_path = target / "iacorrect.toml"
+    if toml_path.exists() and not args.force:
+        raise CliError(
+            f"{toml_path} existe déjà — utilisez --force pour l'écraser "
+            "(sauvegardez-le d'abord si nécessaire)."
+        )
+    raw_name = args.name or target.name
+    # Clé TOML bare : ASCII alnum + "-" + "_" uniquement (pas d'accents).
+    project_name = "".join(
+        c if (c.isascii() and c.isalnum()) or c in "-_" else "_" for c in raw_name
+    )
+    if not project_name or project_name[0].isdigit():
+        project_name = f"projet_{project_name}"
+    toml_path.write_text(_INIT_TOML_TEMPLATE.format(name=project_name), encoding="utf-8")
+    print(f"[IaCorrect] Configuration écrite : {toml_path}")
+    print(f'  projet : {project_name} (path = ".")')
+    print(f"  Prochaine étape : iacorrect index --repo {target}")
+
+
+def _cmd_config_validate(args: argparse.Namespace, ws: WorkspaceConfig | None) -> None:
+    """E4 : valide la configuration résolue (toml + env) — OK/WARN/FAIL.
+
+    Vérifications statiques uniquement (syntaxe, structure, chemins, types,
+    URLs) : aucun embedder instancié, aucun sidecar lancé, aucune sonde
+    réseau. Code de sortie : 1 s'il y a au moins un FAIL (comme doctor).
+    Un TOML syntaxiquement invalide est rejeté en amont par ``main()``
+    (exit 1, message « Configuration TOML invalide »).
+    """
+    checks: list[dict[str, str]] = []
+
+    def add(section: str, level: str, title: str, detail: str = "", hint: str = "") -> None:
+        checks.append(
+            {"section": section, "level": level, "title": title, "detail": detail, "hint": hint}
+        )
+
+    source, toml_path = _explain_config_source(args)
+
+    # --- 1. Fichier TOML : syntaxe, sections et clés connues -----------------
+    known_sections = {"llm", "embeddings", "storage", "memory", "index", "projects"}
+    known_section_keys: dict[str, set[str]] = {
+        "llm": {"base_url", "model", "summary_base_url", "summary_model", "summary_workers"},
+        "embeddings": {"model", "base_url"},
+        "storage": {"data_dir", "cache_dir"},
+        "memory": {
+            "max_ram_mb",
+            "max_ram_percent",
+            "min_free_ram_mb",
+            "embed_batch_size",
+            "index_batch_files",
+        },
+        "index": {"exclude_dirs", "exclude_patterns"},
+    }
+    known_project_keys = {"path", "db_path", "vcs", "depends_on", "description"}
+    valid_vcs = {"auto", "git", "svn"}
+
+    data: dict | None = None
+    if toml_path is not None and toml_path.is_file():
+        add("Fichier", "OK", "iacorrect.toml", f"{toml_path} — source : {source}")
+        try:
+            data = tomllib.loads(toml_path.read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            add("Fichier", "FAIL", "Lecture/syntaxe TOML", str(exc),
+                "Corrigez la syntaxe (sections [x], clés = valeurs).")
+        if data is not None:
+            if not data:
+                add("Fichier", "WARN", "Fichier vide",
+                    "Aucune section définie : valeurs par défaut uniquement.",
+                    'Déclarez au moins un projet : [projects.NOM]\n  path = "./mon-repo"')
+            for section in data:
+                if section not in known_sections:
+                    add("Structure", "WARN", f"Section inconnue [{section}]", "Elle sera ignorée.",
+                        f"Sections connues : {', '.join(sorted(known_sections))}")
+            for section, allowed in known_section_keys.items():
+                sec = data.get(section)
+                if sec is None:
+                    continue
+                if not isinstance(sec, dict):
+                    add("Structure", "FAIL", f"Section [{section}]", "Ce n'est pas une table TOML.")
+                    continue
+                for key in sec:
+                    if key not in allowed:
+                        add("Structure", "WARN", f"Clé inconnue [{section}].{key}",
+                            "Elle sera ignorée.",
+                            f"Clés connues : {', '.join(sorted(allowed))}")
+    elif toml_path is not None:
+        add("Fichier", "WARN", "iacorrect.toml", f"{source} — fichier introuvable",
+            "Vérifiez --config ou IACORRECT_CONFIG.")
+    else:
+        add("Fichier", "INFO", "iacorrect.toml", f"aucun fichier — {source}")
+
+    # --- 2. Projets : chemins, vcs, clés -------------------------------------
+    if data is not None:
+        projects = data.get("projects")
+        if projects is None:
+            add("Projets", "INFO", "Aucun projet déclaré",
+                "Valeurs par défaut ; --project échouera.",
+                'Exemple : [projects.mon_projet]\n  path = "."')
+        elif not isinstance(projects, dict):
+            add("Projets", "FAIL", "[projects]", "Ce n'est pas une table TOML.")
+        else:
+            for pname, pdata in projects.items():
+                if not isinstance(pdata, dict):
+                    add("Projets", "FAIL", f"Projet '{pname}'", "Ce n'est pas une table TOML.")
+                    continue
+                for key in pdata:
+                    if key not in known_project_keys:
+                        add("Projets", "WARN", f"Clé inconnue [projects.{pname}].{key}",
+                            "Elle sera ignorée.",
+                            f"Clés connues : {', '.join(sorted(known_project_keys))}")
+                if "path" not in pdata:
+                    add("Projets", "FAIL", f"Projet '{pname}'", "Clé 'path' manquante.",
+                        f"Exemple : [projects.{pname}]\n  path = \"./mon-repo\"")
+                    continue
+                raw_path = Path(str(pdata["path"])).expanduser()
+                proj_path = (
+                    raw_path.resolve()
+                    if raw_path.is_absolute()
+                    else (toml_path.parent / raw_path).resolve()
+                )
+                if not proj_path.is_dir():
+                    add("Projets", "FAIL", f"Projet '{pname}'",
+                        f"Chemin introuvable : {proj_path}")
+                else:
+                    add("Projets", "OK", f"Projet '{pname}'", str(proj_path))
+                vcs = str(pdata.get("vcs") or "auto")
+                if vcs not in valid_vcs:
+                    add("Projets", "FAIL", f"Projet '{pname}'", f"vcs invalide : {vcs!r}",
+                        f"Valeurs : {', '.join(sorted(valid_vcs))}")
+                # Types numériques du projet (db_path est un chemin, pas un nombre)
+                if "db_path" in pdata and not str(pdata["db_path"]).strip():
+                    add("Projets", "WARN", f"Projet '{pname}'", "db_path vide.")
+
+    # --- 3. Environnement : legacy, URLs, workers ----------------------------
+    for entry in _collect_iacorrect_env():
+        if entry["legacy"]:
+            add("Environnement", "WARN", entry["name"],
+                f"défini à {entry['value']!r} — nom déprécié (E1).",
+                f"Migrez vers {entry['migrate_to']}.")
+        elif (
+            entry["name"].endswith(("BASE_URL", "_URL"))
+            and entry["value"]
+            and not entry["value"].startswith(("http://", "https://"))
+        ):
+            add(
+                "Environnement",
+                "FAIL",
+                entry["name"],
+                f"URL invalide : {entry['value']!r}",
+                "Attendu : http://hôte:port[/préfixe]",
+            )
+    workers_env = os.getenv("IACORRECT_SUMMARY_WORKERS") or os.getenv("SUMMARY_WORKERS")
+    if workers_env is not None:
+        try:
+            if int(workers_env) < 1:
+                raise ValueError(workers_env)
+        except ValueError:
+            add("Environnement", "FAIL", "IACORRECT_SUMMARY_WORKERS",
+                f"Valeur invalide : {workers_env!r}", "Entier ≥ 1 attendu.")
+
+    # --- 4. Types toml (llm.summary_workers, URLs) ---------------------------
+    if data is not None:
+        llm_sec = data.get("llm") or {}
+        if isinstance(llm_sec, dict):
+            workers_toml = llm_sec.get("summary_workers")
+            if workers_toml is not None:
+                try:
+                    if int(workers_toml) < 1:
+                        raise ValueError(workers_toml)
+                except (TypeError, ValueError):
+                    add("Toml", "FAIL", "[llm].summary_workers",
+                        f"Valeur invalide : {workers_toml!r}", "Entier ≥ 1 attendu.")
+            for key in ("base_url", "summary_base_url"):
+                value = llm_sec.get(key)
+                if value is not None and not str(value).startswith(("http://", "https://")):
+                    add("Toml", "FAIL", f"[llm].{key}", f"URL invalide : {value!r}",
+                        "Attendu : http://hôte:port[/préfixe]")
+        emb_sec = data.get("embeddings") or {}
+        if isinstance(emb_sec, dict):
+            value = emb_sec.get("base_url")
+            if value is not None and not str(value).startswith(("http://", "https://")):
+                add("Toml", "FAIL", "[embeddings].base_url", f"URL invalide : {value!r}",
+                    "Attendu : http://hôte:port[/préfixe]")
+
+    # --- 5. Résolution complète (catch-all) ----------------------------------
+    try:
+        _apply_cli_overrides(
+            _resolve_settings(ws, args.project, args.repo, args.db, args.config), args
+        )
+        add("Résolution", "OK", "Configuration résolue", "Settings reconstruits sans erreur.")
+    except Exception as exc:  # validate rapporte, il ne casse pas
+        add("Résolution", "FAIL", "Configuration illisible", f"{type(exc).__name__} : {exc}")
+
+    # --- Sortie ---------------------------------------------------------------
+    fails = sum(1 for c in checks if c["level"] == "FAIL")
+    warns = sum(1 for c in checks if c["level"] == "WARN")
+
+    if getattr(args, "json", False):
+        print(
+            json.dumps(
+                {
+                    "config_source": source,
+                    "toml_path": str(toml_path) if toml_path else None,
+                    "checks": checks,
+                    "ok": fails == 0,
+                    "fails": fails,
+                    "warnings": warns,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+    else:
+        print("Validation de la configuration")
+        if toml_path is not None:
+            print(f"  iacorrect.toml : {toml_path} — source : {source}")
+        for check in checks:
+            icon = {"OK": "✓", "WARN": "⚠", "FAIL": "✗", "INFO": "·"}[check["level"]]
+            print(f"  {icon} [{check['level']}] {check['section']} — {check['title']}")
+            if check["detail"]:
+                print(f"      {check['detail']}")
+            if check["hint"]:
+                print(f"      → {check['hint']}")
+        verdict = "ÉCHEC" if fails else ("VALIDE" if not warns else "VALIDE (avertissements)")
+        print(f"\nRésultat : {verdict} — {fails} échec(s), {warns} avertissement(s).")
+
+    if fails:
+        sys.exit(1)
 
 
 def _cmd_doctor(args: argparse.Namespace, ws: WorkspaceConfig | None) -> None:
@@ -1268,17 +1591,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     p_cfg = sub.add_parser(
-        "config", parents=[common], help="Show the resolved configuration"
+        "config", parents=[common], help="Show / create / validate the configuration"
     )
     p_cfg.add_argument(
         "action",
         nargs="?",
         default="show",
-        choices=["show"],
-        help="Configuration action (default: show)",
+        choices=["show", "init", "validate"],
+        help="Configuration action: show (default), init (write a template "
+        "iacorrect.toml), validate (check the resolved configuration)",
     )
     p_cfg.add_argument(
         "--json", action="store_true", help="Output the resolved configuration as JSON"
+    )
+    p_cfg.add_argument(
+        "--name",
+        default=None,
+        help="Project name for `config init` (default: repository directory name)",
+    )
+    p_cfg.add_argument(
+        "--force",
+        action="store_true",
+        help="Overwrite an existing iacorrect.toml (`config init` only)",
     )
 
     p_query = sub.add_parser(
@@ -1420,10 +1754,21 @@ def main() -> None:
         elif args.command == "config":
             # `config show` liste aussi les projets du workspace : chargement
             # tolérant ; une config illisible est signalée proprement par la commande.
+            # `config validate` reçoit même une config partiellement invalide
+            # (ValueError : vcs inconnu, etc.) pour la rapporter au lieu de planter.
             try:
                 ws = _load_workspace(args.config, need_ws=True, repo=getattr(args, "repo", None))
             except OSError:
                 ws = None
+            except ValueError as exc:
+                # TOMLDecodeError ⊂ ValueError : laisser le handler générique de
+                # main() produire « Configuration TOML invalide » (exit 1).
+                if isinstance(exc, tomllib.TOMLDecodeError):
+                    raise
+                if getattr(args, "action", "show") == "validate":
+                    ws = None
+                else:
+                    raise CliError(f"Configuration invalide : {exc}") from exc
         else:
             ws = None
         _dispatch(parser, args, ws)
@@ -1500,7 +1845,13 @@ def _dispatch(
         print(render_completion(args.shell), end="")
         return
     if args.command == "config":
-        _cmd_config_show(args, ws)
+        action = getattr(args, "action", "show")
+        if action == "init":
+            _cmd_config_init(args)
+        elif action == "validate":
+            _cmd_config_validate(args, ws)
+        else:
+            _cmd_config_show(args, ws)
         return
     if args.command == "index":
         if args.summarize and not args.yes:

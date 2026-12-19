@@ -136,7 +136,7 @@ item**). Avancement :
   pas le plugin (contexte Code Mode → racine par défaut du service) — d'où le
   `repo` explicite dans le prompt ; les outils du plugin sont bien exposés au
   runtime Code Mode avec les signatures de `tool-spec.json`.
-- **E1 ✅** (commit signé, hash backfillé au commit suivant) — toutes les
+- **E1 ✅** `e8e750b` — toutes les
   variables d'environnement préfixées `IACORRECT_` (anti-collision shell) :
   1. helper `_env_raw`/`_env`/`_env_opt` dans `config.py` : lecture de
      `IACORRECT_<nom>` d'abord, repli sur l'ancien nom sans préfixe avec
@@ -153,11 +153,34 @@ item**). Avancement :
      legacy + warning, précédence du préfixé, warning unique, chaîne
      summary→llm, toml > env, chemin `from_toml`.
   Rétrocompatibilité assurée : anciens noms toujours acceptés (warning).
-- **Prochain** : E4 (compléter `config`), puis E3 (feedback E2E OpenCode),
-  E2 (sidecar docker→podman→natif), E5 (simplification CLI). Programme
-  d'évolutions validé par l'utilisateur le 2026-12-19.
-- État : **356/356 tests** (skipped=1), ruff OK, intégrations 5/5 (+6e étape E2E
-  opt-in). Commits P0-1→E1 **non poussés** (push sur demande utilisateur).
+- **E4 ✅** (commit en cours) — commande `config` complétée en 3 actions
+  (`show|init|validate`) + enrichissements `show` :
+  1. `config init` : génère un `iacorrect.toml` modèle (sections commentées
+     `[llm]`/`[embeddings]`/`[storage]` + `[projects.NOM]` path=".") ; nom de
+     projet = `--name` ou nom du répertoire cible sanitisé en clé TOML ASCII
+     (accents/espaces → `_`) ; refus d'écrasement sans `--force` ;
+  2. `config validate` : vérifications **statiques** (aucune sonde réseau,
+     aucun sidecar — hermeticité doctor/config) : syntaxe TOML, sections/clés
+     inconnues (WARN), chemins projets + `path` requis + `vcs` ∈ {auto, git,
+     svn} (FAIL), env legacy → WARN + cible de migration, URLs malformées et
+     `IACORRECT_SUMMARY_WORKERS` non entier ≥ 1 → FAIL, catch-all
+     `_resolve_settings` ; rapport OK/WARN/FAIL (+`--json`), exit 1 si FAIL ;
+     TOML syntaxiquement invalide → rejet en amont par `main()` (exit 1) ;
+  3. `config show` enrichi : ligne « Embeddings — détection GPU auto »
+     (`detect_gpu_embedding_url()` mémoïsé, coût nul) + section listant les
+     env `IACORRECT_*`/legacy définies (payload `--json` : clé `env`) ;
+  4. bug corrigé au passage : `WorkspaceConfig.from_toml` levait un `KeyError`
+     brut sur un projet sans `path` → `ValueError` avec message d'aide
+     (`config.py`) ; `main()` : `TOMLDecodeError` (⊂ ValueError) laissé
+     remonter au handler générique « Configuration TOML invalide » ;
+  5. `tests/test_config_actions.py` (21 tests) + `docs/CONFIGURATION.md`
+     (sections init/validate + env show). Pas de resync plugin nécessaire :
+     `config` absent de `tool-spec.json` (6 outils plugin uniquement).
+- **Prochain** : E3 (feedback E2E OpenCode), puis E2 (sidecar
+  docker→podman→natif), E5 (simplification CLI). Programme d'évolutions
+  validé par l'utilisateur le 2026-12-19.
+- État : **377/377 tests** (skipped=1), ruff OK, intégrations 5/5 (+6e étape E2E
+  opt-in). Commits P0-1→E4 **non poussés** (push sur demande utilisateur).
 
 ## Décisions prises & contraintes
 

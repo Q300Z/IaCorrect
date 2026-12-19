@@ -358,6 +358,49 @@ unique `_apply_cli_overrides` (P1-6). `config show` reflète exactement cet
 ordre : origine `CLI`, `iacorrect.toml`, `env (NOM_DE_LA_VARIABLE)` ou
 `défaut`.
 
+`config show` liste aussi (section « Variables d'environnement IaCorrect
+définies ») toutes les variables `IACORRECT_*` et les anciens noms sans
+préfixe (`LLM_MODEL`, `EMBEDDING_URL`, …) — ces derniers sont marqués
+⚠ déprécié avec la cible de migration (E1), ainsi que l'état de la
+détection GPU auto (serveur trouvé ou embeddings CPU).
+
+### Créer un `iacorrect.toml` modèle (`config init`)
+
+```bash
+iacorrect config init              # écrit ./iacorrect.toml (nom du projet = nom du répertoire)
+iacorrect config init --name mon-projet
+iacorrect config init --repo ~/autre-projet
+iacorrect config init --force      # écraser un fichier existant (refusé sinon)
+```
+
+Le fichier généré contient les sections commentées usuelles (`[llm]`,
+`[embeddings]`, `[storage]`) et une entrée `[projects.NOM]` avec
+`path = "."`. Le nom de projet est sanitisé en clé TOML ASCII (accents et
+espaces remplacés par `_`). Aucune sonde réseau, aucun sidecar.
+
+### Valider la configuration (`config validate`)
+
+```bash
+iacorrect config validate          # rapport OK / WARN / FAIL — exit 1 si FAIL
+iacorrect config validate --json   # rapport machine (intégrations, CI)
+```
+
+Vérifications **statiques** uniquement (aucun embedder instancié, aucune
+sonde réseau, aucun sidecar — hermeticité doctor/config) :
+
+- **Fichier** : `iacorrect.toml` trouvé, syntaxe TOML, fichier vide signalé ;
+- **Structure** : sections et clés inconnues → WARN (ignorées au chargement) ;
+- **Projets** : clé `path` présente et chemin existant, `vcs` ∈
+  {auto, git, svn} → FAIL sinon ;
+- **Environnement** : anciens noms sans préfixe → WARN (migration E1), URLs
+  malformées et `IACORRECT_SUMMARY_WORKERS` non entier ≥ 1 → FAIL ;
+- **Toml** : `[llm].summary_workers`, URLs `base_url` → FAIL si invalides ;
+- **Résolution** : reconstruction complète des settings (catch-all) → FAIL
+  si la configuration est illisible.
+
+Un `iacorrect.toml` syntaxiquement invalide est rejeté en amont par `main()`
+(exit 1, « Configuration TOML invalide »), comme pour `config show`.
+
 ### A. Projets indépendants
 
 Chaque projet possède sa propre base SQLite isolée dans `data/<projet>.db` (par exemple `data/legacy-erp.db`, `data/billing-api.db`). Aucune donnée n'est mélangée entre des projets qui n'ont pas de dépendance déclarée.

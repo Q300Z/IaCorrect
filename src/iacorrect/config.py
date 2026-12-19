@@ -393,6 +393,13 @@ class WorkspaceConfig:
         )
         projects: dict[str, ProjectConfig] = {}
         for name, pdata in (data.get("projects") or {}).items():
+            if "path" not in pdata:
+                # KeyError brut会变成 traceback utilisateur : ValueError claire,
+                # message d'aide cohérent avec `config validate` (E4).
+                raise ValueError(
+                    f"Project '{name}': missing required key 'path' "
+                    f'(example: [projects.{name}]\n  path = "./mon-repo")'
+                )
             raw_path = Path(str(pdata["path"])).expanduser()
             proj_path = (
                 raw_path.resolve() if raw_path.is_absolute() else (root_dir / raw_path).resolve()
