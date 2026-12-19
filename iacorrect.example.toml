@@ -33,6 +33,30 @@ index_batch_files = 100
 exclude_dirs = []
 # Motifs fnmatch appliqués au chemin ET au nom du fichier (ex. "secrets/*", "*.keys")
 exclude_patterns = []
+# Persistent settings (priority: CLI flag > this file > built-in defaults).
+# Each tuning CLI flag has a toml equivalent here; operational flags
+# (--full, --force-reembed, --json) stay CLI-only.
+# summarize = false                 # auto business summaries (like --summarize)
+# max_summaries = 60                # cap per indexing run
+# generate_commit_messages = false  # draft messages for empty VCS messages
+# max_commit_messages = 100         # cap per indexing run (0 = all)
+# assume_yes = false                # skip the parallel-Ollama confirmation (-y)
+# max_cochange_files = 15           # ignore commits touching more than N files
+
+[search]
+# mode = "hybrid_graph"             # fts | vector | hybrid_rrf | hybrid_graph | intent
+# top = 10                          # number of results
+# scope = "src/main/java"           # folder prefixes (comma-separated)
+# min_sim = 0.45                    # minimal vector similarity (0..1, off by default)
+# include_tests = false             # include tests/docs/config files
+# no_reindex = false                # skip re-indexing before search
+
+[analyze]
+# top = 12                          # context files
+# max_tool_turns = 3                # indexed tool-calling turns (Pass 2)
+
+[query]
+# max_rows = 100                    # max rows displayed (0 = unlimited)
 
 # -----------------------------------------------------------------------------
 # Example 1: Legacy SVN monolith (Java / JSP / XML / SQL)

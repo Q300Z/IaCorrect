@@ -148,7 +148,13 @@ class TestDoctor(HermeticEmbeddingsMixin, unittest.TestCase):
         levels = {c["level"] for c in report["checks"]}
         self.assertIn("OK", levels)
         sections = {c["section"] for c in report["checks"]}
-        self.assertEqual(sections, {"Configuration", "Index", "Backends", "Environnement"})
+        self.assertEqual(
+            sections, {"Configuration", "Index", "Matériel", "Backends", "Environnement"}
+        )
+        # GPU-1 : la détection matérielle est toujours rapportée.
+        gpu_checks = [c for c in report["checks"] if c["section"] == "Matériel"]
+        self.assertEqual(len(gpu_checks), 1)
+        self.assertEqual(gpu_checks[0]["title"], "GPU")
 
     # --- incohérences bloquantes (les incidents GoodFood) ---
 

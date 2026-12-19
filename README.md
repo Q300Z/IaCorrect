@@ -4,7 +4,7 @@
 
 Outil modulaire d’intelligence de codebase : indexation incrémentale multi-langages (**Git & SVN**), recherche hybride (**SQLite FTS5 + `sqlite-vec` + graphe de types**), analyse d’issues en 2 passes avec outils bornés, et mesure de **Recall@K / Precision@K** sans fuite sur `co_changes`.
 
-Conçu pour fonctionner 100 % en local avec **Ollama** (ou `llama-server`) et des embeddings CPU (`fastembed`) — ou, optionnellement, via un **serveur d'embeddings GPU** (llama.cpp Vulkan : détecté automatiquement s'il tourne, ou sidecar lancé par IaCorrect lui-même — Docker, Podman ou binaire natif) pour une vectorisation ~5× plus rapide.
+Conçu pour fonctionner 100 % en local avec **Ollama** (ou `llama-server`) et des embeddings CPU (`fastembed`) — ou, optionnellement, via un **serveur d'embeddings GPU** (llama.cpp Vulkan ou CUDA selon le GPU détecté : automatiquement détecté s'il tourne, ou sidecar lancé par IaCorrect lui-même — Docker, Podman ou binaire natif) pour une vectorisation ~5× plus rapide.
 
 ---
 
@@ -167,7 +167,7 @@ Manuellement, sinon :
   - `prisma_extractor.py` : `.prisma` (Tree-sitter `tree-sitter-prisma`, dep git épinglée `v1.6.0` car absente de PyPI : modèles (`model` + formes héritées `type`/`view` → `prisma_model`), champs (`prisma_field`), enums (`prisma_enum`, membres dans le squelette seulement), blocs `datasource`/`generator` (`prisma_config`), types de champs → `uses_type` (**scalaires intégraux exclus** — les liens `@relation` apparaissent ainsi), attributs `@@index`/`@@unique`/`@@map`/`@@id` dans le squelette seulement, doc comments `///` adjacents (`//` jamais attaché), chaînes multilignes `"""` non supportées par la grammaire → ignorées sans erreur)
   - `text_extractors.py` : `.md` (code-fence safe), `.properties` (gestion `:` et `\`) et `TextConfigExtractor` (`.toml` / `.yaml` / `.yml` / `.sh` / `.gradle` / `.kts` / `.txt` / `Makefile` / `GNUmakefile`, rôle `doc`/`config`)
 - **Abstraction VCS** ([src/iacorrect/vcs.py](src/iacorrect/vcs.py)) : support **Git** (`-c core.quotePath=false`, working tree non commité inclus) et **SVN** (`--non-interactive`, `relative-url`, streaming XML `--limit 5000`, purge récursive de dossiers).
-- **Stockage SQLite** ([src/iacorrect/db.py](src/iacorrect/db.py)) : WAL + `busy_timeout=10000`, FTS5 (`fts_symbols`, `fts_files`, `fts_ui` avec découpage acronymes/CamelCase) et tables vectorielles séparées **`vec_symbols`** + **`vec_summaries`** (`sqlite-vec`, cosinus 768 dims).
+- **Stockage SQLite** ([src/iacorrect/db.py](src/iacorrect/db.py)) : WAL + `busy_timeout=10000` + cache de pages 16 MiB (`IACORRECT_SQLITE_CACHE_KB`, évite le ré-écrasement de pages B-tree en indexation), FTS5 (`fts_symbols`, `fts_files`, `fts_ui` avec découpage acronymes/CamelCase) et tables vectorielles séparées **`vec_symbols`** + **`vec_summaries`** (`sqlite-vec`, cosinus 768 dims).
 - **Embeddings locaux CPU ou GPU** ([src/iacorrect/embeddings.py](src/iacorrect/embeddings.py)) : `fastembed` (`jinaai/jina-embeddings-v2-base-code`, 768 dims, **8 192 tokens**, zéro VRAM) ou serveur OpenAI-compatible (`RemoteEmbedder` : llama.cpp Vulkan, retries, batching) activé par `IACORRECT_EMBEDDING_URL` / `[embeddings].base_url` / `--embedding-url`. L'identité du backend (`remote:<url>`) est stockée dans les métadonnées de l'index : tout changement force un rebuild complet plutôt que de mélanger deux espaces vectoriels.
 - **Analyse & évaluation** ([src/iacorrect/retriever.py](src/iacorrect/retriever.py), [src/iacorrect/analyzer.py](src/iacorrect/analyzer.py), [src/iacorrect/benchmark.py](src/iacorrect/benchmark.py), [src/iacorrect/compare.py](src/iacorrect/compare.py)) : Repo Map multi-modules équilibré et Pass 2 avec outils bornés (`read_symbol`, `read_lines`, `find_implementations`, `find_references`, protégés contre le path traversal).
 
@@ -204,7 +204,7 @@ Manuellement, sinon :
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 
-# Suite de tests unitaires et E2E (405 tests)
+# Suite de tests unitaires et E2E (408 tests)
 .venv/bin/python -m unittest discover -s tests -v
 
 # E2E headless OpenCode ↔ plugin IaCorrect (opt-in : session LLM réelle, ~1-2 min)

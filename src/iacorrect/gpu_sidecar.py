@@ -18,14 +18,23 @@ via la détection auto (P1-4). Arrêt : ``docker rm -f iacorrect-embed-gpu``
 (ou ``podman rm -f`` ; en mode natif, terminer le processus ``llama-server``
 qui écoute sur le port).
 
+Détection matérielle (GPU-1) : :func:`iacorrect.hardware.detect_hardware`
+choisit l'image du conteneur (``:server-cuda`` pour NVIDIA,
+``:server-vulkan`` sinon) et interdit tout lancement conteneur quand aucun
+GPU n'est détecté (log explicite « embeddings : CPU fastembed »). La force
+``IACORRECT_GPU_BACKEND`` (``cuda``/``vulkan``/``none``) court-circuite la
+détection.
+
 Variables d'environnement :
 - ``IACORRECT_GPU_SIDECAR`` : ``off`` désactive tout lancement auto
   (défaut : ``auto`` — lancer si un runtime + image + modèle sont dispo) ;
 - ``IACORRECT_GPU_SIDECAR_RUNTIME`` : force un runtime (``docker``,
   ``podman``, ``native``) ; défaut ``auto`` = détection dans l'ordre
   docker → podman → native ;
-- ``IACORRECT_GPU_SIDECAR_IMAGE`` : image du conteneur (défaut
-  ``ghcr.io/ggml-org/llama.cpp:server-vulkan``) ;
+- ``IACORRECT_GPU_SIDECAR_IMAGE`` : image du conteneur (défaut : image
+  choisie selon le matériel détecté — ``server-cuda`` ou ``server-vulkan``) ;
+- ``IACORRECT_GPU_BACKEND`` : force le backend matériel (``cuda``,
+  ``vulkan``, ``none``) ; défaut ``auto`` = détection (voir ci-dessus) ;
 - ``IACORRECT_GPU_SIDECAR_MODEL`` : nom du fichier GGUF dans le cache
   (défaut ``nomic-embed-text-v1.5.Q8_0.gguf``) ;
 - ``IACORRECT_EMBEDDING_AUTO_URL`` : cible de la détection/lancement
@@ -45,14 +54,20 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from iacorrect.embeddings import DEFAULT_GPU_EMBEDDING_URL, probe_embedding_server
+from iacorrect.embeddings import auto_gpu_target_url, probe_embedding_server
+from iacorrect.hardware import detect_hardware
 
 logger = logging.getLogger(__name__)
 
 #: Nom du conteneur Docker du sidecar (idempotent : rm -f avant run).
 GPU_EMBEDDING_CONTAINER = "iacorrect-embed-gpu"
 #: Image llama.cpp Vulkan (serveur embeddings), même que ``iacorrect-gpu-server``.
+#: C'est l'image par défaut ; GPU-1 : ``GPU_EMBEDDING_IMAGE_CUDA`` la remplace
+#: quand la détection matérielle voit un GPU NVIDIA.
 GPU_EMBEDDING_IMAGE = "ghcr.io/ggml-org/llama.cpp:server-vulkan"
+#: Image llama.cpp CUDA (GPU NVIDIA), sélectionnée par la détection matérielle
+#: (GPU-1) ; NVIDIA Container Toolkit requis côté hôte.
+GPU_EMBEDDING_IMAGE_CUDA = "ghcr.io/ggml-org/llama.cpp:server-cuda"
 #: Modèle d'embeddings par défaut : nomic-embed-text-v1.5, quantification Q8_0.
 GPU_EMBEDDING_MODEL_FILE = "nomic-embed-text-v1.5.Q8_0.gguf"
 #: Source du modèle (téléchargé dans le cache si absent, via curl).
@@ -81,6 +96,21 @@ def reset_sidecar_cache() -> None:
 def sidecar_mode() -> str:
     """Mode du sidecar : ``off`` pour désactiver, tout le reste = auto."""
     return (os.getenv("IACORRECT_GPU_SIDECAR") or "auto").strip().lower()
+
+
+def sidecar_image() -> str:
+    """Image du conteneur du sidecar, selon l'override ou le matériel (GPU-1).
+
+    Priorité : ``IACORRECT_GPU_SIDECAR_IMAGE`` (override explicite), sinon
+    détection matérielle — NVIDIA → image CUDA, Vulkan (ou indéterminé) →
+    image Vulkan (défaut historique, aligné sur ``iacorrect-gpu-server``).
+    """
+    forced = (os.getenv("IACORRECT_GPU_SIDECAR_IMAGE") or "").strip()
+    if forced:
+        return forced
+    if detect_hardware().backend == "cuda":
+        return GPU_EMBEDDING_IMAGE_CUDA
+    return GPU_EMBEDDING_IMAGE
 
 
 def docker_cli_present() -> bool:
@@ -167,11 +197,11 @@ def _quiet(args: list[str], timeout: float | None = None) -> subprocess.Complete
 def _target_url() -> str | None:
     """Cible du sidecar, cohérente avec la détection auto (P1-4).
 
-    Chaîne vide = détection explicitement désactivée → pas de sidecar.
+    Déléguée à la source de vérité unique
+    :func:`iacorrect.embeddings.auto_gpu_target_url` (P3-8) : chaîne vide
+    = détection explicitement désactivée → pas de sidecar.
     """
-    override = os.getenv("IACORRECT_EMBEDDING_AUTO_URL")
-    target = DEFAULT_GPU_EMBEDDING_URL if override is None else override.strip()
-    return target or None
+    return auto_gpu_target_url()
 
 
 def image_present(runtime: str, image: str) -> bool:
@@ -215,7 +245,10 @@ def _run_args(runtime: str, target: str, image: str, model_file: str, models_dir
     """
     port = urlsplit(target).port or 80
     args: list[str] = [runtime, "run", "-d", "--name", GPU_EMBEDDING_CONTAINER]
-    if Path(GPU_EMBEDDING_DEVICE).exists():  # iGPU AMD : Linux uniquement
+    if detect_hardware().backend == "cuda":
+        # GPU-1 : NVIDIA → pas de nœud DRM, mais NVIDIA Container Toolkit.
+        args += ["--gpus", "all"]
+    elif Path(GPU_EMBEDDING_DEVICE).exists():  # iGPU AMD : Linux uniquement
         args += ["--device", f"{GPU_EMBEDDING_DEVICE}:{GPU_EMBEDDING_DEVICE}"]
     args += [
         "-v",
@@ -310,11 +343,12 @@ def ensure_gpu_sidecar(timeout: float = 30.0) -> str | None:
     """Retourne l'URL d'un serveur d'embeddings GPU joignable, ou None.
 
     Déclenchement : serveur déjà joignable → URL retournée sans effet de
-    bord ; sinon (mode auto, runtime disponible — docker, podman ou natif —,
-    image locale ou modèle disponible/téléchargé) le serveur est (re)lancé
-    puis attendu jusqu'à ``timeout`` secondes. Toute anomalie (runtime
-    absent, image manquante, port occupé, timeout) retourne None :
-    l'appelant retombe sur le CPU.
+    bord ; sinon (mode auto, GPU détecté — GPU-1 —, runtime disponible :
+    docker, podman ou natif, image locale ou modèle disponible/téléchargé)
+    le serveur est (re)lancé puis attendu jusqu'à ``timeout`` secondes.
+    Aucun GPU détecté → pas de conteneur inutile (log explicite, repli CPU).
+    Toute anomalie (runtime absent, image manquante, port occupé, timeout)
+    retourne None : l'appelant retombe sur le CPU.
 
     Note : les lancements concurrents se neutralisent mutuellement
     (``<runtime> rm -f`` avant run) — un cas limite acceptable pour un outil
@@ -327,12 +361,17 @@ def ensure_gpu_sidecar(timeout: float = 30.0) -> str | None:
         return None
     if probe_embedding_server(target):
         return target
+    if not detect_hardware().has_gpu:
+        # GPU-1 : pas de conteneur inutile — log explicite, repli CPU.
+        # (IACORRECT_GPU_BACKEND force la détection ; off est plus haut.)
+        logger.info("Sidecar GPU : aucun GPU détecté — embeddings : CPU fastembed.")
+        return None
     runtime = sidecar_runtime()
     if runtime is None:  # déjà journalisé par sidecar_runtime
         return None
     if runtime == "native":
         return _ensure_native(target, timeout)
-    image = (os.getenv("IACORRECT_GPU_SIDECAR_IMAGE") or "").strip() or GPU_EMBEDDING_IMAGE
+    image = sidecar_image()
     if not image_present(runtime, image):
         logger.warning(
             "Sidecar GPU : image %s absente — lancez `%s pull %s` "

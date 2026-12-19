@@ -35,7 +35,10 @@ class _DetectionTestCase(unittest.TestCase):
     def setUp(self) -> None:
         reset_gpu_detection_cache()
         self.addCleanup(reset_gpu_detection_cache)
-        env = patch.dict(os.environ, {"EMBEDDING_URL": ""})
+        # clear=True : ces tests exercent la détection avec des sondes
+        # bouchonnées ; IACORRECT_EMBEDDING_AUTO_URL hérité de l'environnement
+        # (ou du shell) ne doit jamais la désactiver en coulisses.
+        env = patch.dict(os.environ, {"EMBEDDING_URL": ""}, clear=True)
         env.start()
         self.addCleanup(env.stop)
 

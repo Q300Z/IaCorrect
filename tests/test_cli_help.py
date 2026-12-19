@@ -1,14 +1,16 @@
 """E5 : aide épurée, zéro rupture.
 
-Les options avancées (--llm-url, --llm-model, --embedding-model,
---embedding-url, --max-ram-mb, --min-free-ram-mb) sont masquées du help par
-défaut mais restent pleinement fonctionnelles ; ``--help-all`` (pré-parse dans
-``main()``) les révèle. Ces tests verrouillent :
+Les options avancées (--inference-url, --profile, --llm-url, --llm-model,
+--embedding-model, --embedding-url, --max-ram-mb, --min-free-ram-mb) sont
+masquées du help par défaut mais restent pleinement fonctionnelles ;
+``--help-all`` (pré-parse dans ``main()``) les révèle. Ces tests verrouillent :
 
 - le masquage par défaut et l'affichage en mode ``full_help`` ;
 - le regroupement des options communes (groupe nommé) ;
 - la découvrabilité via la note ``--help-all`` (epilog) ;
 - la fonctionnalité intacte des flags masqués (parsing réel) ;
+- P2-7 : le drapeau debug ``search --explain`` masqué par défaut, révélé en
+  groupe « Debug » par ``--help-all`` ;
 - ``main()`` avec ``--help-all``, y compris sans sous-commande et sur une
   commande à argument positionnel obligatoire (``search``).
 
@@ -31,6 +33,8 @@ import iacorrect
 from iacorrect.cli import build_parser, main
 
 ADVANCED_FLAGS = (
+    "--inference-url",
+    "--profile",
     "--llm-url",
     "--llm-model",
     "--embedding-model",
@@ -102,6 +106,34 @@ class TestHelpSimplification(unittest.TestCase):
         self.assertEqual(args.llm_model, "qwen4:32b")
         self.assertEqual(args.db, Path("/tmp/iacorrect_e5.db"))
 
+    def test_url1_url3_flags_parse(self) -> None:
+        # URL-1 / URL-3 : --inference-url et --profile se parsent sur toute
+        # sous-commande (parent commun) et conservent leur valeur.
+        args = build_parser().parse_args(
+            ["search", "foo", "--inference-url", "http://localhost:9999/v1", "--profile", "gpu"]
+        )
+        self.assertEqual(args.inference_url, "http://localhost:9999/v1")
+        self.assertEqual(args.profile, "gpu")
+        # URL invalide rejetée par le validateur _http_url.
+        with self.assertRaises(SystemExit):
+            build_parser().parse_args(["search", "foo", "--inference-url", "pas-une-url"])
+
+    def test_debug_flag_hidden_by_default(self) -> None:
+        # P2-7 : `--explain` (groupe « Debug ») est masqué du help par défaut.
+        text = _subparsers(build_parser())["search"].format_help()
+        self.assertNotIn("--explain", text)
+
+    def test_debug_group_shown_with_full_help(self) -> None:
+        # P2-7 : `--help-all` révèle le groupe « Debug » et son drapeau.
+        text = _subparsers(build_parser(full_help=True))["search"].format_help()
+        self.assertIn("Debug:", text)
+        self.assertIn("--explain", text)
+
+    def test_debug_flag_still_functional(self) -> None:
+        # P2-7 zéro rupture : le drapeau masqué se parse toujours exactement pareil.
+        args = build_parser().parse_args(["search", "foo", "--explain"])
+        self.assertTrue(args.explain)
+
 
 class TestHelpAllFlag(unittest.TestCase):
     def _run_main(self, argv: list[str]) -> str:
@@ -137,6 +169,9 @@ class TestHelpAllFlag(unittest.TestCase):
         self.assertIn("--min-sim", text)
         for flag in ADVANCED_FLAGS:
             self.assertIn(flag, text)
+        # P2-7 : le groupe « Debug » est révélé par --help-all aussi.
+        self.assertIn("Debug:", text)
+        self.assertIn("--explain", text)
 
     def test_default_help_stays_slim(self) -> None:
         text = self._run_main(["index", "--help"])

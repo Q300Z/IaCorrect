@@ -3,6 +3,7 @@
 > Référence détaillée du schéma SQLite d'IaCorrect (source : `src/iacorrect/db.py`,
 > `init_schema()`). Chaque base `.db` indexe **un dépôt/projet** ; les tables sont
 > créées par `init_schema()` (mode WAL, `busy_timeout` 10 s, clés étrangères ON,
+> cache SQLite 16 MiB réglable via `IACORRECT_SQLITE_CACHE_KB`,
 > extension `sqlite-vec` chargée).
 
 ## Sommaire
@@ -56,6 +57,13 @@
     indexé des fichiers touchés — résumés ou squelettes — jamais sur le diff).
     Les lignes existantes conservent `'vcs'` ; les messages générés restent
     exclus du benchmark leave-one-out (miné depuis git, `exclude_commit`).
+  - **v7** : index composé `vec_item_map(file_path, item_type)`
+    (`idx_vec_map_file_type`) remplaçant l'index simple `idx_vec_map_file`
+    (subsumé par son préfixe gauche, donc supprimé). Toutes les lectures par
+    fichier filtrent sur les deux colonnes ; l'index composé répond en une
+    seule égalité, là où le planneur pouvait choisir l'index `item_type`
+    (3 valeurs sur 60 000+ lignes) puis scanner la table vec0 par ligne
+    candidate. Aucune donnée modifiée.
 - Pour faire évoluer le schéma : incrémenter `SCHEMA_VERSION` **et** ajouter une
   entrée `_MIGRATIONS[n]` idempotente.
 
@@ -233,7 +241,7 @@ réutilisation par hash et le rebuild sélectif.
 | Colonne | Type | Rôle |
 | --- | --- | --- |
 | `item_id` | INTEGER (PK autoincrement) | jointure avec `vec_symbols.item_id` / `vec_summaries.item_id` / `vec_commits.item_id` |
-| `file_path` | TEXT NOT NULL | fichier de l'item (index `idx_vec_map_file`) ; `''` pour les commits |
+| `file_path` | TEXT NOT NULL | fichier de l'item ; `''` pour les commits (index composé `idx_vec_map_file_type(file_path, item_type)`) |
 | `item_type` | TEXT NOT NULL | `symbol`, `file_summary` ou `commit` (index `idx_vec_map_type`) |
 | `ref_id` | TEXT NOT NULL | référence logique (id de symbole, chemin, hash de commit) |
 | `content_hash` | TEXT NOT NULL | hash du contenu embeddé → **si le hash est inchangé, l'embedding est réutilisé** (aucun recalcul) ; pour un commit, le hash du message (immuable) |

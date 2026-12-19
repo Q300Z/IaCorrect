@@ -11,6 +11,11 @@ from pathlib import Path
 from iacorrect.extractors import default_excluded_dirs, default_excluded_extensions
 from iacorrect.vcs import BACKENDS
 
+#: Modes de recherche acceptés dans ``[search].mode`` (miroir des ``choices``
+#: du drapeau ``--mode`` ; défini ici pour éviter un import circulaire du
+#: retriever).
+_SEARCH_MODES = frozenset(("fts", "vector", "hybrid_rrf", "hybrid_graph", "intent"))
+
 
 def load_dotenv(path: Path) -> None:
     """Load KEY=VALUE pairs from a .env file into os.environ without overwriting existing keys."""
@@ -96,6 +101,61 @@ def _env_opt(name: str) -> str | None:
     return _env_raw(name)
 
 
+def _toml_bool(ctx: str, sec: dict, key: str, default: bool) -> bool:
+    """Lit une clé booléenne d'une section toml ; ``ValueError`` explicite sinon.
+
+    TOML distingue nativement ``true``/``false`` des chaînes : une valeur non
+    booléenne (``summarize = "vrai"``) est une erreur de configuration, pas un
+    repli silencieux.
+    """
+    val = sec.get(key, default)
+    if not isinstance(val, bool):
+        raise ValueError(f"{ctx}.{key} : booléen attendu (true/false), reçu {val!r}")
+    return val
+
+
+def _toml_int(
+    ctx: str,
+    sec: dict,
+    key: str,
+    default: int,
+    lo: int | None = None,
+    hi: int | None = None,
+) -> int:
+    """Lit une clé entière d'une section toml, avec bornes optionnelles [lo, hi]."""
+    val = sec.get(key, default)
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise ValueError(f"{ctx}.{key} : entier attendu, reçu {val!r}")
+    out = int(val)
+    if lo is not None and out < lo:
+        raise ValueError(f"{ctx}.{key} : valeur hors bornes [{lo}..{hi}] — reçu {out}")
+    if hi is not None and out > hi:
+        raise ValueError(f"{ctx}.{key} : valeur hors bornes [{lo}..{hi}] — reçu {out}")
+    return out
+
+
+def _toml_float(
+    ctx: str,
+    sec: dict,
+    key: str,
+    default: float | None,
+    lo: float | None = None,
+    hi: float | None = None,
+) -> float | None:
+    """Lit une clé flottante d'une section toml (``None`` accepté), bornes optionnelles."""
+    val = sec.get(key, default)
+    if val is None:
+        return None
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise ValueError(f"{ctx}.{key} : nombre attendu, reçu {val!r}")
+    out = float(val)
+    if lo is not None and out < lo:
+        raise ValueError(f"{ctx}.{key} : valeur hors bornes [{lo}..{hi}] — reçu {out}")
+    if hi is not None and out > hi:
+        raise ValueError(f"{ctx}.{key} : valeur hors bornes [{lo}..{hi}] — reçu {out}")
+    return out
+
+
 @dataclass
 class Settings:
     """Central configuration for indexing, retrieval, and LLM analysis.
@@ -154,6 +214,27 @@ class Settings:
     index_batch_files: int = field(
         default_factory=lambda: max(1, int(os.getenv("IACORRECT_INDEX_BATCH_FILES", "100")))
     )
+
+    # --- Réglages persistants des sous-commandes (iacorrect.toml) ---
+    # Chaque drapeau CLI de réglage a ici son équivalent toml
+    # ([index] / [search] / [analyze] / [query]) : plus besoin de tout
+    # réécrire à chaque commande. Priorité : drapeau CLI > toml > défaut.
+    # Les drapeaux purement opérationnels (--full, --force-reembed, --json)
+    # restent volontairement CLI-only (action unique, non réglable).
+    index_summarize: bool = False
+    index_max_summaries: int = 60
+    index_generate_commit_messages: bool = False
+    index_max_commit_messages: int = 100
+    index_assume_yes: bool = False
+    search_mode: str = "hybrid_graph"
+    search_top: int = 10
+    search_scope: str | None = None
+    search_min_sim: float | None = None
+    search_include_tests: bool = False
+    search_no_reindex: bool = False
+    analyze_top: int = 12
+    analyze_max_tool_turns: int = 3
+    query_max_rows: int = 100
 
     # --- File discovery exclusions ---
     # Default exclusions are owned per language by the extractors (build artifacts)
@@ -232,6 +313,21 @@ class Settings:
                 index_batch_files=ws.index_batch_files,
                 excluded_dirs=ws.excluded_dirs,
                 exclude_patterns=ws.exclude_patterns,
+                max_cochange_files=ws.max_cochange_files,
+                index_summarize=ws.index_summarize,
+                index_max_summaries=ws.index_max_summaries,
+                index_generate_commit_messages=ws.index_generate_commit_messages,
+                index_max_commit_messages=ws.index_max_commit_messages,
+                index_assume_yes=ws.index_assume_yes,
+                search_mode=ws.search_mode,
+                search_top=ws.search_top,
+                search_scope=ws.search_scope,
+                search_min_sim=ws.search_min_sim,
+                search_include_tests=ws.search_include_tests,
+                search_no_reindex=ws.search_no_reindex,
+                analyze_top=ws.analyze_top,
+                analyze_max_tool_turns=ws.analyze_max_tool_turns,
+                query_max_rows=ws.query_max_rows,
             )
         return cls()
 
@@ -292,7 +388,28 @@ class WorkspaceConfig:
     index_batch_files: int = 100
     excluded_dirs: frozenset[str] = field(default_factory=default_excluded_dirs)
     exclude_patterns: tuple[str, ...] = ()
+    # Réglages persistants des sous-commandes (sections [index]/[search]/
+    # [analyze]/[query]) — répercutés dans Settings par settings_for_project.
+    max_cochange_files: int = 15
+    index_summarize: bool = False
+    index_max_summaries: int = 60
+    index_generate_commit_messages: bool = False
+    index_max_commit_messages: int = 100
+    index_assume_yes: bool = False
+    search_mode: str = "hybrid_graph"
+    search_top: int = 10
+    search_scope: str | None = None
+    search_min_sim: float | None = None
+    search_include_tests: bool = False
+    search_no_reindex: bool = False
+    analyze_top: int = 12
+    analyze_max_tool_turns: int = 3
+    query_max_rows: int = 100
     projects: dict[str, ProjectConfig] = field(default_factory=dict)
+    #: URL-3 : profils d'inférence nommés ``[profiles.<nom>]`` (clés : url,
+    #: model, embedding, embedding_url, summary_url, summary_model).
+    #: Appliqués par ``cli.support._apply_profile`` sous les drapeaux CLI.
+    profiles: dict[str, dict[str, str]] = field(default_factory=dict)
 
     @classmethod
     def from_toml(cls, toml_path: Path) -> WorkspaceConfig:
@@ -350,9 +467,25 @@ class WorkspaceConfig:
         embedding_model = str(
             emb_sec.get("model") or _env("EMBEDDING_MODEL", "jinaai/jina-embeddings-v2-base-code")
         )
-        embedding_url = emb_sec.get("base_url") or _env_opt("EMBEDDING_URL") or None
-        if embedding_url:
-            embedding_url = str(embedding_url)
+        raw_emb_url = str(emb_sec.get("base_url") or _env_opt("EMBEDDING_URL") or "")
+        if raw_emb_url == "same":
+            # URL-2 : « même serveur d'inférence » — on sonde /v1/embeddings
+            # sur le serveur LLM résolu ; si supporté, l'embedding URL se
+            # remplit automatiquement, sinon warning + repli auto-détection/CPU.
+            from iacorrect.embeddings import probe_embeddings_endpoint
+
+            if probe_embeddings_endpoint(llm_base_url):
+                embedding_url = llm_base_url
+            else:
+                print(
+                    f'[IaCorrect] ⚠ [embeddings] base_url = "same" : le serveur LLM '
+                    f"({llm_base_url}) n'expose pas /v1/embeddings — repli sur "
+                    "l'auto-détection GPU / CPU fastembed.",
+                    file=sys.stderr,
+                )
+                embedding_url = None
+        else:
+            embedding_url = raw_emb_url or None
         raw_max_ram = mem_sec.get("max_ram_mb")
         max_ram_mb = (
             int(raw_max_ram) if raw_max_ram is not None else _env_int("IACORRECT_MAX_RAM_MB", None)
@@ -391,6 +524,39 @@ class WorkspaceConfig:
         exclude_patterns = tuple(
             str(p).strip() for p in (index_sec.get("exclude_patterns") or []) if str(p).strip()
         )
+
+        # --- Réglages persistants (extensions [index] + [search]/[analyze]/[query]) ---
+        max_cochange_files = _toml_int("[index]", index_sec, "max_cochange_files", 15, 1, None)
+        index_summarize = _toml_bool("[index]", index_sec, "summarize", False)
+        index_max_summaries = _toml_int("[index]", index_sec, "max_summaries", 60, 0, 100000)
+        index_generate_commit_messages = _toml_bool(
+            "[index]", index_sec, "generate_commit_messages", False
+        )
+        index_max_commit_messages = _toml_int(
+            "[index]", index_sec, "max_commit_messages", 100, 0, 100000
+        )
+        index_assume_yes = _toml_bool("[index]", index_sec, "assume_yes", False)
+
+        search_sec = data.get("search") or {}
+        search_mode = str(search_sec.get("mode") or "hybrid_graph")
+        if search_mode not in _SEARCH_MODES:
+            raise ValueError(
+                f"[search].mode : valeur invalide {search_mode!r} — attendu parmi "
+                f"{', '.join(sorted(_SEARCH_MODES))}"
+            )
+        search_top = _toml_int("[search]", search_sec, "top", 10, 1, 200)
+        raw_scope = search_sec.get("scope")
+        search_scope = str(raw_scope).strip() or None if raw_scope is not None else None
+        search_min_sim = _toml_float("[search]", search_sec, "min_sim", None, 0.0, 1.0)
+        search_include_tests = _toml_bool("[search]", search_sec, "include_tests", False)
+        search_no_reindex = _toml_bool("[search]", search_sec, "no_reindex", False)
+
+        analyze_sec = data.get("analyze") or {}
+        analyze_top = _toml_int("[analyze]", analyze_sec, "top", 12, 1, 200)
+        analyze_max_tool_turns = _toml_int("[analyze]", analyze_sec, "max_tool_turns", 3, 1, 20)
+
+        query_sec = data.get("query") or {}
+        query_max_rows = _toml_int("[query]", query_sec, "max_rows", 100, 0, None)
         projects: dict[str, ProjectConfig] = {}
         for name, pdata in (data.get("projects") or {}).items():
             if "path" not in pdata:
@@ -428,6 +594,15 @@ class WorkspaceConfig:
                 db_path=proj_db,
             )
 
+        profiles: dict[str, dict[str, str]] = {}
+        for pname, pdata in (data.get("profiles") or {}).items():
+            if not isinstance(pdata, dict):
+                raise ValueError(
+                    f"Profile '{pname}': expected a table "
+                    f'(example: [profiles.{pname}]\n  url = "http://localhost:8090/v1")'
+                )
+            profiles[str(pname)] = {str(k): str(v) for k, v in pdata.items()}
+
         return cls(
             root_dir=root_dir,
             data_dir=data_dir,
@@ -446,7 +621,23 @@ class WorkspaceConfig:
             index_batch_files=index_batch_files,
             excluded_dirs=excluded_dirs,
             exclude_patterns=exclude_patterns,
+            max_cochange_files=max_cochange_files,
+            index_summarize=index_summarize,
+            index_max_summaries=index_max_summaries,
+            index_generate_commit_messages=index_generate_commit_messages,
+            index_max_commit_messages=index_max_commit_messages,
+            index_assume_yes=index_assume_yes,
+            search_mode=search_mode,
+            search_top=search_top,
+            search_scope=search_scope,
+            search_min_sim=search_min_sim,
+            search_include_tests=search_include_tests,
+            search_no_reindex=search_no_reindex,
+            analyze_top=analyze_top,
+            analyze_max_tool_turns=analyze_max_tool_turns,
+            query_max_rows=query_max_rows,
             projects=projects,
+            profiles=profiles,
         )
 
     def resolve_project_chain(self, project_name: str) -> list[ProjectConfig]:
@@ -511,4 +702,19 @@ class WorkspaceConfig:
             excluded_dirs=self.excluded_dirs,
             exclude_patterns=self.exclude_patterns,
             expected_vcs=proj.vcs,
+            max_cochange_files=self.max_cochange_files,
+            index_summarize=self.index_summarize,
+            index_max_summaries=self.index_max_summaries,
+            index_generate_commit_messages=self.index_generate_commit_messages,
+            index_max_commit_messages=self.index_max_commit_messages,
+            index_assume_yes=self.index_assume_yes,
+            search_mode=self.search_mode,
+            search_top=self.search_top,
+            search_scope=self.search_scope,
+            search_min_sim=self.search_min_sim,
+            search_include_tests=self.search_include_tests,
+            search_no_reindex=self.search_no_reindex,
+            analyze_top=self.analyze_top,
+            analyze_max_tool_turns=self.analyze_max_tool_turns,
+            query_max_rows=self.query_max_rows,
         )

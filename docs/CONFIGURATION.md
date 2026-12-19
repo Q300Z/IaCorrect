@@ -117,12 +117,16 @@ Variables principales dans `.env` (centralisables aussi dans `iacorrect.toml` vi
 - `IACORRECT_EMBEDDING_AUTO_URL` : cible de la détection automatique du serveur d'embeddings GPU (défaut `http://localhost:8090/v1`). Définie à une chaîne vide (`""`) elle **désactive** la détection (repli CPU garanti).
 - `IACORRECT_SUMMARY_LLM_BASE_URL` / `IACORRECT_SUMMARY_LLM_MODEL` / `IACORRECT_SUMMARY_WORKERS` : modèle léger et nombre de workers parallèles pour `index --summarize`
 - `IACORRECT_CONFIG=./iacorrect.toml` (pour le mode multi-projets)
-- **Priorité d'inférence** (`--llm-url`, `--llm-model`, `--embedding-url`, `--embedding-model`) :
-  flags CLI > `iacorrect.toml` (`[llm]`, `[embeddings]`) > variables d'environnement > défauts.
-  Ces flags vivent dans le parser commun : **toutes** les sous-commandes qui consomment ces
+- **Priorité d'inférence** (`--inference-url`, `--profile`, `--llm-url`, `--llm-model`, `--embedding-url`, `--embedding-model`) :
+  flags CLI > **profil `--profile <nom>`** > `iacorrect.toml` (`[llm]`, `[embeddings]`, `[profiles.*]`) > variables d'environnement > défauts.
+  `--inference-url` (URL-1) pose le LLM principal **et** les résumés d'un coup ; `--llm-url` reste accepté comme alias déprécié
+  (warning sur stderr, orienté vers `--inference-url`). Ces flags vivent dans le parser commun : **toutes** les sous-commandes qui consomment ces
   réglages les appliquent — `index`, `search`, `analyze` et `doctor` (un flag passé ailleurs
   n'est donc plus jamais ignoré en silence ; `benchmark` et `compare`, outils de mesure,
-  n'exposent volontairement que les défauts).
+  n'exposent volontairement que les défauts). `--profile` (URL-3) sélectionne une section
+  `[profiles.<nom>]` du toml — voir « Profils d'inférence » dans la section multi-projets.
+  Comme les autres flags d'inférence, il est averti « ignoré » par `stats`/`query`
+  (aucun appel LLM ni embeddings dans ces commandes).
 - **Ordre de résolution de `iacorrect.toml`** (premier fichier existant gagne) :
   `--config` (CLI) > `IACORRECT_CONFIG` (env) > `iacorrect.toml` à côté du dépôt
   cible (`--repo`) > `iacorrect.toml` du répertoire courant / `IACORRECT_ROOT`.
@@ -193,6 +197,11 @@ Notes :
   vide = détection désactivée. L'identité vectorielle journalisée dans l'index
   (`remote:<url>` vs nom du modèle) suit la détection : si le conteneur passe
   entre deux exécutions, le garde de cohérence s'applique (voir ci-dessous).
+- **Résolution centralisée (P3-8)** : toute la chaîne « URL → serveur →
+  device → modèle » est résolue par la façade `iacorrect.inference.InferenceRouter`
+  (utilisée par `doctor`, `config show` et `index`) ; l'ordre explicite >
+  détection auto > CPU et les cibles de détection (`IACORRECT_EMBEDDING_AUTO_URL`,
+  chaîne vide = désactivée) sont partagés entre l'auto-détection et le sidecar.
 - Le port **8090** est réservé aux embeddings dans le workspace de production (le LLM
   local occupe d'autres ports) ; adaptez si nécessaire.
 - Arrêt : `docker rm -f iacorrect-embed-gpu`.
@@ -209,10 +218,17 @@ Notes :
 Sans aucune installation manuelle, IaCorrect peut **lancer lui-même** le serveur
 d'embeddings GPU : si `index`, `search` ou `analyze` ne trouve aucun serveur
 joignable (détection P1-4) et qu'aucune URL n'est configurée explicitement, il
-lance le serveur (llama.cpp Vulkan, mêmes flags que la commande manuelle
-ci-dessus), attend qu'il réponde, puis indexe/recherche sur GPU. Le serveur
-survit au processus CLI et les commandes suivantes le retrouvent via la
-détection automatique.
+lance le serveur (llama.cpp, mêmes flags que la commande manuelle ci-dessus),
+attend qu'il réponde, puis indexe/recherche sur GPU. Le serveur survit au
+processus CLI et les commandes suivantes le retrouvent via la détection
+automatique.
+
+**Détection matérielle (GPU-1)** : avant tout lancement, IaCorrect sonde le GPU
+local (`nvidia-smi` pour NVIDIA, `/sys/class/drm` pour AMD/Intel). NVIDIA →
+image CUDA (`:server-cuda`, `--gpus all`) ; AMD/Intel → image Vulkan
+(`:server-vulkan`, `--device /dev/dri/renderD128`) ; **aucun GPU → pas de
+conteneur inutile** (log explicite « embeddings : CPU fastembed », repli CPU).
+La force `IACORRECT_GPU_BACKEND` court-circuite la détection (voir contrôles).
 
 Runtime utilisé, dans cet ordre (E2 — `IACORRECT_GPU_SIDECAR_RUNTIME` pour
 forcer) :
@@ -224,8 +240,11 @@ forcer) :
 
 Conditions (selon le runtime retenu, sinon repli CPU silencieux) :
 
-- docker/podman : CLI disponible, daemon joignable, et image
-  `ghcr.io/ggml-org/llama.cpp:server-vulkan` **déjà présente localement**
+- **GPU détecté** (GPU-1) — sans carte graphique, aucun conteneur n'est lancé
+  (log explicite, repli CPU) ;
+- docker/podman : CLI disponible, daemon joignable, et image du backend détecté
+  (`ghcr.io/ggml-org/llama.cpp:server-cuda` pour NVIDIA,
+  `ghcr.io/ggml-org/llama.cpp:server-vulkan` sinon) **déjà présente localement**
   (pas de pull automatique : un premier pull peut durer plusieurs minutes —
   `docker pull ghcr.io/ggml-org/llama.cpp:server-vulkan` une seule fois) ;
 - natif : `llama-server` installé dans le PATH ;
@@ -239,20 +258,27 @@ Contrôles :
   (défaut `auto` = détection dans l'ordre ci-dessus ; valeur inconnue =
   avertissement puis détection auto) ;
 - `IACORRECT_GPU_SIDECAR_IMAGE` / `IACORRECT_GPU_SIDECAR_MODEL` : image et
-  fichier GGUF personnalisés ;
+  fichier GGUF personnalisés (l'image force le choix matériel fait par la
+  détection GPU-1) ;
+- `IACORRECT_GPU_BACKEND` (`cuda`, `vulkan`, `none`/`cpu`) : force le backend
+  matériel et court-circuite la détection GPU-1 (conteneur, WSL, matériel
+  exotique) ; `none` désactive tout lancement conteneur ; une valeur inconnue
+  est ignorée avec avertissement ;
 - `IACORRECT_EMBEDDING_AUTO_URL` (partagé avec la détection P1-4) : chaîne vide
   = détection **et** sidecar désactivés ;
 - configuration explicite (`--embedding-url`, `IACORRECT_EMBEDDING_URL`,
   `[embeddings].base_url`) : le sidecar ne fait jamais rien si une URL est déjà
   configurée ;
-- `iacorrect doctor` ne lance **jamais** le sidecar (diagnostic pur) — il se
-  contente d'afficher un indice INFO quand un runtime est détecté.
+- `iacorrect doctor` ne lance **jamais** le sidecar (diagnostic pur) — il
+  rapporte une section « Matériel » (GPU détecté et backend) et un indice INFO
+  n'est affiché que si un GPU **et** un runtime sont détectés.
 
 Le conteneur relancé par le sidecar remplace toute instance précédente
 (`<runtime> rm -f` préalable, idempotent). Arrêt : `docker rm -f
 iacorrect-embed-gpu` (ou `podman rm -f` ; en natif, terminer le processus
 `llama-server`). Sous Windows, le flag `--device /dev/dri/...` n'est ajouté que
-si le nœud existe (Linux) ; Docker Desktop gère l'accès GPU autrement.
+si le nœud existe (Linux) ; pour NVIDIA, `--gpus all` (NVIDIA Container
+Toolkit) remplace ce flag ; Docker Desktop gère l'accès GPU autrement.
 
 ---
 
@@ -331,6 +357,16 @@ model = "qwen4:32b"
 model = "jinaai/jina-embeddings-v2-base-code"
 # Optionnel : serveur d'embeddings OpenAI-compatible (GPU, llama.cpp Vulkan…)
 # base_url = "http://localhost:8090/v1"
+# URL-2 : réutilise le serveur [llm] s'il expose /v1/embeddings
+# base_url = "same"
+
+# URL-3 : profils d'inférence nommés, sélectionnables via --profile <nom>
+# (toutes les sous-commandes qui consomment l'inférence + config show).
+# Clés reconnues : url, model, embedding, embedding_url, summary_url, summary_model.
+# [profiles.gpu]
+# url = "http://localhost:8090/v1"    # LLM principal + résumés (sauf summary_url explicite)
+# model = "qwen4:32b"
+# embedding = "jinaai/jina-embeddings-v2-base-code"
 
 [storage]
 data_dir = "./data"
@@ -343,6 +379,89 @@ exclude_dirs = ["gen", "fixtures", "*.egg-info"]
 # Motifs fnmatch appliqués au chemin ET au nom du fichier (ex. "secrets/*", "*.keys")
 exclude_patterns = ["secrets/*", "*.keys"]
 ```
+
+### Réglages persistants (`[index]` / `[search]` / `[analyze]` / `[query]`)
+
+Chaque **drapeau CLI de réglage** a désormais son équivalent dans
+`iacorrect.toml` : plus besoin de tout réécrire à chaque commande. Priorité
+habituelle : **drapeau CLI > `iacorrect.toml` > défauts**. Les drapeaux
+purement opérationnels (`--full`, `--force-reembed`, `--json`) restent
+volontairement CLI-only (action unique, non réglable).
+
+```toml
+[index]
+# summarize = false                 # résumés métier auto (équivalent --summarize)
+# max_summaries = 60                # borne par indexation (0..100000)
+# generate_commit_messages = false  # brouillage LLM des messages de commit vides
+# max_commit_messages = 100         # borne par indexation (0 = tous)
+# assume_yes = false                # masque la confirmation Ollama parallèle (-y)
+# max_cochange_files = 15           # ignore les commits touchant plus de N fichiers
+
+[search]
+# mode = "hybrid_graph"             # fts | vector | hybrid_rrf | hybrid_graph | intent
+# top = 10                          # nombre de résultats (1..200)
+# scope = "src/main/java"           # préfixes de dossiers (séparés par virgules)
+# min_sim = 0.45                    # similarité vectorielle minimale (0..1)
+# include_tests = false             # inclure tests/docs/config
+# no_reindex = false                # ne pas ré-indexer avant la recherche
+
+[analyze]
+# top = 12                          # fichiers de contexte (1..200)
+# max_tool_turns = 3                # tours d'outils indexés, Pass 2 (1..20)
+
+[query]
+# max_rows = 100                    # lignes max affichées (0 = illimité)
+```
+
+Notes :
+
+- Les valeurs sont **validées à la lecture** du toml (type, bornes, modes
+  de recherche) : une valeur invalide produit une erreur explicite
+  `[section].clé` au lieu d'un repli silencieux (`config validate` la
+  rapporte dans sa section « Résolution »).
+- `[index].assume_yes = true` masque la confirmation interactive de
+  `--summarize` pour **toutes** les indexations : à réserver aux contextes
+  automatisés (cron, CI) où le parallélisme Ollama est déjà maîtrisé.
+- `config show` affiche chaque réglage avec son origine
+  (`iacorrect.toml` ou `défaut`) ; `config init` génère les sections
+  commentées correspondantes.
+
+### Profils d'inférence (`--profile`, URL-3)
+
+Une section `[profiles.<nom>]` définit un jeu de réglages d'inférence
+réutilisable ; `--profile <nom>` l'active sur toutes les sous-commandes qui
+consomment l'inférence (`index`, `search`, `analyze`, `doctor`) ainsi que
+`config show --profile <nom>`. (`stats`/`query` l'acceptent avec un
+avertissement « ignoré » ; `benchmark` et `compare`, outils de mesure
+reproductibles, n'utilisent volontairement que les défauts.)
+
+```toml
+[profiles.gpu]
+url = "http://localhost:8090/v1"      # LLM principal + résumés d'un coup
+model = "qwen4:32b"
+embedding = "jinaai/jina-embeddings-v2-base-code"
+
+[profiles.local]
+url = "http://localhost:11434/v1"
+summary_url = "http://localhost:11435/v1"   # résumés sur un autre serveur
+```
+
+- `url` pose le LLM principal **et** les résumés (sauf `summary_url` explicite
+  dans le profil), comme `--inference-url`.
+- Priorité globale : drapeaux CLI explicites > **profil** > `iacorrect.toml`
+  > env > défauts. Un profil inconnu échoue proprement (liste des profils
+  disponibles). `config show` affiche le profil actif et l'origine
+  « profil <nom> » de chaque valeur qu'il pose ; `config validate` contrôle
+  les sections profils (clés inconnues, URLs, sections vides).
+
+### `base_url = "same"` — même serveur d'inférence (URL-2)
+
+`[embeddings] base_url = "same"` sonde `/v1/embeddings` sur le serveur LLM
+résolu : si le serveur le supporte (llama.cpp et compatibles), l'embedding
+URL se remplit automatiquement ; sinon, avertissement sur stderr et repli sur
+l'auto-détection GPU / CPU fastembed. La sonde est mémoïsée par URL (une fois
+par processus). Équivalent pratique : un seul serveur fait tourner LLM et
+embeddings.
 
 > **Résolution sans `--project` ni `--all`** : si un `iacorrect.toml` est présent dans le répertoire courant, `Settings.from_toml()` ne charge que la configuration globale (`[llm]`, `[embeddings]`, `[storage]`, `[memory]`, `[index]`) et cible le répertoire courant (`.` et `.iacorrect/index.db`). Un projet du fichier n'est utilisé automatiquement que s'il est **unique** et pointe déjà sur le répertoire courant (chemin absolu ou `.`). Avec **plusieurs projets** déclarés, indicatez `--project <nom>` (ou `--all` pour tout indexer) afin d'éviter toute ambiguïté.
 

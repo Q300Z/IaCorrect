@@ -23,12 +23,15 @@ from iacorrect.embeddings import DEFAULT_GPU_EMBEDDING_URL
 from iacorrect.gpu_sidecar import (
     GPU_EMBEDDING_CONTAINER,
     GPU_EMBEDDING_IMAGE,
+    GPU_EMBEDDING_IMAGE_CUDA,
     GPU_EMBEDDING_MODEL_FILE,
     ensure_gpu_sidecar,
     reset_sidecar_cache,
+    sidecar_image,
     sidecar_mode,
     sidecar_runtime,
 )
+from iacorrect.hardware import HardwareInfo
 
 
 class _FakeRunner:
@@ -90,6 +93,14 @@ class TestEnsureGpuSidecar(unittest.TestCase):
         )
         patcher.start()
         self.addCleanup(patcher.stop)
+        # GPU-1 : matériel de test figé (Vulkan) — les tests ne dépendent
+        # jamais du GPU réel de la machine hôte.
+        hw = patch(
+            "iacorrect.gpu_sidecar.detect_hardware",
+            return_value=HardwareInfo(gpu_name="GPU de test", backend="vulkan"),
+        )
+        hw.start()
+        self.addCleanup(hw.stop)
 
     # --- garde-fous : jamais de lancement hors conditions ---
 
@@ -350,6 +361,70 @@ class TestEnsureGpuSidecar(unittest.TestCase):
             self.assertIsNone(ensure_gpu_sidecar())
         self.assertFalse(any(c and c[0] == "docker" for c in runner.calls))
 
+    # --- GPU-1 : détection matérielle ---
+
+    def test_no_gpu_detected_skips_sidecar_with_explicit_log(self) -> None:
+        # Aucun GPU → pas de conteneur inutile : log explicite, repli CPU.
+        runner = _FakeRunner()
+        with (
+            patch("iacorrect.gpu_sidecar.probe_embedding_server", _fake_probe([False])),
+            patch(
+                "iacorrect.gpu_sidecar.detect_hardware",
+                return_value=HardwareInfo(gpu_name=None, backend="none"),
+            ),
+            patch("iacorrect.gpu_sidecar.subprocess.run", runner),
+            self.assertLogs("iacorrect.gpu_sidecar", level="INFO") as logs,
+        ):
+            self.assertIsNone(ensure_gpu_sidecar())
+        self.assertEqual(runner.calls, [])  # aucun subprocess du tout
+        self.assertTrue(any("CPU fastembed" in line for line in logs.output))
+
+    def test_cuda_backend_selects_cuda_image_and_gpus_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / GPU_EMBEDDING_MODEL_FILE).write_bytes(b"gguf")
+            runner = _FakeRunner()
+            with (
+                patch(
+                    "iacorrect.gpu_sidecar.probe_embedding_server",
+                    _fake_probe([False, False, False, True]),
+                ),
+                patch("iacorrect.gpu_sidecar.docker_available", return_value=True),
+                patch(
+                    "iacorrect.gpu_sidecar.detect_hardware",
+                    return_value=HardwareInfo(gpu_name="NVIDIA RTX 3060", backend="cuda"),
+                ),
+                patch("iacorrect.gpu_sidecar.GPU_EMBEDDING_MODELS_DIR", Path(tmp)),
+                patch("iacorrect.gpu_sidecar.subprocess.run", runner),
+                patch("iacorrect.gpu_sidecar.time.sleep"),
+            ):
+                self.assertEqual(ensure_gpu_sidecar(timeout=5), DEFAULT_GPU_EMBEDDING_URL)
+            run = runner.run_call()
+            self.assertIn(GPU_EMBEDDING_IMAGE_CUDA, run)
+            self.assertNotIn(GPU_EMBEDDING_IMAGE, run)
+            # NVIDIA : --gpus all (Container Toolkit), pas de nœud DRM.
+            self.assertEqual(run[run.index("--gpus") + 1], "all")
+            self.assertNotIn("--device", run)
+
+    def test_sidecar_image_prefers_env_override(self) -> None:
+        with patch.dict(os.environ, {"IACORRECT_GPU_SIDECAR_IMAGE": "mon-image:v1"}, clear=True):
+            self.assertEqual(sidecar_image(), "mon-image:v1")
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch(
+                "iacorrect.gpu_sidecar.detect_hardware",
+                return_value=HardwareInfo(gpu_name="NVIDIA RTX 3060", backend="cuda"),
+            ),
+        ):
+            self.assertEqual(sidecar_image(), GPU_EMBEDDING_IMAGE_CUDA)
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch(
+                "iacorrect.gpu_sidecar.detect_hardware",
+                return_value=HardwareInfo(gpu_name="AMD", backend="vulkan"),
+            ),
+        ):
+            self.assertEqual(sidecar_image(), GPU_EMBEDDING_IMAGE)
+
 
 class TestSidecarRuntime(unittest.TestCase):
     """E2 : résolution docker → podman → natif, mémoïsée."""
@@ -375,12 +450,14 @@ class TestSidecarRuntime(unittest.TestCase):
             self.assertEqual(sidecar_runtime(), "docker")
         reset_sidecar_cache()
         with (
+            patch.dict(os.environ, {}, clear=True),
             patch("iacorrect.gpu_sidecar.docker_available", return_value=False),
             patch("iacorrect.gpu_sidecar._podman_available", return_value=True),
         ):
             self.assertEqual(sidecar_runtime(), "podman")
         reset_sidecar_cache()
         with (
+            patch.dict(os.environ, {}, clear=True),
             patch("iacorrect.gpu_sidecar.docker_available", return_value=False),
             patch("iacorrect.gpu_sidecar._podman_available", return_value=False),
             patch("iacorrect.gpu_sidecar._native_server_bin", return_value="/usr/bin/llama-server"),
@@ -388,6 +465,7 @@ class TestSidecarRuntime(unittest.TestCase):
             self.assertEqual(sidecar_runtime(), "native")
         reset_sidecar_cache()
         with (
+            patch.dict(os.environ, {}, clear=True),
             patch("iacorrect.gpu_sidecar.docker_available", return_value=False),
             patch("iacorrect.gpu_sidecar._podman_available", return_value=False),
             patch("iacorrect.gpu_sidecar._native_server_bin", return_value=None),

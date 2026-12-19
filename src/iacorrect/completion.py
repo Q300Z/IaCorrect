@@ -55,7 +55,8 @@ _iacorrect() {
     esac
 
     # Options valid for the current command (common + command-specific).
-    local opts="--config --project --all --with-deps --repo --db --llm-url --llm-model"
+    local opts="--config --project --all --with-deps --repo --db"
+    opts="$opts --inference-url --profile --llm-url --llm-model"
     opts="$opts --embedding-model --max-ram-mb --min-free-ram-mb -h --help"
     case "$cmd" in
         index) opts="$opts --full --summarize --max-summaries --summary-url --summary-model"

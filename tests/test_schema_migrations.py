@@ -265,6 +265,47 @@ class TestSchemaVersioning(unittest.TestCase):
             self.assertEqual(row[1], "vcs")
             conn.close()
 
+    def test_v7_migration_replaces_file_index_with_composite(self) -> None:
+        """A v6 database gains the composite vec_item_map(file_path, item_type)
+        index; the single-column idx_vec_map_file is subsumed by its prefix and
+        dropped. Rows survive the migration untouched.
+        """
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "v6.db"
+            conn = sqlite3.connect(db)
+            conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+            conn.execute(
+                "CREATE TABLE vec_item_map ("
+                "item_id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "file_path TEXT NOT NULL, item_type TEXT NOT NULL, "
+                "ref_id TEXT NOT NULL, content_hash TEXT NOT NULL)"
+            )
+            conn.execute(
+                "CREATE INDEX idx_vec_map_file ON vec_item_map(file_path)"
+            )
+            conn.execute(
+                "INSERT INTO vec_item_map(file_path, item_type, ref_id, content_hash) "
+                "VALUES ('a.md', 'symbol', '1', 'h1')"
+            )
+            conn.execute("PRAGMA user_version = 6")
+            conn.commit()
+            conn.close()
+
+            conn = connect(db)
+            init_schema(conn)
+            self.assertEqual(get_schema_version(conn), SCHEMA_VERSION)
+            indexes = {
+                r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")
+            }
+            self.assertIn("idx_vec_map_file_type", indexes)
+            self.assertIn("idx_vec_map_type", indexes)
+            self.assertNotIn("idx_vec_map_file", indexes)
+            row = conn.execute(
+                "SELECT file_path, item_type, ref_id FROM vec_item_map"
+            ).fetchone()
+            self.assertEqual((row[0], row[1], row[2]), ("a.md", "symbol", "1"))
+            conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

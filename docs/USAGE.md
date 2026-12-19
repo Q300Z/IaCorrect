@@ -27,12 +27,16 @@ Options globales disponibles sur `index`, `stats`, `search`, `analyze` et `docto
 - `--config <chemin>` : chemin explicite vers `iacorrect.toml` (sinon `./iacorrect.toml` est détecté automatiquement avec `--project`, `--all` ou `--with-deps`).
 - `--repo <chemin>` : surcharge ponctuelle du répertoire du dépôt.
 - `--db <chemin>` : surcharge ponctuelle du fichier SQLite.
+- `--inference-url <url>` : URL de base **unifiée** du serveur d'inférence (URL-1) — pose le LLM principal **et** les résumés d'un coup (ex. : `http://localhost:11434/v1`). Remplace `--llm-url` (alias déprécié, toujours accepté avec un warning sur stderr).
+- `--profile <nom>` : active un profil d'inférence nommé `[profiles.<nom>]` du `iacorrect.toml` (URL-3) — URLs, modèles d'inférence et d'embedding en un drapeau. Priorité : drapeaux CLI explicites > profil > toml > env > défauts. Appliqué par `index`, `search`, `analyze`, `doctor` et `config show` ; accepté (avec avertissement « ignoré ») par `stats`/`query`, qui n'appellent aucune inférence.
 - `--llm-url <url>` / `--llm-model <modèle>` / `--embedding-model <modèle>` / `--embedding-url <url>` : surcharge ponctuelle du LLM principal, du modèle d'embedding et de l'URL d'un serveur d'embeddings distant (GPU). **Appliquées par toutes les sous-commandes** qui consomment ces réglages (`index`, `search`, `analyze`, `doctor`) — ordre de priorité : CLI > `iacorrect.toml` > variables d'environnement > défauts. `stats` et `query` n'utilisent aucune inférence : ces flags y sont acceptés mais ignorés (un avertissement sur stderr le signale).
-- `--summary-url <url>` / `--summary-model <modèle>` / `--workers <N>` : surcharge du modèle léger et du parallélisme pour `--summarize`.
+- `--summary-url <url>` / `--summary-model <modèle>` / `--workers <N>` : surcharge du modèle léger et du parallélisme pour `--summarize` (options `index` uniquement). `--summary-url` est un alias déprécié de `--inference-url` (warning sur stderr).
 - `--max-ram-mb <MiB>` / `--min-free-ram-mb <MiB>` : plafonds RAM du watchdog `MemoryGuard` (tue le processus avant qu'il sature la mémoire du PC). Sans inférence (`stats`, `query`), ces deux flags sont également ignorés avec un avertissement.
+- **Réglages persistants** : chaque drapeau de réglage (`--summarize`, `--max-summaries`, `--mode`, `--top`, `--min-sim`, `--no-reindex`, `--include-tests`, `--scope`, `--max-tool-turns`, `--max-rows`, `--max-cochange-files`, `-y`, …) a son équivalent dans `iacorrect.toml` (sections `[index]`, `[search]`, `[analyze]`, `[query]`) : configurez-les une fois, plus besoin de les répéter. Priorité : drapeau CLI > toml > défauts. Seuls les drapeaux opérationnels (`--full`, `--force-reembed`, `--json`) restent CLI-only. Détails : `docs/CONFIGURATION.md` § « Réglages persistants ».
 
 L'aide de chaque sous-commande est épurée : les options avancées
-(`--llm-url`, `--llm-model`, `--embedding-model`, `--embedding-url`,
+(`--inference-url`, `--profile`, `--llm-url`, `--llm-model`,
+`--embedding-model`, `--embedding-url`,
 `--max-ram-mb`, `--min-free-ram-mb`) sont masquées du `--help` par défaut
 mais restent pleinement fonctionnelles ; `--help-all` (par exemple
 `iacorrect index --help-all`) les affiche. Les options communes
@@ -78,9 +82,11 @@ Pour améliorer la recherche sémantique lorsque les tickets utilisent un vocabu
 
 > Lorsque `--workers > 1` avec `--summarize`, IaCorrect affiche un rappel pour vérifier qu'Ollama est configuré pour le parallélisme (`OLLAMA_NUM_PARALLEL`) et demande confirmation (utilisez `-y` / `--yes` en script/CI). Le rapport JSON indique `summaries_eligible_remaining` pour savoir s'il reste des fichiers éligibles après le cap `--max-summaries`.
 
+> **Réglage persistant** : `--summarize`, `--max-summaries` et `-y` ont leurs équivalents toml — `[index].summarize`, `[index].max_summaries`, `[index].assume_yes`. Une fois définis dans `iacorrect.toml`, une simple `iacorrect index` les applique sans répéter les drapeaux (la confirmation `-y` reste masquée tant que `[index].assume_yes = true`).
+
 Les résumés déjà stockés en base SQLite (`vec_summaries`) sont conservés tant que le fichier source ne change pas. L'indexation respecte automatiquement les règles `.gitignore` du dépôt (et `svn:ignore` pour SVN), ainsi que les exclusions par défaut possédées par language dans le code (et ignore `.iacorrect/`).
 
-Option avancée d'indexation : `--max-cochange-files <N>` limite le nombre de fichiers par commit pris en compte dans le graphe `co_changes`. Pour `analyze`, `--max-tool-turns <N>` borne le nombre d'appels d'outils LLM en Pass 2.
+Option avancée d'indexation : `--max-cochange-files <N>` limite le nombre de fichiers par commit pris en compte dans le graphe `co_changes` (toml : `[index].max_cochange_files`). Pour `analyze`, `--max-tool-turns <N>` borne le nombre d'appels d'outils LLM en Pass 2 (toml : `[analyze].max_tool_turns`).
 
 ### Compléter les messages de commit manquants (`--generate-commit-messages`)
 
@@ -93,6 +99,8 @@ Quelques dépôts (imports squashés, commits vides, historique mécanique) ont 
 # Lever le plafond (0 = tous) ou changer de modèle
 .venv/bin/iacorrect index --generate-commit-messages --max-commit-messages 0 --summary-model gemma4-26b
 ```
+
+> **Réglage persistant** : `[index].generate_commit_messages` et `[index].max_commit_messages` dans `iacorrect.toml` activent ce comportement sans drapeau à chaque indexation.
 
 Garanties anti-hallucination : aucun message n'est fabriqué si aucun fichier du commit n'a de matière indexée ; un hash déjà stocké n'est jamais regénéré (append-only) ; les messages générés sont marqués `commits.source = 'llm'` (vs `'vcs'` pour les messages humains) et restent distinguables dans `iacorrect stats`. Le benchmark leave-one-out, miné depuis git avec `exclude_commit`, n'est jamais contaminé par ces messages.
 
@@ -126,7 +134,7 @@ sont réutilisés, donc un run « index à jour » coûte quelques millisecondes
 spans retournés correspondent ainsi à l'état actuel du disque, même après une édition manuelle
 hors IaCorrect.
 
-- `--no-reindex` : saute la garde (recherche plus rapide sur un index connu à jour ; les
+- `--no-reindex` (toml : `[search].no_reindex`) : saute la garde (recherche plus rapide sur un index connu à jour ; les
   résultats peuvent alors être obsolètes).
 - Les hits dont le fichier a changé **après** l'indexation (course, ou `--no-reindex`) sont
   marqués `stale` : champ `"stale": true` en JSON, tag « ⚠ DÉSYNCHRONISÉ » en sortie texte.
@@ -163,15 +171,18 @@ sinon il replie sur CPU. Cible modifiable via `IACORRECT_EMBEDDING_AUTO_URL`
 (chaîne vide = détection désactivée). Vous pouvez aussi l'activer explicitement,
 dans l'ordre de priorité (le plus prioritaire en premier) :
 
-**Sidecar auto-lancé (P1-7, E2)** : si aucun serveur n'est joignable et qu'aucune
+**Sidecar auto-lancé (P1-7, E2, GPU-1)** : si aucun serveur n'est joignable et qu'aucune
 URL n'est configurée, `index`/`search`/`analyze` peuvent lancer eux-mêmes le
 serveur d'embeddings — runtime détecté dans l'ordre **docker → podman → natif**
 (`llama-server` du PATH ; conteneur `iacorrect-embed-gpu` avec l'image llama.cpp
-Vulkan déjà présente localement, ou natif ; modèle GGUF téléchargé
-automatiquement si absent). Le serveur détaché survit à la commande ;
+**choisie selon le GPU détecté** — CUDA pour NVIDIA, Vulkan pour AMD/Intel —
+déjà présente localement, ou natif ; modèle GGUF téléchargé automatiquement si
+absent). **Aucun GPU détecté → aucun conteneur** (repli CPU avec log explicite).
+Le serveur détaché survit à la commande ;
 `IACORRECT_GPU_SIDECAR=off` désactive ce lancement,
-`IACORRECT_GPU_SIDECAR_RUNTIME` force un runtime, `iacorrect doctor` ne le
-déclenche jamais. Détails : [docs/CONFIGURATION.md](CONFIGURATION.md).
+`IACORRECT_GPU_SIDECAR_RUNTIME` force un runtime, `IACORRECT_GPU_BACKEND` force
+le backend matériel, `iacorrect doctor` ne le déclenche jamais. Détails :
+[docs/CONFIGURATION.md](CONFIGURATION.md).
 
 ```bash
 iacorrect index --embedding-url http://localhost:8090/v1   # surcharge CLI
@@ -195,11 +206,11 @@ Le montage complet du serveur (conteneur, modèle, flags) est décrit dans
 
 ### Options utiles
 
-- `--top <N>` : nombre de résultats retournés (défaut : `10`).
-- `--min-sim <FLOAT>` (0..1) : filtre les résultats **sans preuve lexicale** (FTS) dont la similarité vectorielle maximale est inférieure au seuil (ex. : `--min-sim 0.45`). Utile pour les agents LLM afin d'éviter les faux positifs « voisins vectoriels » sur des requêtes hors périmètre. Les résultats avec preuve FTS sont conservés quel que soit leur score vectoriel.
-- `--include-tests` (alias `--all-roles`) : inclut dans les résultats les fichiers dont le rôle n'est pas `code` — tests, documentation (`.md`, `.txt`) et configuration (`.toml`, `.yaml`, `Makefile`, etc.), exclus de la recherche par défaut.
+- `--top <N>` : nombre de résultats retournés (défaut : `10`, toml : `[search].top`).
+- `--min-sim <FLOAT>` (0..1) : filtre les résultats **sans preuve lexicale** (FTS) dont la similarité vectorielle maximale est inférieure au seuil (ex. : `--min-sim 0.45`, toml : `[search].min_sim`). Utile pour les agents LLM afin d'éviter les faux positifs « voisins vectoriels » sur des requêtes hors périmètre. Les résultats avec preuve FTS sont conservés quel que soit leur score vectoriel.
+- `--include-tests` (alias `--all-roles`, toml : `[search].include_tests`) : inclut dans les résultats les fichiers dont le rôle n'est pas `code` — tests, documentation (`.md`, `.txt`) et configuration (`.toml`, `.yaml`, `Makefile`, etc.), exclus de la recherche par défaut.
 - Si aucun résultat n'est trouvé, IaCorrect affiche un message explicite : une astuce `--include-tests` si l'index contient des fichiers non `code`, un message dédié si `--min-sim` a tout filtré, ou un avertissement « index vide » si aucun fichier n'a été indexé (exclus par `exclude_dirs`/`exclude_patterns` ou extension non supportée).
-- `--explain` : affiche la signature du symbole correspondant sous chaque résultat.
+- `--explain` : affiche la signature du symbole correspondant sous chaque résultat. Drapeau de **debug** : masqué du help par défaut, révélé par `--help-all` (groupe « Debug ») — il reste pleinement fonctionnel.
 - `--json` : retourne les résultats complets au format JSON (`file_path`, `start_line`, `end_line`, `symbol_name`, `signature`, `score`, `vector_similarity`, `sources`, `stale`).
 - `--project <nom>` : cible un projet dans `iacorrect.toml`.
 - `--with-deps` : étend la recherche aux dépendances `depends_on` du projet ciblé.
@@ -282,8 +293,8 @@ projet (avec le même repli).
 ```
 
 Seules les requêtes `SELECT`/`WITH`/`PRAGMA`/`EXPLAIN` sont acceptées (connexion
-`mode=ro` : aucune écriture possible). `--max-rows` (défaut 100, `0` = illimité)
-borne l'affichage texte ; `--json` exporte `columns`/`rows`/`truncated`.
+`mode=ro` : aucune écriture possible). `--max-rows` (défaut 100, `0` = illimité,
+toml : `[query].max_rows`) borne l'affichage texte ; `--json` exporte `columns`/`rows`/`truncated`.
 
 ---
 
@@ -292,7 +303,7 @@ borne l'affichage texte ; `--json` exporte `columns`/`rows`/`truncated`.
 La commande `analyze` orchestre un pipeline en **2 passes** conçu pour limiter la consommation de contexte tout en fournissant des preuves exactes :
 
 1. **Pass 1 (Query Plan)** : le LLM reçoit une **Repo Map** multi-modules équilibrée et produit un plan JSON (requête lexicale, requête sémantique, symboles cibles).
-2. **Retrieval hybride + code frais** : IaCorrect exécute la recherche hybride (`--top`, défaut `12`), lit les fichiers frais sur le disque (avec protection contre le *path traversal*) et fournit les squelettes AST (sans accesseurs triviaux).
+2. **Retrieval hybride + code frais** : IaCorrect exécute la recherche hybride (`--top`, défaut `12`, toml : `[analyze].top`), lit les fichiers frais sur le disque (avec protection contre le *path traversal*) et fournit les squelettes AST (sans accesseurs triviaux).
 3. **Pass 2 (Outils bornés & diagnostic)** : le LLM peut appeler des outils bornés (`read_symbol`, `read_lines`, `find_implementations`, `find_references`) pour vérifier les implémentations et appels exacts avant de rédiger le diagnostic final.
 
 ### Exemples concrets en français
@@ -505,7 +516,7 @@ Compare le pipeline indexé (`iacorrect`) face à un agent sans index (style Ope
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 
-# Suite de tests unitaires et E2E (405 tests)
+# Suite de tests unitaires et E2E (408 tests)
 .venv/bin/python -m unittest discover -s tests -v
 ```
 

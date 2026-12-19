@@ -1,0 +1,632 @@
+"""Registre des commandes et handlers de dispatch (P2-5).
+
+Extrait de l'ancien ``_dispatch`` de ``iacorrect/cli.py`` : chaque branche
+``if args.command == ...`` devient un handler ``_handle_*`` enregistré dans
+``COMMANDS`` ; ``_dispatch`` reste le point d'entrée (patchable par les
+tests). Les symboles monkeypatchés sur le paquet (``make_embedder``,
+``analyze_issue``, ``_require_index``) sont résolus via ``iacorrect.cli``
+au moment de l'appel.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sqlite3
+import sys
+from collections.abc import Callable
+from pathlib import Path
+
+import iacorrect.cli as pkg
+from iacorrect.benchmark import run_benchmark
+from iacorrect.compare import run_comparison
+from iacorrect.completion import render_completion
+from iacorrect.config import Settings, WorkspaceConfig
+from iacorrect.db import connect
+from iacorrect.index_lock import IndexRunLock
+from iacorrect.indexer import get_stats, index_repository
+from iacorrect.memory_guard import MemoryGuard
+from iacorrect.protocols import EmbedderProtocol
+from iacorrect.retriever import HybridRetriever, annotate_staleness
+from iacorrect.workspace import WorkspaceRetriever
+
+from .config_cmd import _cmd_config_init, _cmd_config_show, _cmd_config_validate
+from .doctor_cmd import _cmd_doctor
+from .errors import CliError
+from .support import (
+    _LOW_RELEVANCE_SIM,
+    _apply_analyze_overrides,
+    _apply_cli_overrides,
+    _apply_profile,
+    _apply_search_overrides,
+    _assert_index_embedding_matches,
+    _confirm_summarize_parallel,
+    _embeddings_backend_status,
+    _ensure_default_toml,
+    _format_cell,
+    _is_low_relevance,
+    _maybe_hint_widen_roles,
+    _maybe_start_gpu_sidecar,
+    _open_readonly,
+    _refresh_index_before_search,
+    _resolve_settings,
+    _warn_db_env_ignored,
+    _warn_ignored_flags,
+    _warn_index_repo_mismatch,
+)
+
+
+def _handle_completion(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+    ws: WorkspaceConfig | None,
+) -> None:
+    """Handler de la sous-commande ``completion`` (ex-branche de ``_dispatch``)."""
+
+    print(render_completion(args.shell), end="")
+    return
+
+
+def _handle_config(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+    ws: WorkspaceConfig | None,
+) -> None:
+    """Handler de la sous-commande ``config`` (ex-branche de ``_dispatch``)."""
+
+    action = getattr(args, "action", "show")
+    if action == "init":
+        _cmd_config_init(args)
+    elif action == "validate":
+        _cmd_config_validate(args, ws)
+    else:
+        _cmd_config_show(args, ws)
+    return
+
+
+def _handle_index(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+    ws: WorkspaceConfig | None,
+) -> None:
+    """Handler de la sous-commande ``index`` (ex-branche de ``_dispatch``)."""
+
+    # --- --summarize / -y effectifs : les drapeaux CLI priment sur le toml
+    # ([index].summarize / [index].assume_yes), qui prime sur les défauts.
+    profile_name = getattr(args, "profile", None)
+    if args.all_projects and ws is not None and ws.projects:
+        ref_settings = ws.settings_for_project(next(iter(ws.projects)))
+        if profile_name:
+            # URL-3 : le profil nommé influence aussi la confirmation.
+            _apply_profile(ref_settings, ws, profile_name)
+    else:
+        ref_settings = _resolve_settings(
+            ws, args.project, args.repo, args.db, args.config,
+            profile=profile_name,
+        )
+    eff_summarize = args.summarize if args.summarize is not None else ref_settings.index_summarize
+    eff_yes = args.yes if args.yes is not None else ref_settings.index_assume_yes
+    if eff_summarize and not eff_yes:
+        target_model = args.summary_model or ref_settings.summary_llm_model
+        target_workers = (
+            args.workers if args.workers is not None else ref_settings.summary_workers
+        )
+        target_url = args.summary_url or ref_settings.summary_llm_base_url
+        if not _confirm_summarize_parallel(target_model, target_url, target_workers):
+            print("Opération annulée.", file=sys.stderr)
+            return
+
+    if args.all_projects:
+        if ws is None:
+            parser.error("--all requires --config or iacorrect.toml in current directory")
+        results = {}
+        embedders: dict[tuple[str, Path, str | None], EmbedderProtocol] = {}
+        profile_name = getattr(args, "profile", None)
+
+        def _all_project_settings(pname: str) -> Settings:
+            s = ws.settings_for_project(pname, respect_db_env=False)
+            if profile_name:
+                # URL-3 : profil nommé au-dessus du toml, sous les CLI.
+                _apply_profile(s, ws, profile_name)
+            return _apply_cli_overrides(s, args)
+
+        guard_settings = (
+            _all_project_settings(next(iter(ws.projects))) if ws.projects else Settings.from_toml()
+        )
+        _maybe_start_gpu_sidecar(guard_settings)
+        with (
+            IndexRunLock(repo_hint=f"multi-projet : {ws.root_dir}"),
+            MemoryGuard.from_settings(guard_settings, hard_kill=True) as guard,
+        ):
+            for pname in ws.projects:
+                s = _all_project_settings(pname)
+                print(
+                    f"[IaCorrect] Embeddings [{pname}] : {_embeddings_backend_status(s)}",
+                    file=sys.stderr,
+                )
+                key = (s.embedding_model, s.cache_dir, s.embedding_url)
+                shared_embedder = embedders.get(key)
+                if shared_embedder is None:
+                    shared_embedder = pkg.make_embedder(
+                        s.embedding_model, s.cache_dir, s.embedding_url
+                    )
+                    embedders[key] = shared_embedder
+                results[pname] = index_repository(
+                    s,
+                    full=args.full,
+                    force_reembed=args.force_reembed,
+                    summarize=s.index_summarize,
+                    max_summaries=s.index_max_summaries,
+                    generate_commit_messages=s.index_generate_commit_messages,
+                    max_generated_commit_messages=s.index_max_commit_messages,
+                    embedder=shared_embedder,
+                    memory_guard=guard,
+                )
+        print(json.dumps(results, indent=2, ensure_ascii=False))
+    else:
+        s = _apply_cli_overrides(
+            _resolve_settings(ws, args.project, args.repo, args.db, args.config, profile=getattr(args, "profile", None)), args
+        )
+        if ws is None:
+            _ensure_default_toml(s)
+        _maybe_start_gpu_sidecar(s)
+        print(f"[IaCorrect] Embeddings : {_embeddings_backend_status(s)}", file=sys.stderr)
+        with (
+            IndexRunLock(repo_hint=str(s.repo_dir)),
+            MemoryGuard.from_settings(s, hard_kill=True) as guard,
+        ):
+            res = index_repository(
+                s,
+                full=args.full,
+                force_reembed=args.force_reembed,
+                summarize=s.index_summarize,
+                max_summaries=s.index_max_summaries,
+                generate_commit_messages=s.index_generate_commit_messages,
+                max_generated_commit_messages=s.index_max_commit_messages,
+                memory_guard=guard,
+            )
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+
+
+def _handle_stats(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+    ws: WorkspaceConfig | None,
+) -> None:
+    """Handler de la sous-commande ``stats`` (ex-branche de ``_dispatch``)."""
+
+    _warn_ignored_flags("stats", args)
+    if args.all_projects:
+        if ws is None:
+            parser.error("--all requires --config or iacorrect.toml in current directory")
+        all_stats = {}
+        for pname in ws.projects:
+            s = ws.settings_for_project(pname)
+            conn = _open_readonly(s)
+            try:
+                all_stats[pname] = get_stats(conn)
+            finally:
+                conn.close()
+        print(json.dumps(all_stats, indent=2, ensure_ascii=False))
+    else:
+        s = _resolve_settings(ws, args.project, args.repo, args.db, args.config, profile=getattr(args, "profile", None))
+        _warn_index_repo_mismatch(s)
+        conn = _open_readonly(s)
+        try:
+            print(json.dumps(get_stats(conn), indent=2, ensure_ascii=False))
+        finally:
+            conn.close()
+
+
+def _handle_doctor(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+    ws: WorkspaceConfig | None,
+) -> None:
+    """Handler de la sous-commande ``doctor`` (ex-branche de ``_dispatch``)."""
+
+    _cmd_doctor(args, ws)
+
+
+def _handle_query(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+    ws: WorkspaceConfig | None,
+) -> None:
+    """Handler de la sous-commande ``query`` (ex-branche de ``_dispatch``)."""
+
+    _warn_ignored_flags("query", args)
+    s = _resolve_settings(ws, args.project, args.repo, args.db, args.config, profile=getattr(args, "profile", None))
+    # Réglage persistant [query].max_rows : le drapeau CLI --max-rows prime.
+    if getattr(args, "max_rows", None) is not None:
+        s.query_max_rows = args.max_rows
+    _warn_index_repo_mismatch(s)
+    sql = args.sql.strip()
+    if not sql:
+        raise CliError("--sql : requête SQL vide.")
+    first_word = sql.lstrip("(\t ").split(None, 1)[0].upper().rstrip(";")
+    if first_word not in {"SELECT", "WITH", "PRAGMA", "EXPLAIN"}:
+        raise CliError(
+            "Requête non autorisée : la console query est en lecture seule "
+            "(SELECT, WITH, PRAGMA, EXPLAIN uniquement)."
+        )
+    conn = _open_readonly(s)
+    try:
+        try:
+            cur = conn.execute(sql)
+        except sqlite3.Error as exc:
+            raise CliError(
+                f"Requête SQL en échec : {exc}\n  Vérifiez la syntaxe et les noms "
+                "de tables/colonnes (PRAGMA table_info(<table>) pour explorer le schéma)."
+            ) from exc
+        columns = [d[0] for d in cur.description] if cur.description else []
+        rows = cur.fetchall() if columns else []
+        truncated = bool(s.query_max_rows) and len(rows) > s.query_max_rows
+        if truncated:
+            rows = rows[: s.query_max_rows]
+        if args.json:
+            print(
+                json.dumps(
+                    {
+                        "columns": columns,
+                        "rows": [dict(zip(columns, row, strict=False)) for row in rows],
+                        "truncated": truncated,
+                    },
+                    indent=2,
+                    ensure_ascii=False,
+                    default=str,
+                )
+            )
+            return
+        if not columns:
+            print("(aucune colonne retournée)")
+            return
+        rendered = [[_format_cell(value) for value in row] for row in rows]
+        widths = [
+            max(len(columns[i]), *(len(row[i]) for row in rendered))
+            if rendered
+            else len(columns[i])
+            for i in range(len(columns))
+        ]
+        header = "  ".join(col.ljust(widths[i]) for i, col in enumerate(columns))
+        print(header)
+        print("  ".join("-" * w for w in widths))
+        for row in rendered:
+            print("  ".join(cell.ljust(widths[i]) for i, cell in enumerate(row)))
+        if truncated:
+            print(
+                f"… ({s.query_max_rows} lignes affichées sur un total supérieur ; "
+                "--max-rows 0 pour tout voir, --json pour un export complet)",
+                file=sys.stderr,
+            )
+    finally:
+        conn.close()
+
+
+def _handle_search(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+    ws: WorkspaceConfig | None,
+) -> None:
+    """Handler de la sous-commande ``search`` (ex-branche de ``_dispatch``)."""
+
+    s = _apply_search_overrides(
+        _apply_cli_overrides(
+            _resolve_settings(ws, args.project, args.repo, args.db, args.config, profile=getattr(args, "profile", None)), args
+        ),
+        args,
+    )
+    is_workspace_search = ws is not None and args.project and args.with_deps
+    scope_list = [
+        p for p in (s.search_scope or "").split(",") if p.strip()
+    ] or None
+    if not is_workspace_search:
+        # Check before loading the embedding model (~600 MB) to fail fast.
+        pkg._require_index(s)
+        _warn_index_repo_mismatch(s)
+    with MemoryGuard.from_settings(s, hard_kill=True) as guard:
+        _maybe_start_gpu_sidecar(s)
+        embedder = pkg.make_embedder(s.embedding_model, s.cache_dir, s.embedding_url)
+        # Freshness gate: re-index changed files before searching so returned
+        # line spans match the current on-disk state (skip on --no-reindex and
+        # for multi-project workspace search, which spans several DBs).
+        if not is_workspace_search and not s.search_no_reindex:
+            _refresh_index_before_search(s, embedder, guard)
+        if not is_workspace_search:
+            # After the freshness gate: a mismatch would have forced a rebuild
+            # already; this catches --no-reindex and stale indexes instead of
+            # silently returning cross-space results.
+            _assert_index_embedding_matches(s)
+        if is_workspace_search:
+            with WorkspaceRetriever(ws, args.project, embedder) as retriever:
+                hits = retriever.search_files(
+                    lexical_query=args.query,
+                    semantic_query=args.query,
+                    mode=s.search_mode,
+                    top_k=s.search_top,
+                    include_tests=s.search_include_tests,
+                    search_scope=scope_list,
+                )
+        else:
+            conn = _open_readonly(s)
+            try:
+                retriever_single = HybridRetriever(conn, embedder)
+                hits = retriever_single.search_files(
+                    lexical_query=args.query,
+                    semantic_query=args.query,
+                    mode=s.search_mode,
+                    top_k=s.search_top,
+                    include_tests=s.search_include_tests,
+                    search_scope=scope_list,
+                )
+                # Flag results whose file changed on disk since it was indexed.
+                annotate_staleness(conn, hits, s.repo_dir)
+            finally:
+                conn.close()
+
+    min_sim = s.search_min_sim
+    dropped = 0
+    if min_sim is not None:
+        kept = [h for h in hits if not _is_low_relevance(h, min_sim)]
+        dropped = len(hits) - len(kept)
+        if dropped:
+            print(
+                f"[IaCorrect] --min-sim {min_sim} : "
+                f"{dropped} résultat(s) à faible pertinence filtré(s).",
+                file=sys.stderr,
+            )
+        hits = kept
+    elif hits and all(_is_low_relevance(h, _LOW_RELEVANCE_SIM) for h in hits):
+        sims = [h.vector_similarity for h in hits if h.vector_similarity is not None]
+        sim_txt = f" (similarité max ≈ {max(sims):.2f})" if sims else ""
+        print(
+            f"[IaCorrect] ⚠ Aucun résultat fortement pertinent{sim_txt} : ces fichiers "
+            "ne correspondent ni lexicalement ni sémantiquement de façon fiable.\n"
+            "  Vérifiez la requête ; --min-sim 0.45 filtrera automatiquement ces faux positifs.",
+            file=sys.stderr,
+        )
+
+    if getattr(args, "json", False):
+        payload = [
+            {
+                "project": h.project,
+                "file_path": h.file_path,
+                "start_line": h.start_line if h.symbol_id is not None else None,
+                "end_line": h.end_line if h.symbol_id is not None else None,
+                "symbol_name": h.symbol_name,
+                "parent_name": h.parent_name,
+                "symbol_type": h.symbol_type,
+                "signature": h.signature,
+                "score": round(h.score, 6),
+                "vector_similarity": (
+                    round(h.vector_similarity, 4) if h.vector_similarity is not None else None
+                ),
+                "sources": h.sources,
+                "stale": h.stale,
+            }
+            for h in hits
+        ]
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    else:
+        if not hits:
+            indexed_count = 0
+            non_code_count = 0
+            if s.db_path.is_file():
+                c_chk = connect(s.db_path, read_only=True)
+                try:
+                    indexed_count = int(
+                        c_chk.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+                    )
+                    non_code_count = int(
+                        c_chk.execute(
+                            "SELECT COUNT(*) FROM files WHERE file_role != 'code'"
+                        ).fetchone()[0]
+                    )
+                finally:
+                    c_chk.close()
+            if indexed_count == 0:
+                print(
+                    "L'index est vide (0 fichier indexé) — vérifiez les exclusions ou extensions supportées."
+                )
+            elif dropped:
+                # Only suggest widening the role scope when it is not already enabled.
+                include_hint = (
+                    ", ou utilisez --include-tests" if not s.search_include_tests else ""
+                )
+                print(
+                    f"Aucun résultat au-dessus du seuil --min-sim {min_sim} — "
+                    f"abaissez le seuil, vérifiez la requête{include_hint}."
+                )
+            else:
+                print("Aucun résultat trouvé.")
+                # Only suggest --include-tests when the index actually contains non-code
+                # files; otherwise a code-only search already covers the whole corpus and
+                # the hint would be misleading noise.
+                if not s.search_include_tests and non_code_count > 0:
+                    print(
+                        "Astuce : relancez avec --include-tests (ou --all-roles) pour inclure "
+                        "les tests, la documentation et les fichiers de configuration."
+                    )
+        for i, h in enumerate(hits, start=1):
+            proj_tag = f"[{h.project}] " if h.project else ""
+            loc = (
+                f"{h.file_path}:{h.start_line}-{h.end_line}"
+                if h.symbol_id is not None
+                else h.file_path
+            )
+            sym_tag = f" ({h.symbol_name})" if h.symbol_name else ""
+            sim_tag = (
+                f", sim={h.vector_similarity:.2f}" if h.vector_similarity is not None else ""
+            )
+            stale_tag = (
+                "  ⚠ DÉSYNCHRONISÉ — fichier modifié depuis l'index, "
+                "relire le fichier avant de croire le span"
+                if h.stale
+                else ""
+            )
+            print(
+                f"{i:2d}. {proj_tag}{loc}{sym_tag}  "
+                f"(score={h.score:.4f}{sim_tag}, via={','.join(h.sources)}){stale_tag}"
+            )
+            if getattr(args, "explain", False) and h.signature:
+                print(f"      sig: {h.signature[:120]}")
+
+        stale_n = sum(1 for h in hits if h.stale)
+        if stale_n:
+            print(
+                f"[IaCorrect] ⚠ {stale_n}/{len(hits)} résultat(s) désynchronisé(s) : le fichier "
+                "a changé après indexation — relisez-le avant de vous fier au span. "
+                "`iacorrect index` resynchronise ; search le fait désormais "
+                "automatiquement (désactivable via --no-reindex).",
+                file=sys.stderr,
+            )
+
+        # Targeted hint: query mentions tests/docs/config but all hits are code.
+        if hits and not s.search_include_tests:
+            _maybe_hint_widen_roles(args.query, hits)
+
+
+def _handle_analyze(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+    ws: WorkspaceConfig | None,
+) -> None:
+    """Handler de la sous-commande ``analyze`` (ex-branche de ``_dispatch``)."""
+
+    s = _apply_analyze_overrides(
+        _apply_cli_overrides(
+            _resolve_settings(ws, args.project, args.repo, args.db, args.config, profile=getattr(args, "profile", None)), args
+        ),
+        args,
+    )
+    if not (ws is not None and args.project and args.with_deps):
+        pkg._require_index(s)
+        _warn_index_repo_mismatch(s)
+        _maybe_start_gpu_sidecar(s)
+        _assert_index_embedding_matches(s)
+    with MemoryGuard.from_settings(s, hard_kill=True) as guard:
+        if ws is not None and args.project and args.with_deps:
+            res = pkg.analyze_issue(
+                args.issue,
+                s,
+                top_k=s.analyze_top,
+                max_tool_turns=s.analyze_max_tool_turns,
+                workspace=ws,
+                project_name=args.project,
+                memory_guard=guard,
+            )
+        else:
+            res = pkg.analyze_issue(
+                args.issue,
+                s,
+                top_k=s.analyze_top,
+                max_tool_turns=s.analyze_max_tool_turns,
+                memory_guard=guard,
+            )
+    if args.json:
+        # P1 : export machine complet (zéro rupture : le rapport texte reste
+        # le défaut sans --json).
+        print(json.dumps(res, indent=2, ensure_ascii=False, default=str))
+        return
+    print("=== PASS 1 (LLM Query Plan) ===")
+    print(json.dumps(res["pass1"], indent=2, ensure_ascii=False))
+    print("\n=== CANDIDATES ===")
+    for c in res["candidates"]:
+        proj_tag = f"[{c['project']}] " if c.get("project") else ""
+        print(
+            f"- {proj_tag}{c['file_path']}:{c['start_line']}-{c['end_line']} "
+            f"[{c['symbol']}] ({','.join(c['sources'])})"
+        )
+    print("\n=== PASS 2 (Diagnosis) ===")
+    print(res["diagnosis"])
+
+
+def _handle_benchmark(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+    ws: WorkspaceConfig | None,
+) -> None:
+    """Handler de la sous-commande ``benchmark`` (ex-branche de ``_dispatch``)."""
+
+    settings = Settings()
+    res = run_benchmark(settings, limit=args.limit)
+    print(f"Evaluated on {res['cases_count']} real historical commits:\n")
+    header = (
+        f"{'Mode':<14} | {'Prec@5':>7} | {'Prec@10':>8} | {'Recall@5':>9} | {'Recall@10':>10} | "
+        f"{'Recall@20':>10} | {'Any@10':>7} | {'MRR':>6} | {'Avg ms':>7}"
+    )
+    print(header)
+    print("-" * len(header))
+    for mode, m in res["modes"].items():
+        print(
+            f"{mode:<14} | {m['precision_at_5']:>7.1%} | {m['precision_at_10']:>8.1%} | "
+            f"{m['recall_at_5']:>9.1%} | {m['recall_at_10']:>10.1%} | "
+            f"{m['recall_at_20']:>10.1%} | {m['any_hit_at_10']:>7.1%} | "
+            f"{m['mrr']:>6.3f} | {m['avg_ms']:>7.1f}"
+        )
+
+
+def _handle_compare(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+    ws: WorkspaceConfig | None,
+) -> None:
+    """Handler de la sous-commande ``compare`` (ex-branche de ``_dispatch``)."""
+
+    settings = Settings()
+    res = run_comparison(settings, max_turns=args.max_turns)
+    header = (
+        f"{'Ticket':<6} | {'Mode':<10} | {'Files':>5} | {'Facts':>5} | {'LLM':>3} | {'Tools':>5} | "
+        f"{'Prompt':>7} | {'Cached':>7} | {'PeakCtx':>7} | {'Total':>7} | {'Time(s)':>7}"
+    )
+    print("\n" + header)
+    print("-" * len(header))
+    for t in res["tickets"]:
+        for mode in ("indexed", "unindexed"):
+            d = t[mode]
+            m = d["metrics"]
+            tgt = f"{d['hits']}/{d['targets']}"
+            fct = f"{d['fact_hits']}/{d['fact_total']}"
+            print(
+                f"{t['id']:<6} | {mode:<10} | {tgt:>5} | {fct:>5} | {m['llm_calls']:>3d} | {m['tool_calls']:>5d} | "
+                f"{m['prompt_tokens']:>7d} | {m['cached_tokens']:>7d} | {m['peak_prompt_tokens']:>7d} | "
+                f"{m['total_tokens']:>7d} | {m['elapsed_s']:>7.1f}"
+            )
+    print("-" * len(header))
+    for mode in ("indexed", "unindexed"):
+        tot = res["totals"][mode]
+        tgt = f"{tot['hits']}/{tot['targets']}"
+        fct = f"{tot['fact_hits']}/{tot['fact_total']}"
+        print(
+            f"{'TOTAL':<6} | {mode:<10} | {tgt:>5} | {fct:>5} | {tot['llm_calls']:>3d} | {tot['tool_calls']:>5d} | "
+            f"{tot['prompt_tokens']:>7d} | {tot['cached_tokens']:>7d} | {tot['peak_prompt_tokens']:>7d} | "
+            f"{tot['total_tokens']:>7d} | {tot['elapsed_s']:>7.1f}"
+        )
+
+
+COMMANDS: dict[str, Callable] = {
+    "completion": _handle_completion,
+    "config": _handle_config,
+    "index": _handle_index,
+    "stats": _handle_stats,
+    "doctor": _handle_doctor,
+    "query": _handle_query,
+    "search": _handle_search,
+    "analyze": _handle_analyze,
+    "benchmark": _handle_benchmark,
+    "compare": _handle_compare,
+}
+
+
+def _dispatch(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+    ws: WorkspaceConfig | None,
+) -> None:
+    """Point d'entrée de dispatch — conservé patchable par les tests via
+    ``iacorrect.cli._dispatch`` ; délègue au registre ``COMMANDS``.
+    """
+    _warn_db_env_ignored(args)
+    handler = COMMANDS.get(args.command)
+    if handler is not None:
+        handler(parser, args, ws)

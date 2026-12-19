@@ -230,18 +230,61 @@ def probe_embedding_server(base_url: str, timeout: float = 2.0) -> bool:
     return resp.status_code == 200
 
 
+_embeddings_support_cache: dict[str, bool] = {}
+
+
+def probe_embeddings_endpoint(base_url: str, timeout: float = 3.0) -> bool:
+    """URL-2 : True si ``{base_url}/embeddings`` existe et accepte un POST.
+
+    Sonde de ``[embeddings] base_url = "same"`` (même serveur d'inférence
+    que le LLM) : POST minimal ``{"input": "ping"}`` — sans champ ``model``,
+    accepté par les serveurs qui l'ignorent (llama.cpp et compatibles) —
+    avec un timeout court. Ne lève jamais : toute erreur réseau ou HTTP vaut
+    « non supporté ». Le résultat est mémoïsé par URL (process-wide) pour ne
+    pas sonder à chaque résolution.
+    """
+    url = base_url.rstrip("/") + "/embeddings"
+    if url in _embeddings_support_cache:
+        return _embeddings_support_cache[url]
+    try:
+        resp = httpx.post(url, json={"input": "ping"}, timeout=timeout)
+        supported = resp.status_code == 200
+    except Exception:  # la sonde ne doit jamais casser le chargement de config
+        supported = False
+    _embeddings_support_cache[url] = supported
+    return supported
+
+
+def reset_embeddings_probe_cache() -> None:
+    """Vide la mémo des sondes /v1/embeddings (tests)."""
+    _embeddings_support_cache.clear()
+
+
+def auto_gpu_target_url() -> str | None:
+    """Cible de la détection GPU auto, ou None si explicitement désactivée.
+
+    Source de vérité unique (P3-8) partagée par :func:`detect_gpu_embedding_url`
+    (P1-4) et le sidecar GPU (:func:`iacorrect.gpu_sidecar.ensure_gpu_sidecar`,
+    P1-7) : ``IACORRECT_EMBEDDING_AUTO_URL`` surcharge la cible par défaut
+    (:data:`DEFAULT_GPU_EMBEDDING_URL`) ; une chaîne vide désactive
+    explicitement la détection — et le sidecar — sans repli.
+    """
+    override = os.getenv("IACORRECT_EMBEDDING_AUTO_URL")
+    target = DEFAULT_GPU_EMBEDDING_URL if override is None else override.strip()
+    return target or None
+
+
 def detect_gpu_embedding_url() -> str | None:
     """URL du serveur GPU auto-détecté, ou None (memoïsé par processus).
 
-    Cible : :data:`DEFAULT_GPU_EMBEDDING_URL`, surchargeable via
-    ``IACORRECT_EMBEDDING_AUTO_URL`` (chaîne vide = désactive la détection).
-    La détection n'est effectuée qu'une fois par processus : le coût du sonde
-    n'est pas répété à chaque appel.
+    Cible : :func:`auto_gpu_target_url` (``IACORRECT_EMBEDDING_AUTO_URL``
+    surcharge, chaîne vide = désactive la détection). La détection n'est
+    effectuée qu'une fois par processus : le coût de la sonde n'est pas
+    répété à chaque appel.
     """
     global _gpu_url_cache, _gpu_url_probed
     if not _gpu_url_probed:
-        override = os.getenv("IACORRECT_EMBEDDING_AUTO_URL")
-        target = DEFAULT_GPU_EMBEDDING_URL if override is None else override.strip()
+        target = auto_gpu_target_url()
         if target and probe_embedding_server(target):
             _gpu_url_cache = target
             logger.info(
