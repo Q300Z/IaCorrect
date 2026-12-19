@@ -148,8 +148,9 @@ def _exec_tool(
 
         cmd = ["git", "-C", str(repo_dir), "grep", "-n", "-I", "-i", "-E", "--", pattern, rel]
         res = subprocess.run(cmd, capture_output=True, text=True)
-        if res.returncode == 2:
-            # Fallback to fixed-string if regex syntax is invalid
+        if res.returncode not in (0, 1):
+            # git grep: 0 = match, 1 = no match; >= 2 = fatal error
+            # (invalid regex returns 128) -> retry as fixed string.
             cmd = ["git", "-C", str(repo_dir), "grep", "-n", "-I", "-i", "-F", "--", pattern, rel]
             res = subprocess.run(cmd, capture_output=True, text=True)
         lines = [line[:200] for line in res.stdout.splitlines() if line.strip()]

@@ -2,9 +2,9 @@
 
 > Fichier de suivi des améliorations validées mais non implémentées.
 > État vérifié dans le code le 2026-12-19. Lots A, B et E commités et signés
-> (`88db7cc`, `a3fad0d`, E = hash backfillé au prochain commit) ; historique
+> (`88db7cc`, `a3fad0d`, `1931464`) ; historique
 > P1→P3-8/GPU-1/URL/TOML commité (`dc434da`, `f084e6e`). Baseline
-> origin/main = `12b7434`.
+> origin/main = `a3fad0d` (lots poussés ; seul `1931464` est en attente).
 
 ## Programme en cours
 
@@ -12,9 +12,9 @@
 |---|---|---|
 | A | CI GitHub Actions + mypy (0 erreur / 52 fichiers) | ✅ commité `88db7cc` |
 | B | Découpage `indexer.py` (1 964 l., 50 defs) → sous-paquet `src/iacorrect/indexer/` sans rupture | ✅ commité `a3fad0d` |
-| C | Tests `agent_unindexed.py`, `memory_guard.py`, `fs_tools.py` | ⏳ à faire |
+| C | Tests `agent_unindexed.py` + `fs_tools.py` (47 tests) + correctif fallback `git grep -F` ; `memory_guard.py` déjà couvert (6 tests) | ✅ commité (hash backfillé au commit Lot D) |
 | D | `--json` benchmark/compare + `CHANGELOG.md` + `ARCHITECTURE.md` | ⏳ à faire — confirmé live : aucun `--json` aux parsers benchmark/compare (`cli/parsers.py` ≥ L312) ni dans leurs handlers (`cli/commands.py:544-604`) |
-| E | Défauts recherche/index + flags + `config init` complet (demande utilisateur 2026-12-19) | ✅ commité (hash backfillé au prochain commit) |
+| E | Défauts recherche/index + flags + `config init` complet (demande utilisateur 2026-12-19) | ✅ commité `1931464` |
 | F | Documentation externe : frontmatter, index de corpus, recherche multi-corpus (analyse utilisateur 2026-12-19) | ⏳ proposé — détails ci-dessous |
 
 **Ordre d'attaque : E ✅ → C → D → F** (C/D = hygiène déjà cadrées ; F = gros
@@ -163,8 +163,16 @@ recherche multi-corpus).
 
 ## Lots C et D (rappel, déjà cadrés)
 
-- **Lot C** : tests pour `agent_unindexed.py`, `memory_guard.py`,
-  `fs_tools.py` (modules sans couverture dédiée).
+- **Lot C — fait** : `tests/test_fs_tools.py` (safe_resolve : vides,
+  absolus, `..`, symlinks externes ; read_source_slice : bornes,
+  troncature, fichiers vides/manquants) + `tests/test_agent_unindexed.py`
+ (schéma TOOLS, `_exec_tool` list_dir/glob/grep/read_file incl. exclusions,
+ troncatures 80/50/40, fallback regex invalide, `explore_unindexed` avec
+ LLM scripté : tours, `files_read`, JSON invalide, exceptions, limite de
+ tours, métriques) — 47 tests, total 554. `memory_guard.py` : déjà couvert
+ par `tests/test_memory_guard.py` (6 tests), aucun gap. Correctif inclus :
+ fallback `git grep -F` sur `returncode not in (0, 1)` (128 = regex
+ invalide, pas 2).
 - **Lot D** : `--json` pour `benchmark`/`compare` (confirmé absent),
   `CHANGELOG.md`, `ARCHITECTURE.md`.
 
@@ -183,7 +191,7 @@ Tous ✅ (commités dans `dc434da` + `f084e6e`, puis `88db7cc` / `a3fad0d`) :
   `InferenceRouter`.
 - Lot A : mypy + CI ; Lot B : sous-paquet `indexer/` ; Lot E : recherche
   sans reindex par défaut + fingerprint + flags rôles + `config init`
-  complet (hash backfillé au prochain commit).
+  complet (`1931464`).
 
 ## Garde-fous (rappel permanents)
 

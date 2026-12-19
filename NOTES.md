@@ -8,13 +8,19 @@
 **Programme d'amélioration** (ROADMAP `docs/ROADMAP.md`). **Lot A (CI +
 type checking) FAIT** (commit signé `88db7cc`). **Lot B (découpage indexer)
 FAIT** (commit signé `a3fad0d`). **Lot E (recherche sans reindex + flags
-rôles + fingerprint + `config init` complet) FAIT — commit en cours de
-signature** ; hash à backfiller au commit Lot C. Gates verts : ruff OK,
-mypy **0 erreur/52 fichiers**, **507/507 tests OK (skipped=1)**,
-`check_integrations.sh` vert. **Commits non poussés** (origin/main =
-`12b7434`) — **push uniquement sur demande explicite**. Prochains lots :
-**C** = tests pour `agent_unindexed.py`, `memory_guard.py`, `fs_tools.py` ;
-puis **D** = `--json` pour benchmark/compare + `CHANGELOG.md` +
+rôles + fingerprint + `config init` complet) FAIT** (commit signé
+`1931464`, hash backfillé ici, à inclure dans le commit Lot C). **Lot C
+(tests + durcissement) FAIT** : `tests/test_fs_tools.py` +
+`tests/test_agent_unindexed.py` (**47 tests nouveaux**, total **554/554
+OK, skipped=1**) ; `memory_guard.py` déjà couvert (6 tests dédiés, aucun
+gap identifié) ; correctif `agent_unindexed.py` : fallback `git grep -F`
+déclenché par `returncode not in (0, 1)` (git grep sort **128**, pas 2,
+sur regex invalide — l'ancienne branche `== 2` était du code mort). Gates
+verts : ruff OK, mypy **0 erreur/52 fichiers**, `check_integrations.sh`
+vert. **2 commits non poussés** (`1931464` Lot E + commit Lot C à venir —
+origin/main = `a3fad0d`, les lots précédents ont été poussés entre les
+sessions) — **push uniquement sur demande explicite**. Prochain lot :
+**D** = `--json` pour benchmark/compare + `CHANGELOG.md` +
 `ARCHITECTURE.md` ; puis **F** = documentation externe.
 
 ## Décisions prises & contraintes
@@ -25,11 +31,13 @@ puis **D** = `--json` pour benchmark/compare + `CHANGELOG.md` +
   > 180 s → lancer en background (timeout ~420 s).
 - Hash backfillé dans ce fichier et inclus dans le **commit suivant** (pas de
   commit docs dédié). Backfills enregistrés : programme `dc434da` + `f084e6e`,
-  baseline origin/main `12b7434`, Lot A `88db7cc`, Lot B `a3fad0d` ; hash du
-  commit Lot E à backfiller au commit Lot C, hash du commit Lot C au Lot D.
-- **AUCUN commit tant que l'utilisateur ne le demande pas** (ordre du
-  2026-12-19) : P2-5 avancé sans commit, travail laissé dans l'arbre
-  (`M NOTES.md`, `D src/iacorrect/cli.py`, `?? src/iacorrect/cli/`).
+  Lot A `88db7cc`, Lot B `a3fad0d`, Lot E `1931464` ; hash du commit Lot C à
+  backfiller au commit Lot D. Baseline origin/main = `a3fad0d` (lots poussés
+  entre sessions ; ancien repère `12b7434`).
+- **« AUCUN commit tant que l'utilisateur ne le demande pas »** : ordre ponctuel
+  du 2026-12-19 pendant P2-5 (travail alors laissé dans l'arbre) — **supplanté**
+  depuis : workflow validé = commit signé GPG par lot (A, B, E commités ; P2-5 →
+  P3-8 inclus dans `dc434da`).
 - **Hermeticité absolue** : aucun conteneur en test ; `IACORRECT_GPU_SIDECAR=off`
   + `IACORRECT_EMBEDDING_AUTO_URL=""` ; helper `tests/hermeticity.py`.
   Les tests `test_force_reembed`/`test_freshness_gate` ne fixent pas
@@ -121,7 +129,7 @@ puis **D** = `--json` pour benchmark/compare + `CHANGELOG.md` +
   `app.py` ; `cli.py` supprimé ; indirection `pkg.` nécessaire dans
   make_embedder/analyze_issue/_require_index/_dispatch. Backup avant découpage :
   `/tmp/opencode/cli_split/cli.py.orig` (2 411 l.).
-- **Correctif volume de lectures (appliqué, non commité)** — cause racine des
+- **Correctif volume de lectures (commité `dc434da`)** — cause racine des
   24 M lectures (~360/symbole, 99 Go rchar mais `read_bytes` 299 Ko → 100 %
   page cache) : `db.connect()` n'était pas calibré → défaut SQLite 2 Mo face à
   un jeu de travail 300+ Mo ; chaque INSERT relisait les pages B-tree évacuées
@@ -174,7 +182,7 @@ puis **D** = `--json` pour benchmark/compare + `CHANGELOG.md` +
   `llama-server.exe` (PATHEXT) ; `start_new_session` ignoré sous Windows
   (vérifié CPython : `unused_start_new_session`) → processus attaché à la
   console (risque CTRL_CLOSE_EVENT mineur, relancé idempotentement sinon).
-- **GPU-1 (fait, non commité)** : nouveau `src/iacorrect/hardware.py`
+- **GPU-1 (fait, commité `dc434da`)** : nouveau `src/iacorrect/hardware.py`
   (`HardwareInfo` gelé, `detect_hardware()` mémoïsé + `reset_hardware_cache()`,
   force `IACORRECT_GPU_BACKEND` = cuda|vulkan|none/cpu, sondes nvidia-smi →
   sysfs `/sys/class/drm/card*/device/vendor` (0x1002 AMD / 0x8086 Intel →
@@ -194,13 +202,13 @@ puis **D** = `--json` pour benchmark/compare + `CHANGELOG.md` +
 - Rappels : `build_parser(*, full_help=False)`, `_apply_cli_overrides` (P1-6),
   `tests/hermeticity.py`, `integ/tool-spec.json` verrouillé par
   `tests/test_tool_spec.py`.
-- **Lot URL-1/2/3 (fait, non commité)** : `--inference-url` (+ alias dépréciés
+- **Lot URL-1/2/3 (fait, commité `dc434da`)** : `--inference-url` (+ alias dépréciés
   `--llm-url`/`--summary-url` avec warning), `[embeddings] base_url = "same"`
   (sonde `/v1/embeddings` mémoïsée par URL, `reset_embeddings_probe_cache()`),
   `[profiles.<nom>]` + `--profile` (priorité CLI > profil > toml > env >
   défaut ; profil inconnu → CliError). `tests/test_inference_urls.py` (20).
   Docs : CONFIGURATION.md « Profils d'inférence », USAGE.md.
-- **Lot « TOML tuning » (fait, non commité)** : tous les réglages persistants
+- **Lot « TOML tuning » (fait, commité `dc434da`)** : tous les réglages persistants
   des sous-commandes configurables dans `iacorrect.toml`, priorité
   CLI > toml > défaut.
   - `config.py` : helpers `_toml_bool/_toml_int/_toml_float` (ValueError
@@ -229,7 +237,7 @@ puis **D** = `--json` pour benchmark/compare + `CHANGELOG.md` +
     CLI-only : `--full`, `--force-reembed`, `--json`.
   - Docs : `iacorrect.example.toml`, CONFIGURATION.md § « Réglages
     persistants », USAGE.md (mentions toml par drapeau).
-- **P2-7 groupe « Debug » (fait, non commité)** : `parsers.py` — groupe
+- **P2-7 groupe « Debug » (fait, commité `dc434da`)** : `parsers.py` — groupe
   `grp_debug = p_search.add_argument_group("Debug")` contenant `--explain`
   (help `_debug_help()` = SUPPRESS hors `full_help`, même mécanisme que les
   options avancées d'`options.py` : SUPPRESS retire l'option de la ligne
@@ -241,7 +249,7 @@ puis **D** = `--json` pour benchmark/compare + `CHANGELOG.md` +
   + assertion Debug dans `test_help_all_on_command_with_required_positional`.
   Docs : USAGE.md (§ Options utiles). Suite **472/472** (skipped=1).
 
-- **P3-8 `InferenceRouter` (fait, non commité)** :
+- **P3-8 `InferenceRouter` (fait, commité `dc434da`)** :
   - NOUVEAU `src/iacorrect/inference.py` : `PROFILE_KEYS` (frozenset, mapping
     canonique `[profiles.*]`), `apply_profile_values(settings, prof)` (pur,
     sans CliError), `InferenceRoute` (dataclass figée role/url/model/device/
@@ -275,7 +283,7 @@ puis **D** = `--json` pour benchmark/compare + `CHANGELOG.md` +
   - Docs : ROADMAP.md (table + §6 + ordre d'attaque), CONFIGURATION.md (note
     P3-8 dans « Serveur d'embeddings GPU »).
 
-- **Lot E (fait, commit en cours)** : recherche par défaut **code seul** et
+- **Lot E (fait, commit signé `1931464`)** : recherche par défaut **code seul** et
   **sans reindex** ; flags rôles ; fingerprint E2 ; `config init` complet.
   - `retriever.py` : `resolve_allowed_roles(include_tests, include_docs,
     roles)` publique — défaut `("code",)`, rôle `config` plus jamais inclus,
@@ -332,13 +340,16 @@ puis **D** = `--json` pour benchmark/compare + `CHANGELOG.md` +
    toml `[search].include_tests`/`include_docs` défaut `false` ; l'INDEXATION
    inclut tests+docs par défaut (inchangé) ; `config init` → toml COMPLET
    commenté ([memory] incluse, [docs] commentée — lot F). Détail dans
-   « Fichiers modifiés / clés » ci-dessus ; hash à backfiller au commit Lot C.
+   « Fichiers modifiés / clés » ci-dessus ; commit signé `1931464`.
 4. **Lot F (proposé)** : documentation externe — F1 frontmatter → métadonnées
    DB ; F2 `[docs]` corpus en lecture seule, base propre par corpus ; F3
    recherche multi-corpus fusion RRF + provenance ; F4 chunks + réutilisation
    embeddings par hash ; F5 différé (liens, manifest, etag).
-5. **Lot C** : tests pour `agent_unindexed.py`, `memory_guard.py`,
-   `fs_tools.py`.
+5. **Lot C — FAIT** : `tests/test_fs_tools.py` + `tests/test_agent_unindexed.py`
+   (47 tests ; `_exec_tool` + `explore_unindexed` avec LLM scripté) ;
+   `memory_guard.py` déjà couvert (6 tests dédiés, aucun gap) ; correctif
+   fallback `git grep -F` (`returncode not in (0, 1)`, sort 128 sur regex
+   invalide). Commit Lot C : hash à backfiller au commit Lot D.
 6. **Lot D** : `--json` pour benchmark/compare (`cli/parsers.py` p_bench
    ~L312, p_cmp ~L323 — confirmé absence), `CHANGELOG.md`, `ARCHITECTURE.md`.
 7. Au prochain run d'indexation réel : vérifier que le volume de lectures
@@ -346,6 +357,7 @@ puis **D** = `--json` pour benchmark/compare + `CHANGELOG.md` +
    `/proc/<pid>/io` pendant le run). La migration v7 est déjà appliquée.
 
 **ROADMAP réécrite (2026-12-19)** : `docs/ROADMAP.md` ne dit plus « rien n'est
-commité » ; tableau des lots A–F (A/B/E ✅, C/D/F ⏳), détails E1-E6/F1-F5
-sourcés fichier:ligne, ordre d'attaque C → D → F, historique P1→P3-8
-compressé, garde-fous conservés. À committer avec le lot E (pattern backfill).
+commité » ; tableau des lots A–F (A/B/C/E ✅, D/F ⏳), détails E1-E6/F1-F5
+sourcés fichier:ligne, ordre d'attaque D → F, historique P1→P3-8
+compressé, garde-fous conservés. Réécriture initiale committed dans `1931464`
+(lot E) ; mise à jour Lot C incluse dans le commit Lot C.
