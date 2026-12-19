@@ -5,27 +5,17 @@
 
 ## Objectif en cours
 
-Programme P0→D-11 + E1→E5 + Lot P1 terminés. Lots **P2-5, correctif DB,
-GPU-1, URL-1/2/3, « TOML tuning », P2-7 (groupe Debug) et P3-8
-(`InferenceRouter`) COMMITTÉS** le 2026-12-19 dans `dc434da` — un commit
-global signé (le découpage par lot n'était plus faisable : le paquet `cli/`
-créé par P2-5 est cumulatif et les docs enchevêtrent les lots) ; backfill
-du hash par le commit suivant (précédent `52b9503`). HEAD signé `dc434da`,
-**20 commits non poussés backfill inclus — push sur demande explicite**.
-**Suivi des améliorations restantes** : `docs/ROADMAP.md` — **plus aucun
-item restant**. GPU-1 **fait** ; lot URL
-**fait** (`--inference-url`, `embeddings = "same"`,
-`[profiles.<nom>]`+`--profile`, doctor « Profil d'inférence », bug
-`doctor_cmd.py` L46 corrigé : passe `profile=` à `_resolve_settings`) ; **TOML
-tuning fait** (tous les réglages persistants configurables dans
-`iacorrect.toml`, voir ci-dessous) ; **P2-7 fait** (groupe « Debug » de
-`search`, `--explain` masqué par défaut / révélé par `--help-all`) ; **P3-8
-fait** (façade `src/iacorrect/inference.py` : `InferenceRoute`,
-`InferenceRouter`, `apply_profile_values` ; doctor / `config show` / index
-consomment le routeur, libellés inchangés ; cible auto GPU unifiée via
-`embeddings.auto_gpu_target_url`). Suite complète **492/492 OK
-(skipped=1)**, ruff OK, `check_integrations.sh` vert. Migration
-v7 **appliquée au vrai `docs.db`** et vérifiée (voir ci-dessous).
+**Programme d'amélioration en 4 lots** (ROADMAP clos, « plus aucun item
+restant »). **Lot A (CI + type checking) FAIT** (commit signé `88db7cc`).
+**Lot B (découpage indexer) FAIT** (commit signé, hash backfillé au commit
+Lot C) : `src/iacorrect/indexer.py` (1 964 l., 50 définitions) → sous-paquet
+`src/iacorrect/indexer/` (errors/scan/rebuild/llm_phases/pipeline + façade)
+**sans rupture**. Gates : ruff OK, mypy **0 erreur/52 fichiers**, **492/492
+tests OK (skipped=1)**, `check_integrations.sh` vert. **4 commits non
+poussés** (origin/main = `12b7434`) — **push uniquement sur demande
+explicite**. Prochain lot : **C** = tests pour `agent_unindexed.py`,
+`memory_guard.py`, `fs_tools.py` ; puis **D** = `--json` pour
+benchmark/compare + `CHANGELOG.md` + `ARCHITECTURE.md`.
 
 ## Décisions prises & contraintes
 
@@ -34,8 +24,9 @@ v7 **appliquée au vrai `docs.db`** et vérifiée (voir ci-dessous).
   dans le même commit ; **push uniquement sur demande** ; commit signé souvent
   > 180 s → lancer en background (timeout ~420 s).
 - Hash backfillé dans ce fichier et inclus dans le **commit suivant** (pas de
-  commit docs dédié). Backfill `d51a0c1` fait (commit P1 `12b7434`) ; backfill
-  `12b7434` en attente du prochain commit.
+  commit docs dédié). Backfills enregistrés : programme `dc434da` + `f084e6e`,
+  baseline origin/main `12b7434`, Lot A `88db7cc` ; hash du commit Lot B à
+  backfiller au commit Lot C.
 - **AUCUN commit tant que l'utilisateur ne le demande pas** (ordre du
   2026-12-19) : P2-5 avancé sans commit, travail laissé dans l'arbre
   (`M NOTES.md`, `D src/iacorrect/cli.py`, `?? src/iacorrect/cli/`).
@@ -46,7 +37,10 @@ v7 **appliquée au vrai `docs.db`** et vérifiée (voir ci-dessous).
   machine ; valider avec `IACORRECT_INDEX_LOCK=/tmp/...` isolé.
 - Anti-hallucination : vérifier par grep/live avant d'affirmer ; chiffres
   README/docs resynchronisés après re-run réel.
-- Lint projet = `.venv/bin/ruff check src tests` uniquement.
+- Lint projet = `.venv/bin/ruff check src tests` uniquement ; type checking =
+  `.venv/bin/mypy src/iacorrect` (mypy 2.5, dev dependency). Ruff B009 interdit
+  `getattr` à attribut constant → préférer `# type: ignore[...]` ciblé ;
+  `Node.text` tree-sitter est typé `bytes | None` → garde `or b""`.
 - Avant chaque commit : `./scripts/check_integrations.sh` ; resync
   `scripts/setup_integrations.sh --opencode-only` après édition du plugin.
 - Un seul sous-agent à la fois (GPU local) ; ne jamais supprimer/synchroniser
@@ -54,6 +48,72 @@ v7 **appliquée au vrai `docs.db`** et vérifiée (voir ci-dessous).
   GoodFood ; ne pas tuer PID 480701 sans accord utilisateur.
 
 ## Fichiers modifiés / clés
+
+- **Lot A (fait, commit `88db7cc`)** :
+  - `pyproject.toml` : `dev = ["ruff>=0.9.0", "mypy>=1.14.0"]` +
+    `[tool.mypy]` pragmatique (`python_version = "3.12"`,
+    `files = ["src/iacorrect"]`, `ignore_missing_imports`,
+    `warn_redundant_casts`, `no_implicit_optional`, `strict_equality`).
+  - 39 correctifs de types (14 fichiers) : 17 annotations
+    `extensions: tuple[str, ...]` (15 extracteurs — mypy inférait
+    `(".java",)` comme `tuple[str]` longueur fixe vs membre protocole
+    `tuple[str, ...]`) ; gardes `(node.text or b"")` (text/sql/js/html/vue) ;
+    `_type_parameter_names` → `frozenset[str]` (go/csharp, aucun mutateur du
+    résultat) ; `pipeline_args: dict[str, Any]` + import `Any` (indexer, fixe
+    les 7 erreurs `**pipeline_args`) ; narrowing `raw_X = mem_sec.get("X")`
+    (config ×4) ; `getattr(exc, "response", None)` (llm) ; `__exit__ -> None`
+    sans `return False` (index_lock, aucun test n'en dépend) ;
+    `type: ignore[attr-defined]` sur `ctypes.windll.kernel32` (index_lock) ;
+    `shown(emb_route.identity)` + garde `toml_path is not None` (config_cmd) ;
+    `ws is not None` (commands) ; `type: ignore[union-attr]` sur
+    `stream.reconfigure` (support, B009 interdisait le getattr).
+  - NOUVEAU `.github/workflows/ci.yml` (push main + PR) : checkout,
+    setup-uv (python 3.12), `uv sync`, ruff, `unittest discover -s tests`,
+    mypy. Aucun workflow n'existait avant (les runs verts GitHub étaient les
+    « Graph Update: uv » automatiques, sans lint/test/type).
+  - `scripts/check_integrations.sh` : step 2/7 « Qualité Python »
+    (ruff + mypy via `.venv/bin`, SKIP si `.venv` absent), steps renumérotés
+    1/7→7/7.
+  - `.gitignore` : `.mypy_cache/`.
+
+- **Lot B (fait)** : découpage de `src/iacorrect/indexer.py` (1 964 l.,
+  50 définitions top-level) en sous-paquet `src/iacorrect/indexer/` —
+  **zéro rupture** (façade + ré-exports ; tous les imports src/tests
+  inchangés, vérifiés par grep) :
+  - `errors.py` : `EmbeddingModelMismatchError` (levée en 2 clusters :
+    rebuild + pipeline).
+  - `scan.py` (feuille du graphe) : `_is_git_ignored`, ignores SVN
+    (`_SVN_IGNORE_CACHE` partagé tel objet, `_parse_svn_propget_recursive`,
+    `_load_svn_ignores`, `_is_svn_ignored`), `_ensure_iacorrect_gitignored`,
+    `_is_minified_js`, `_dir_excluded`, `_matches_exclude_pattern`,
+    `_is_supported_file`, `_walk_repo`.
+  - `rebuild.py` : primitives du swap atomique (`_index_meta_snapshot`,
+    `_preflight_full_rebuild`, `_sqlite_sidecars`, `_rebuild_tmp_path`,
+    `_cleanup_stale_rebuilds`, `_discard_rebuild`, `_quiesce_wal`,
+    `_swap_rebuilt_db`) ; seul import interne `.errors` → pas de cycle.
+  - `llm_phases.py` : phases LLM (`_sanitize_commit_message`,
+    `_commit_message_material`, `_generate_missing_commit_messages`,
+    `_sync_commit_messages`, `_select_unsummarized_rows`, `_summarize_group`,
+    `_generate_class_summaries`, `_flush_summaries`, `_build_symbol_embed_text`,
+    `_build_summary_embed_text` + constantes prompts/regex).
+  - `pipeline.py` : orchestration (`index_repository`, `_index_with_atomic_swap`,
+    `_run_index_pipeline`, `_open_index_db`, `_compute_change_set`,
+    `_purge_deleted_and_stale`, `_BatchStats`, `_index_candidate_batches`,
+    `_finalize_index`, `get_stats`, `_delete_file_data`, `_apply_co_changes`).
+  - `__init__.py` : façade — ré-exports de TOUS les noms consommés (src +
+    tests) + `__all__` ; `import subprocess` conserve l'ancre
+    `mock.patch.object(indexer.subprocess, …)`. Les 6 sites patchés par les
+    tests passent par un helper `_ix()` (`from iacorrect import indexer`)
+    pour que les patches de la façade soient visibles, quel que soit l'ordre
+    d'import : `make_embedder` + `_index_candidate_batches` (pipeline),
+    `LLMClient` (llm_phases ×2 — l'annotation `own_llm: LLMClient | None`
+    garde l'import direct), `_load_svn_ignores` (scan ×2).
+  - Loggers par sous-module (`logging.getLogger(__name__)`) ; aucun test
+    n'asserte sur les noms de logger.
+  - Méthode : script mécanique `/tmp/opencode/split_indexer.py` — extraction
+    verbatim par définition, imports calculés par présence de nom via
+    `tokenize` (docstrings/strings/commentaires strippés → pas d'arêtes
+    fantômes type rebuild→pipeline), `ruff --fix` pour le tri final.
 
 - P2-5 : paquet `src/iacorrect/cli/` = `__init__.py` (façade 86 noms),
   `errors.py`, `support.py`, `options.py`, `parsers.py`, `config_cmd.py`,
@@ -217,18 +277,15 @@ v7 **appliquée au vrai `docs.db`** et vérifiée (voir ci-dessous).
 
 ## Prochaines étapes
 
-1. ✅ Fait (2026-12-19) : GPU-1, lot URL-1/2/3, lot « TOML tuning », P2-7 et
-   **P3-8 (`InferenceRouter`)** implémentés + tests + docs ; suite
-   **492/492** (skipped=1), ruff OK, `check_integrations.sh` vert.
-2. ✅ Fait (2026-12-19) : **P3-8** — façade `src/iacorrect/inference.py`
-   (`InferenceRoute`, `InferenceRouter`, `apply_profile_values`) ; doctor /
-   `config show` / index consomment le routeur (libellés inchangés, zéro
-   rupture) ; duplication cible auto unifiée (`embeddings.auto_gpu_target_url`,
-   sidecar délégué) ; `tests/test_inference_router.py` (+20). ROADMAP :
-   plus aucun item restant.
-3. ✅ Fait (2026-12-19) : ordre levé → commit global signé `dc434da`
-   (34 fichiers, +5 885/−2 521, les 7 lots P2-5 → P3-8) ; backfill du
-   hash dans NOTES.md par le commit suivant. Push sur demande explicite.
-4. Au prochain run d'indexation réel : vérifier que le volume de lectures
+1. ✅ Fait (2026-12-19) : **Lot A** — mypy + CI GitHub Actions
+   (commit signé `88db7cc`) ; 0 erreur mypy, 492 tests OK, gates verts.
+2. ✅ Fait (2026-12-19) : **Lot B** — découpage `indexer.py` → sous-paquet
+   `src/iacorrect/indexer/` sans rupture ; commit signé (hash à backfiller
+   ici au lot C).
+3. **Lot C** : tests pour `agent_unindexed.py`, `memory_guard.py`,
+   `fs_tools.py`.
+4. **Lot D** : `--json` pour benchmark/compare (`cli/parsers.py` p_bench
+   ~L311, p_cmp ~L322), `CHANGELOG.md`, `ARCHITECTURE.md`.
+5. Au prochain run d'indexation réel : vérifier que le volume de lectures
    chute (attendu : ~2 lectures/symbole au lieu de ~360 — mesurer via
    `/proc/<pid>/io` pendant le run). La migration v7 est déjà appliquée.
