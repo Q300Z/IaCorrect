@@ -10,7 +10,7 @@ le hash du commit correspondant.
 
 ## [Non publié]
 
-### Lot H1 — Contextualisation structurelle des textes embedés (`À BACKFILLER`)
+### Lot H1 — Contextualisation structurelle des textes embedés (`102cc8e`)
 
 **Ajouté**
 

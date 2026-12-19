@@ -18,12 +18,12 @@ correctif fallback `git grep -F` `returncode not in (0, 1)` — git grep sort
 `tests/test_cli_json_exports.py` (5 tests), `CHANGELOG.md` +
 `ARCHITECTURE.md` créés. Gates verts : ruff OK, mypy **0 erreur/52
 fichiers**, **559/559 tests OK (skipped=1)**, `check_integrations.sh` vert.
-**12 commits non poussés** (`1931464`, `54be725`, `6a67670`, `73e7dcc` backfill
+**13 commits non poussés** (`1931464`, `54be725`, `6a67670`, `73e7dcc` backfill
 D, `8cd7920` Lot F, `4d311b6` backfill F, `810d78b` Lot G, `3c4bb31` backfill
 G, `db3d035` docs critique algorithmes, `ae8c5e5` Lot H planifié, `0d9db60`
-Lot H0, `1bd47e8` backfill H0 — origin/main = `a3fad0d`) — **push uniquement
-sur demande explicite**. Hash du commit Lot G backfillé dans ce fichier
-(commit docs autonome, précédé par `810d78b`).
+Lot H0, `1bd47e8` backfill H0, `102cc8e` Lot H1 — origin/main = `a3fad0d`) —
+**push uniquement sur demande explicite**. Hash du commit Lot G backfillé dans
+ce fichier (commit docs autonome, précédé par `810d78b`).
 
 **Lot H0 (benchmark en gate de non-régression) FAIT** : voir entrée 11 sous
 « Prochaines étapes » (harness + `--queries` + fixture déterministe +
@@ -42,7 +42,7 @@ cache de vecteurs symboles, préserve `preserved_meta` (résumés + vecteurs
 résultat JSON : `embed_context_reembedded`. `OUTPUT_VERSIONS`/FTS intouchés,
 `rebuild.py` inchangé. `tests/test_embed_context.py` (9) — 666/666 tests.
 Benchmark H0 avant/après : dans les plages baseline, gate vert. Commit signé
-`À BACKFILLER` (hash backfillé ici au commit docs suivant).
+`102cc8e` (hash backfillé ici).
 
 **Lot F (documentation externe) — F1/F2/F3/F4 FAITS, commit signé `8cd7920`** :
 - **F1 frontmatter** : `src/iacorrect/frontmatter.py` (parseur YAML minimal,
