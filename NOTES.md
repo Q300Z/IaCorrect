@@ -5,11 +5,15 @@
 
 ## Objectif en cours
 
-Programme P0→D-11 + E1→E5 + Lot P1 terminés (HEAD signé `12b7434`, 18 commits
-non poussés). Lots **P2-5, correctif DB, GPU-1, URL-1/2/3, « TOML tuning »,
-P2-7 (groupe Debug) et P3-8 (`InferenceRouter`) assemblés, vérifiés verts, non
-commités** (ordre utilisateur). **Suivi des améliorations restantes** :
-`docs/ROADMAP.md` — **plus aucun item restant**. GPU-1 **fait** ; lot URL
+Programme P0→D-11 + E1→E5 + Lot P1 terminés. Lots **P2-5, correctif DB,
+GPU-1, URL-1/2/3, « TOML tuning », P2-7 (groupe Debug) et P3-8
+(`InferenceRouter`) COMMITTÉS** le 2026-12-19 dans `dc434da` — un commit
+global signé (le découpage par lot n'était plus faisable : le paquet `cli/`
+créé par P2-5 est cumulatif et les docs enchevêtrent les lots) ; backfill
+du hash par le commit suivant (précédent `52b9503`). HEAD signé `dc434da`,
+**20 commits non poussés backfill inclus — push sur demande explicite**.
+**Suivi des améliorations restantes** : `docs/ROADMAP.md` — **plus aucun
+item restant**. GPU-1 **fait** ; lot URL
 **fait** (`--inference-url`, `embeddings = "same"`,
 `[profiles.<nom>]`+`--profile`, doctor « Profil d'inférence », bug
 `doctor_cmd.py` L46 corrigé : passe `profile=` à `_resolve_settings`) ; **TOML
@@ -222,9 +226,9 @@ v7 **appliquée au vrai `docs.db`** et vérifiée (voir ci-dessous).
    rupture) ; duplication cible auto unifiée (`embeddings.auto_gpu_target_url`,
    sidecar délégué) ; `tests/test_inference_router.py` (+20). ROADMAP :
    plus aucun item restant.
-3. Committer (signé, docs+tests inclus) uniquement quand l'ordre est levé :
-   un commit par lot ; backfill `12b7434` dans le commit suivant. Push sur
-   demande explicite.
+3. ✅ Fait (2026-12-19) : ordre levé → commit global signé `dc434da`
+   (34 fichiers, +5 885/−2 521, les 7 lots P2-5 → P3-8) ; backfill du
+   hash dans NOTES.md par le commit suivant. Push sur demande explicite.
 4. Au prochain run d'indexation réel : vérifier que le volume de lectures
    chute (attendu : ~2 lectures/symbole au lieu de ~360 — mesurer via
    `/proc/<pid>/io` pendant le run). La migration v7 est déjà appliquée.
