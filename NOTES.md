@@ -153,7 +153,7 @@ item**). Avancement :
      legacy + warning, précédence du préfixé, warning unique, chaîne
      summary→llm, toml > env, chemin `from_toml`.
   Rétrocompatibilité assurée : anciens noms toujours acceptés (warning).
-- **E4 ✅** (commit en cours) — commande `config` complétée en 3 actions
+- **E4 ✅** `b30bf5e` — commande `config` complétée en 3 actions
   (`show|init|validate`) + enrichissements `show` :
   1. `config init` : génère un `iacorrect.toml` modèle (sections commentées
      `[llm]`/`[embeddings]`/`[storage]` + `[projects.NOM]` path=".") ; nom de
@@ -176,11 +176,29 @@ item**). Avancement :
   5. `tests/test_config_actions.py` (21 tests) + `docs/CONFIGURATION.md`
      (sections init/validate + env show). Pas de resync plugin nécessaire :
      `config` absent de `tool-spec.json` (6 outils plugin uniquement).
-- **Prochain** : E3 (feedback E2E OpenCode), puis E2 (sidecar
-  docker→podman→natif), E5 (simplification CLI). Programme d'évolutions
-  validé par l'utilisateur le 2026-12-19.
+- **E3 ✅** (commit en cours) — `scripts/e2e_opencode.sh` renforcé : analyse
+  du flux JSONL en **gates + rapport d'utilisation E3** (`e2e_report.json`,
+  écrit même en cas d'échec pour diagnostic) :
+  1. gates inchangés (exit 1) : `iacorrect_search` appelé (direct ou Code
+     Mode) ; `payments.py` présent dans sorties/réponse finale ;
+  2. rapport : comptage/appels d'outils, requêtes extraites des inputs (forme
+     args nommés **et** objet JSON/JS avec clés quotées ou non — validé sur
+     session réelle : `tools.iacorrect_search({query: "…", repo: "…"})`),
+     `repo` passé explicitement, résultat attendu, citation fichier/symbole
+     dans la réponse finale, étapes/retries/appels en erreur, verdict
+     PASS/FAIL + lignes de feedback lisibles (dont alerte si > 8 appels
+     d'outils pour une tâche simple) ;
+  3. validation réelle effectuée : session `local/qwen4-35b` PASS — 4 appels
+     search via Code Mode, repo explicite, réponse cite payments.py +
+     process_refund ; 26 appels d'outils signalés par le feedback comme
+     cheminement à rationaliser ;
+  4. docs : README + `docs/USAGE.md` (comptes de tests 346/299 → 377 après
+     re-run réel, mention `e2e_report.json`).
+- **Prochain** : E2 (sidecar embeddings docker→podman→natif), puis E5
+  (simplification CLI). Programme d'évolutions validé par l'utilisateur
+  le 2026-12-19.
 - État : **377/377 tests** (skipped=1), ruff OK, intégrations 5/5 (+6e étape E2E
-  opt-in). Commits P0-1→E4 **non poussés** (push sur demande utilisateur).
+  opt-in). Commits P0-1→E3 **non poussés** (push sur demande utilisateur).
 
 ## Décisions prises & contraintes
 

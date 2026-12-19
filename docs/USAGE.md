@@ -475,7 +475,7 @@ Compare le pipeline indexé (`iacorrect`) face à un agent sans index (style Ope
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 
-# Suite de tests unitaires et E2E (299 tests)
+# Suite de tests unitaires et E2E (377 tests)
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
