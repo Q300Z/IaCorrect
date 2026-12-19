@@ -18,12 +18,12 @@ correctif fallback `git grep -F` `returncode not in (0, 1)` — git grep sort
 `tests/test_cli_json_exports.py` (5 tests), `CHANGELOG.md` +
 `ARCHITECTURE.md` créés. Gates verts : ruff OK, mypy **0 erreur/52
 fichiers**, **559/559 tests OK (skipped=1)**, `check_integrations.sh` vert.
-**10 commits non poussés** (`1931464`, `54be725`, `6a67670`, `73e7dcc` backfill
+**11 commits non poussés** (`1931464`, `54be725`, `6a67670`, `73e7dcc` backfill
 D, `8cd7920` Lot F, `4d311b6` backfill F, `810d78b` Lot G, `3c4bb31` backfill
-G, `db3d035` docs critique algorithmes, `ae8c5e5` Lot H planifié —
-origin/main = `a3fad0d`) — **push uniquement sur demande explicite**. Hash du
-commit Lot G backfillé dans ce fichier (commit docs autonome, précédé par
-`810d78b`).
+G, `db3d035` docs critique algorithmes, `ae8c5e5` Lot H planifié, `0d9db60`
+Lot H0 — origin/main = `a3fad0d`) — **push uniquement sur demande
+explicite**. Hash du commit Lot G backfillé dans ce fichier (commit docs
+autonome, précédé par `810d78b`).
 
 **Lot H0 (benchmark en gate de non-régression) FAIT** : voir entrée 11 sous
 « Prochaines étapes » (harness + `--queries` + fixture déterministe +
@@ -494,8 +494,8 @@ si pertinent.
     `~/.cache/iacorrect` ; `tests/test_benchmark_gate.py` (12 tests).
     Mesures fixture : r@10 = 0.87–1.0 selon mode, mrr = 0.83–0.92 (cas
     commit) ; 1.0/0.96–1.0 (requêtes naturelles). Gates : 657/657 tests,
-    ruff/mypy/check_integrations/check_benchmark verts. Hash à backfiller
-    au commit suivant.
+    ruff/mypy/check_integrations/check_benchmark verts. Commit signé
+    `0d9db60` (backfillé ici).
 
 **ROADMAP réécrite (2026-12-19)** : `docs/ROADMAP.md` ne dit plus « rien n'est
 commité » ; tableau des lots A–F (A–E ✅, F ⏳), détails E1-E6/F1-F5

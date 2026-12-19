@@ -10,7 +10,7 @@ le hash du commit correspondant.
 
 ## [Non publié]
 
-### Lot H0 — Benchmark en gate de non-régression (hash à backfiller)
+### Lot H0 — Benchmark en gate de non-régression (`0d9db60`)
 
 **Ajouté**
 
