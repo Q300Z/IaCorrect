@@ -3,6 +3,241 @@
 > Condensé le 2026-12-19. Historique détaillé : `git log` ; chiffres
 > benchmark : `README.md`.
 
+## Session 2026-12-20 (soir) — intégration des correctifs distants (73ac23f)
+
+**8 commits distants récupérés** (`1a8aee2..73ac23f`, pull ff après
+`git stash push -u` du travail H2) : 5 correctifs de la revue critique A→H1
+(staleness workspace `465f9da`, fingerprint E2 par contenu `5ad3432`,
+tree-sitter-prisma épinglé `3c3486d`, purge atomique vecteurs `2c91e0f`,
+gate benchmark slack+CI `7d5e32c`) + docs + `uv sync -U`.
+
+**Intégration H2** : `git stash pop` → conflit unique `CHANGELOG.md`
+(résolu en gardant les deux sections, revue critique la plus récente) ;
+`NOTES.md`, `benchmark.py`, `commands.py` auto-fusonnés sans problème.
+`uv sync` : fastembed **0.9.1 → 0.10.0** (+ onnxruntime 1.32.0, 12 paquets) —
+API `fastembed.rerank.cross_encoder.TextCrossEncoder` **toujours présente**,
+25 tests rerank verts avec 0.10.0. NB : le CHANGELOG/ROADMAP citent encore
+« fastembed 0.9.1 » (historique vrai au moment du lot ; à mettre à jour si
+commit H2).
+
+**Gates post-intégration : tous verts** — ruff OK, mypy OK (57 fichiers),
+unittest **698/698** (691 locaux + 7 upstream), `check_benchmark.sh` vert
+(nouvelle logique slack amont : r@10 0,87–1,0, aucun plancher violé).
+
+**Décisions utilisateur (soir)** : ① reranker **supprimé** — 8 fichiers
+code restaurés vers `73ac23f`, `reranker.py` + `test_rerank.py` supprimés,
+verdict conservé (ROADMAP/CHANGELOG) ; ② H3 **non retenu** (re-indexation
+complète + gain non prouvable, gate au plafond) ; ③ H4 (LTR) **prochain
+chantier** ; ④ CI diagnostiquée + corrigée : échec depuis le 19-12 =
+identité git absente sur les runners (66 erreurs `git commit` exit 128,
+reproduit localement avec `GIT_CONFIG_GLOBAL=/dev/null`) → 13 helpers
+`_git` des tests devenus auto-suffisants (`-c user.name/-c user.email`) ;
+673/673 verts sans identité. `make_benchmark_fixture.py` déjà immunisé.
+
+**État** : HEAD = `73ac23f` ; arbre de travail = 3 docs (verdict/décisions
+H2/H3) + 13 fichiers tests (correctif CI). Propositions de commit :
+(1) fix CI identité git, (2) docs verdict H2 + décisions H3/H4.
+Prochaine étape : implémentation H4.
+
+## Session 2026-12-20 (matin) — post-indexation : gates verts + H2 mesuré
+
+**Indexation corpus TERMINÉE** (run 3, PID 729523) : 9 104 fichiers,
+**169 359 vecteurs**, `meta` complet (`embed_context_version=2`, modèle
+`remote:http://localhost:8090/v1`, `repo_root=/home/tboutin/docs`). Log :
+`/tmp/opencode/docs-index-3.log`. Verrou machine libéré.
+
+**Gates post-indexation** :
+1. `scripts/check_benchmark.sh` SANS lock isolé : **vert** — 15 cas commit +
+   12 requêtes naturelles, r@10 = 0,87–1,0, mrr = 0,87–1,0, aucune violation
+   des planchers (`tests/baseline_benchmark.json`).
+2. Reranker (`BAAI/bge-reranker-v2-m3`) : premier appel = téléchargement
+   (~5 min 50, réseau lent ; cache `~/.cache/iacorrect/rerank/` = 2,2 Go).
+   Mesures processus frais **à chaud** : chargement 2,08 s + inférence
+   30 docs 1,32 s ≈ **3,4 s < timeout 10 s** → utilisable dans le CLI.
+   Smoke `search --rerank` sur egobot : OK (clé `rerank_score` présente ;
+   absente sans le flag ✓).
+3. Benchmark egobot (`--limit 40`, index jina GPU, 311 fichiers) **sans
+   rerank** : fts r@10=0,551 mrr=0,461 | vector 0,577/0,570 | hybrid_rrf
+   0,622/0,599 | hybrid_graph 0,653/0,539 | intent 0,336/0,337 | sym_hybrid
+   **0,635/0,614** (best) — latences 1,9–57,6 ms.
+4. Benchmark egobot **avec `--rerank`** (40 commits, fait) : recall@10
+   **dégradé sur 5 modes/6** — fts 0,551→0,512 ; vector 0,577→0,522 ;
+   hybrid_rrf 0,622→0,546 ; hybrid_graph 0,653→0,558 ; sym_hybrid
+   0,635→0,545 ; seul intent progresse (0,336→0,398, MRR 0,337→0,456).
+   Recall@20 inchangé → le cross-encoder retrouve les bons fichiers mais
+   les re-classe **pires** que la fusion en tête (Spearman fusion↔rerank
+   ≈ 0,19). Latence : +1,8 s (intent) à +12,4 s (fts) par requête vs
+   base 1,9–57,6 ms. Diagnostics faits : integration OK (requête exacte
+   → rang 1/20 ; `rerank_score` présent ; cache chaud CLI 3,16 s sans
+   re-téléchargement) ; ce n'est **pas** un bug mais un manque de signal
+   du modèle sur texte court d'identifiants (`_hit_text` = noms+signature,
+   ~100 car → tokenisation gaspilleuse ; fts 5,6 s vs intent 1,2 s pour
+   20 docs). NB cache : le CLI télécharge dans
+   `~/.cache/iacorrect/fastembed/rerank/` (2,2 Go) — le doublon
+   `~/.cache/iacorrect/rerank/` créé par mon test manuel a été supprimé.
+   **Verdict : défaut `off` confirmé par la mesure** (verdict consigné
+   ROADMAP H2 + cette section). Pistes futures : texte de hit plus riche
+   (chunks), modèle plus petit, ou corpus documentaire naturel (F/G).
+
+**État roadmap** : A–G + H0 + H1 commités/pushés (`origin/main=1a8aee2`).
+H2 code+tests+gates+**mesure** ✅ mais **non commité** (instruction
+utilisateur) ; défaut rerank = off, confirmé par la mesure. H3/H4/H5 non
+démarrés. NB : le corpus dépasse désormais 100 k vecteurs (169 359) →
+condition du lot H5 (quantification/ANN) **atteinte** pour l'index docs —
+arbitrage utilisateur.
+
+## Session 2026-12-20 (nuit) — indexation corpus : diagnostic + run 3 sain
+
+**Run 2 tué (erreur de cwd)** : relancé depuis `/home/tboutin/Documents/IaCorrect`,
+`iacorrect docs` a résolu `project_root`/`db_path` depuis le cwd → base
+`IaCorrect/.iacorrect/corpus/docs-bb68b14a.db` (vide, gitignoré) → tout traité
+comme neuf, re-embed complet (`reused=0`, ~970 sym/batch). Tué (PID 728428),
+dépôt `.iacorrect/` supprimé (créé à 01:33 par le run fautif uniquement).
+**Leçon : `db_path` dépend du cwd** (`config.py:298-301`) — indexer le corpus
+exige `cd /home/tboutin/docs` (son `iacorrect.toml` fixe data_dir/jina/GPU).
+
+**Run 3 (courant, sain)** : PID 729523, détaché (`setsid nohup`),
+cwd=`/home/tboutin/docs`, log `/tmp/opencode/docs-index-3.log`.
+Vérifié que le **skip par hash fonctionne** (vraie reprise, pas re-embed) :
+- `meta` vide → aucune révision stockée → `last_rev=None` → mode *full scan*
+  (9 104 candidats) mais `reembed_all=False` (exige `last_rev is not None`,
+  `pipeline.py:227-231`) ;
+- batches 1–40 (3 960 fichiers déjà indexés) **silencieux** : zéro embedding ;
+  premier « Computing/Embedded » = batch 41, `total embedded=2579` (= ce batch
+  seul, pas de cumul) ;
+- DB : `vec` 64 713 → 67 292 (+2 579 exactement = batch 41), `files` 4 000 → 4 100 ;
+- simulation indépendante des 99 premiers fichiers triés (`allow_generic_text=True`) :
+  skip=99/99 (hash + `expected_version_for` concordent) ;
+- fichiers restants plus gros (moyenne 13,4 Ko vs 10,1 Ko ; docs Java 19–32 Ko)
+  → densité ~35 sym/fichier, débit ~7,5–8 sym/s → **ETA ~3,5–5 h** (fin
+  attendu ~05:00–07:00). Ne rien lancer de lourd côté GPU pendant ce temps.
+
+**Surveillance** : `pgrep -af "iacorrect docs"` ;
+`tail /tmp/opencode/docs-index-3.log` ; comptes via sqlite3 en lecture seule
+sur `/home/tboutin/docs/.iacorrect/corpus/docs-bb68b14a.db`. À la fin : `meta`
+doit contenir `embed_context_version=2` (écrit par `_finalize_index`) ;
+~9 104 fichiers / ~150–170 k symboles attendus.
+
+**Rien d'autre lancé pendant l'indexation** (contrainte un-index-à-la-fois +
+GPU partagé) : pas de benchmark (latence faussée par contention GPU), pas de
+`check_benchmark.sh` (indexe la fixture → verrou machine), pas de sous-agent
+lourd. H2 reste **non commité** (instruction utilisateur).
+
+**Checklist post-indexation** (ordre) :
+1. Vérifier la base corpus : comptes, `meta.embed_context_version=2`, contexte H1 ;
+2. `scripts/check_benchmark.sh` SANS lock isolé ;
+3. Smoke `iacorrect search --rerank` (télécharge `BAAI/bge-reranker-v2-m3`
+   dans `~/.cache/iacorrect/rerank/` au premier usage) ;
+4. Benchmark egobot avec/sans `--rerank` (recall@10/MRR + latence) → chiffres ici ;
+5. Résumé final ; aucun commit, rien tué (pas de serveur démarré par l'assistant).
+
+## Session 2026-12-19 (soir) — migration GPU + corpus + H2
+
+**Décision utilisateur : « full GPU »** — conteneur `iacorrect-embed-gpu`
+llama.cpp Vulkan remplacé : il sert désormais **jina-embeddings-v2-base-code
+Q8_0 GGUF** (téléchargé second-state, `~/.cache/iacorrect/models/`,
+173 Mo) au lieu de nomic. Recette conteneur :
+`docker run -d --name iacorrect-embed-gpu --device /dev/dri/renderD128
+-v ~/.cache/iacorrect/models:/models:ro -p 8090:8080
+ghcr.io/ggml-org/llama.cpp:server-vulkan -m /models/jina-<model>.gguf
+--host 0.0.0.0 --port 8080 -ngl 99 -c 2048 -b 2048 -ub 2048 --embeddings`.
+Embeddings vérifiés : 768 dims, norme 1.0. Conséquence : identité d'index
+passe à `remote:http://localhost:8090/v1` ; les index hérités (jina ONNX
+CPU) demandent `--force-reembed`. Note : le nomic GGUF reste sur disque,
+revenir à nomic = relancer le conteneur avec `-m` nomic.
+
+**Étape 1 — migration v1→v2 sur index hérités** :
+- `poc_bevy` : rebuild `--force-reembed` GPU **terminé** — 62 fichiers,
+  501 symboles, 501 vecteurs, `embed_context_version=2`,
+  `last_indexed_commit=e71ca09…`. (Run CPU antérieur tué à 209/501.)
+- `egobot` : rebuild `--force-reembed` GPU **terminé** — 311 fichiers,
+  1 689 symboles, 1 689 vecteurs, `embed_context_version=2`. **Étape 1 FINIE.**
+- Rappels H1 : `embed_context_version` clé méta ; `index_summarize` défaut
+  False → pas de LLM pendant la migration.
+
+**Étape 2 — corpus live** : `iacorrect docs /home/tboutin/docs` **lancé en
+arrière-plan** (shell sh_2906e8bf8001RkxDNHi74illkX, depuis /home/tboutin/docs
+→ son toml : data_dir ./.iacorrect, jina, GPU auto). Écrit
+`.iacorrect/corpus/<slug>.db` ; l'ancien index projet `docs.db` (1 Go, v1)
+existe à côté — ne pas confondre, ne pas supprimer sans accord. Vérifier
+après : comptes + contexte H1 dans les textes embedés des chunks.
+
+**Étape 3 — Lot H2 (reranker) — CODE + TESTS TERMINÉS, commit en attente**.
+Spec `docs/ROADMAP.md` (statut H2 mis à jour ✅ fait, CHANGELOG Lot H2 ajouté,
+hash `hash` à backfiller). Livré :
+- NOUVEAU `src/iacorrect/reranker.py` : `Reranker` (chargement lazy
+  `fastembed.rerank.cross_encoder.TextCrossEncoder`, cache
+  `<cache_dir>/rerank/`, injection `model`/`model_factory` pour les tests),
+  `rerank(query, hits, top_n=30)` sur **copies** (originaux non mutés, tri
+  par `(score, hit)` pour mypy), `rerank_hits` wrapper daemon-thread
+  (`RERANK_TIMEOUT_S = 10.0`, repli propre timeout/modèle absent/score
+  incohérent → warning + liste d'origine), `RerankError`, `_hit_text`.
+- `retriever.py` : `RetrievalHit.rerank_score: float | None = None`.
+- `config.py` : `DEFAULT_RERANK_MODEL = "BAAI/bge-reranker-v2-m3"`,
+  `DEFAULT_RERANK_TOP_N = 30` ; champs `search_rerank*` (Settings +
+  WorkspaceConfig + parsing toml borné 1-200 + 3 propagations).
+- `cli/parsers.py` : `--rerank`/`--no-rerank`/`--rerank-model`/
+  `--rerank-top-n` (search) + `--rerank` (benchmark).
+- `cli/support.py` `_apply_search_overrides` : overrides rerank (CLI>toml).
+- `cli/commands.py` : crochet rerank **après fusion RRF, dans MemoryGuard,
+  avant fenêtre min/max** ; fenêtre → score **post-rerank** quand actif
+  (hits hors top-N conservés) ; JSON : clé `rerank_score` **omise** si None ;
+  `_handle_benchmark` : `Reranker(DEFAULT_RERANK_MODEL, settings.cache_dir)`
+  si `--rerank`.
+- `benchmark.py` : `run_benchmark`/`_evaluate_mode` acceptent `reranker`
+  (re-score avant prédiction, latence incluse) ; `config_cmd.py` +
+  `iacorrect.example.toml` alignés.
+- Tests : NOUVEAU `tests/test_rerank.py` (**25 tests**, tous verts) —
+  réutilise `_FakeEmbedder`/`_fake_make_embedder`/`_run_main`/`_write_toml`
+  de `test_search_score_thresholds.py`. Pièges réglés : runner =
+  `unittest discover -s tests -p "test_rerank.py"` (pas `-m unittest tests.x`,
+  sinon `hermeticity` introuvable) ; `_index()` doit isoler
+  `IACORRECT_INDEX_LOCK` ; `_search(argv, config=...)` pour les tests toml.
+- **Gates** : ruff OK, mypy 0 erreur/57 fichiers, **691/691 tests OK
+  (skipped=1)**, `check_integrations.sh` 7/7 vert. `check_benchmark.sh` :
+  **À RELANCER après la fin de l'indexation du corpus** (voir contrainte
+  verrou ci-dessous).
+- **Contrainte utilisateur (2026-12-19)** : « si il y a un verrou c'est qu'il
+  y a déjà une indexation en cours → **ne lance qu'une indexation à la
+  fois** ». Interdit de contourner `IndexRunLock` par isolation d'environnement
+  quand une vraie indexation tourne (le gate benchmark fixture indexe pour
+  de vrai). La suite unittest reste acceptable avec lock isolé (embedders
+  factices, pas de GPU) — mais le gate benchmark doit attendre l'indexation
+  du corpus. Un gate lancé avec lock isolé pendant l'indexation corpus a été
+  **tué** (SIGTERM, shell sh_290822538002yOcSxrRjzUb5qA).
+- **Prochaines étapes H2** : (1) fin indexation corpus → vérifier
+  `/home/tboutin/docs/.iacorrect/corpus/<slug>.db` (comptes,
+  `embed_context_version=2`) ; (2) relancer `check_benchmark.sh` SANS lock
+  isolé ; (3) commit signé + backfill hash CHANGELOG/NOTES ; (4) mesure
+  benchmark avec/sans `--rerank` sur egobot (recall@10/MRR + latence).
+
+**Étape 3 bis — notes d'implémentation H2** (recon sous-agent, points clés).
+Recon sous-agent (points clés) :
+- `RetrievalHit` `retriever.py:34-57` — ajouter champ optionnel
+  `rerank_score: float | None = None` ; sérialisation JSON inline
+  `cli/commands.py:491-514`, rendu texte `577-603`.
+- Accrochage : `_handle_search` (`commands.py:360-617`), **après `fuse_hits_rrf`
+  (~l.440, dans le `with MemoryGuard`)**, **avant fenêtre min/max score
+  (l.442-467)**, avant `--min-sim` (l.469+).
+- Overrides CLI>toml>défaut : `_apply_search_overrides` `cli/support.py:489-522` ;
+  patron booléen tri-state `support.py:517-521` (`--no-reindex`/`--reindex`).
+- Config : `[search]` parsé `config.py:581-605` ; champs Settings
+  `config.py:231-245` ; WorkspaceConfig `430-438` ; propagations
+  `352-353`, `700-701`, `786-787`. Ajouter `rerank` (bool, défaut False),
+  `rerank_model` (str), `rerank_top_n` (int, défaut 30).
+- Parsers : `cli/parsers.py:247-347` ; patron tri-state `--no-reindex`
+  `340-343` (default=None) ; recopie via `_apply_search_overrides`.
+- Cache modèle : `embeddings.py` passe `cache_dir` à fastembed tel quel ;
+  pour le reranker créer un sous-dossier explicite (ex. `cache_dir/reranker`) ;
+  `pyproject.toml:15` fastembed>=0.4.0 ; onnxruntime = transitive (1.32.0
+  installé). Timeout rerank → fallback sans rerank + warning stderr ;
+  jamais de téléchargement au démarrage ; défaut off.
+- Tests existants : `test_search_score_thresholds.py`, `test_toml_tuning.py`,
+  `test_docs_search.py` (RRF). Faux embedder : à localiser dans tests/.
+- Benchmark : `benchmark.py` — `run_benchmark` (l.330+) évalue 6 modes via
+  `HybridRetriever` ; mesure avec/sans rerank = brancher le reranker sur un
+  mode ou script dédié (décider à l'implémentation).
+
 ## Objectif en cours
 
 **Programme d'amélioration** (ROADMAP `docs/ROADMAP.md`). **Lot A (CI +

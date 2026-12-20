@@ -411,7 +411,47 @@ silencieusement ignoré.
 - **Risques** : latence CPU sur gros top-N (→ top-30 + timeout) ; qualité du
   modèle sur corpus techniques français (→ mesurer H0 avant de rendre le
   défaut `true`, éventuellement jamais).
-- **Statut** : planifié — après H1.
+- **Statut** : ⚖️ **évalué puis supprimé** (2026-12-20) — livré le
+  2026-12-19, mesuré le 2026-12-20 (verdict négatif ci-dessous), supprimé
+  avant commit sur décision utilisateur. Le descriptif ci-dessous conserve
+  la trace de ce qui avait été livré. `src/iacorrect/reranker.py` : chargement
+  **lazy** du modèle ONNX (cache `<cache_dir>/rerank/`), API
+  `rerank(query, hits, top_n)`. **Correction** : ColBERTv2 n'existe pas dans
+  fastembed 0.9.1 ; l'API réelle est `fastembed.rerank.cross_encoder`
+  (`TextCrossEncoder`) — modèles disponibles : Xenova/ms-marco-MiniLM-L-6-v2
+  (0,08 GB), ms-marco-MiniLM-L-12, BAAI/bge-reranker-base,
+  BAAI/bge-reranker-v2-m3 (défaut conforme au plan ci-dessus). Intégration
+  dans `_handle_search` **après** fusion RRF + bonus graphe, dans le
+  `MemoryGuard`, **avant** la fenêtre min/max : rerank actif → la fenêtre
+  porte sur le score **post-rerank** ; les hits au-delà du top-N (non
+  rerankés) sont conservés tels quels. Config `[search].rerank` (défaut
+  `false`) / `rerank_model` / `rerank_top_n` (défaut 30) + drapeaux
+  `--rerank`/`--no-rerank` (précédence CLI > toml > défaut). Garde-fous :
+  timeout 10 s → repli sans rerank + avertissement stderr ; inférence dans
+  un worker **daemon** (ne bloque jamais la sortie du processus) ; modèle
+  jamais chargé au démarrage ; modèle absent/corrompu ou score incohérent →
+  repli propre ; la clé `rerank_score` est **omise** des sorties JSON quand
+  le rerank est éteint. Benchmark : `--rerank` pour comparer avec/sans
+  (recall@10/MRR + latence, rerank inclus). Tests : `tests/test_rerank.py`
+  (25). Le défaut reste **off** en attente de la mesure sur corpus réel.
+- **Mesure 2026-12-20** (egobot, 40 commits réels, `--limit 40`, modèle
+  `bge-reranker-v2-m3` CPU) : le rerank **dégrade** recall@10 sur 5 modes/6
+  (fts 0,551→0,512 ; vector 0,577→0,522 ; hybrid_rrf 0,622→0,546 ;
+  hybrid_graph 0,653→0,558 ; sym_hybrid 0,635→0,545) ; seul `intent`
+  progresse (0,336→0,398, MRR 0,337→0,456 — au départ d'un très faible
+  niveau). Recall@20 inchangé (0,66–0,73) : le cross-encoder retrouve les
+  bons fichiers mais les **re-classe plus mal que la fusion en tête**
+  (Spearman fusion↔rerank ≈ 0,19 sur un cas type). Latence : +1,8 s à
+  +12,4 s/requête (base 1,9–57,6 ms) — le texte court d'identifiants
+  (`_hit_text` = noms + signature) tokenize mal et porte peu de signal
+  sémantique. **Verdict : défaut `off` confirmé par la mesure** ; pistes
+  pour un jour : texte de hit plus riche (chunks de code), modèle plus
+  petit, ou usage sur corpus documentaire naturel (lots F/G — hors
+  périmètre code). **Décision utilisateur (2026-12-20) : suppression du
+  code** (non commité — fichiers restaurés vers `73ac23f`) : ~600 lignes
+  dont 25 tests pour un défaut mesuré négatif ; H4 (LTR) n'en a pas
+  besoin — ses features sont celles de la fusion, et la latence
+  cross-encoder (+1,8–12,4 s) est incompatible avec son inférence µs.
 
 ### H3 — Modèle d'embedding plus fort (P2.4, config seule)
 
@@ -435,7 +475,12 @@ silencieusement ignoré.
 - **Comment il faut l'implémenter** (garde-fous) : pas de modèle sous licence
   restrictive (CC-BY-NC…) par défaut — proposé en option explicite ;
   latence mesurée sur le corpus le plus gros disponible avant adoption.
-- **Statut** : planifié — décision en attente de mesure H0.
+- **Statut** : **non retenu** (2026-12-20, décision utilisateur) — la
+  bascule impose une re-indexation complète (corpus 169 359 vecteurs +
+  projets) pour un gain **non prouvable** : le gate H0 est au plafond
+  (r@10 0,87–1,0), seul egobot a de la marge. Réouverture possible via un
+  experiment à faible coût (re-embed egobot avec le candidat + benchmark,
+  ~une demi-journée) si le besoin se confirme.
 
 ### H4 — Learning-to-Rank auto-labelé (P3.5)
 
@@ -466,7 +511,9 @@ silencieusement ignoré.
   éviter les dépendances lourdes (LightGBM ~ des MB ; préférer ranklib/logistic
   ou un petit modèle ONNX) ; risque principal = sur-ajustement au dépôt
   d'entraînement → mesurer sur dépôt fixture distinct.
-- **Statut** : planifié — long terme, conditionné par H0.
+- **Statut** : **prochain chantier** (2026-12-20) — H0 fait (gate vert),
+  labels minés disponibles, ménage H2 terminé ; le reranker supprimé n'est
+  pas un prérequis (features = fusion existante).
 
 ### H5 — Quantification et ANN (P3.6, conditionnel)
 

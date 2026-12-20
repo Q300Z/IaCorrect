@@ -10,6 +10,45 @@ le hash du commit correspondant.
 
 ## [Non publié]
 
+### Ménage H2 (2026-12-20) — reranker évalué puis supprimé ; H3 non retenu
+
+**Lot H2 — reranker cross-encoder : implémenté, mesuré, verdict négatif,
+supprimé avant commit.** Le lot avait livré `src/iacorrect/reranker.py`
+(chargement lazy ONNX `TextCrossEncoder`, défaut off, timeout 10 s → repli,
+`RetrievalHit.rerank_score` optionnel, `benchmark --rerank`, 25 tests) ; la
+mesure egobot (40 commits réels) a montré une **dégradation** du recall@10
+dans 5 modes/6 (ex. hybrid_rrf 0,622→0,546 ; sym_hybrid 0,635→0,545), le
+R@20 inchangé (le cross-encoder retrouve les bons fichiers mais les re-classe
+plus mal que la fusion en tête, Spearman ≈ 0,19) et +1,8 à +12,4 s/query —
+le texte de hit court (noms + signatures) ne porte aucun signal sémantique
+exploitable. Intégration néanmoins saine (requête exacte → rang 1/20 ; API
+`fastembed.rerank` vérifiée sur 0.9.1 **et** 0.10.0 après `uv sync -U`).
+
+**Décision utilisateur : suppression** (~600 lignes dont 25 tests, pour un
+défaut mesuré négatif ; verdict et pistes conservés dans `docs/ROADMAP.md`
+§ H2). H4 (LTR) n'a **pas** besoin du reranker : ses features sont celles
+de la fusion existante et la latence du cross-encoder serait incompatible
+avec son inférence µs.
+
+**Lot H3 — embedding plus fort : non retenu.** La bascule impose une
+re-indexation complète (corpus 169 359 vecteurs + tous les projets) pour un
+gain non prouvable : le gate H0 est au plafond (r@10 0,87–1,0) et ne peut
+mesurer aucune amélioration. Réouverture possible via un experiment à faible
+coût (re-embed egobot avec le candidat + benchmark, ~une demi-journée) —
+cf. `docs/ROADMAP.md` § H3.
+
+### CI — identité git des fixtures de tests (correctif)
+
+Job « Unit tests » en échec depuis le 2026-12-19 (66 erreurs : `git commit`
+exit 128 sur les dépôts fixture construits en /tmp) : les runners GitHub
+n'ont pas d'identité git globale et les 13 helpers `_git` des tests ne la
+fixaient pas (vert local grâce au `~/.gitconfig` de la machine). Corrigé
+de façon auto-suffisante — chaque helper passe désormais
+`-c user.name=IaCorrect Tests -c user.email=tests@iacorrect.invalid`.
+`scripts/make_benchmark_fixture.py` était déjà immunisé (identité fixe via
+`-c`). Vérifié : **673/673 tests verts avec `GIT_CONFIG_GLOBAL=/dev/null`**
+(la condition exacte du runner, reproduite localement).
+
 ### Revue critique des lots A→H1 — 5 correctifs (`465f9da`, `3c3486d`, `5ad3432`, `2c91e0f`, `7d5e32c`)
 
 Revue critique des 45 commits des lots A→H1 (récupérés `74e4ade..1a8aee2`) :
