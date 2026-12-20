@@ -10,6 +10,57 @@ le hash du commit correspondant.
 
 ## [Non publié]
 
+### Revue critique des lots A→H1 — 5 correctifs (`465f9da`, `3c3486d`, `5ad3432`, `2c91e0f`, `7d5e32c`)
+
+Revue critique des 45 commits des lots A→H1 (récupérés `74e4ade..1a8aee2`) :
+666/666 tests, mypy clean, intégrations 4/4. Cinq faiblesses confirmées ont
+été corrigées, un commit par correctif (signés, non poussés) :
+
+**Corrigé**
+
+- **Staleness dans la recherche workspace** (`465f9da`) : la branche
+  mono-projet de `search` appelait `annotate_staleness()` mais pas la branche
+  workspace `--with-deps` — des hits périmés pouvaient être retournés sans
+  marqueur. `WorkspaceRetriever.annotate_staleness(hits)` regroupe les hits
+  par projet et vérifie chaque groupe contre la DB de son projet ; la CLI
+  l'appelle après `search_files`. Parité Lot E (flag `stale` + avertissement
+  « désynchronisé », champ `stale` en JSON).
+- **Fingerprint E2 par contenu** (`5ad3432`) : le court-circuit « index up to
+  date » se basait sur `(mtime_ns, size)` — une réécriture de même taille
+  avec mtime restauré (`touch -r`) faisait skipper un fichier réellement
+  modifié. Le fingerprint utilise désormais
+  `sha256_text(read_text_robust(path))`, la même monnaie que les
+  `content_hash` de staleness. Le jeu dirty (changements non commités) est
+  petit ; le contenu est relu par l'extracteur de toute façon.
+- **tree-sitter-prisma épinglé au hash de commit** (`3c3486d`) : `pyproject`
+  pointait sur `@v1.6.0`, un tag **mutable** — seuls `uv.lock` et le tag
+  garantissaient la reproductibilité. Épinglage direct sur `3556b2c1` (le
+  commit déjà résolu par le lock).
+- **Purge atomique des vecteurs de symboles avant le re-embed H1**
+  (`2c91e0f`) : un crash en cours de migration (clé méta écrite qu'en fin de
+  run) laissait coexister des vecteurs v1 et v2 — sémantiquement
+  incohérents. La migration purge maintenant tous les vecteurs de symboles
+  (`item_type='symbol'`) dans une transaction atomique **avant** le re-embed
+  (vecteurs `file_summary` préservés) : après crash, la table ne contient que
+  des v2 déjà écrits (ou rien) — la recherche dégrade vers lexical/graphe au
+  lieu de rendre des hits incohérents. At-least-once préservé.
+- **Gate benchmark : slack tolérant 1 cas de flip + échec bruyant en CI**
+  (`7d5e32c`) : le slack fixe de 0.05 était plus petit qu'un cas sur 15
+  (1/15 = 0.0667) — un flip isolé dû au bruit flottant inter-machines faisait
+  échouer le gate sans régression. Politique codifiée dans `benchmark.py` :
+  `gate_slack(n) = max(0.05, 1/n)`, `gate_floor()` arrondit vers le bas ;
+  baseline régénérée depuis un run réel du fixture (2026-12-20, capture au
+  passage les gains MRR de H1). En CI, un prérequis manquant (.venv,
+  baseline, git) fait désormais **échouer** le gate au lieu d'un SKIP
+  silencieux ; SKIP conservé en local.
+
+**Vérifié sans correctif** (zone D — parité JSON / codes de sortie) :
+`stats`, `search`, `query`, `config show`, `doctor`, `benchmark` en `--json`
+→ exit 0 + JSON pur ; chemins d'erreur → exit 1 avec message propre
+(index manquant, écriture refusée en console query, LLM injoignable,
+`compare`/`analyze` sans serveur) ; flag inconnu → exit 2 (argparse) ;
+contrat signaux 130/137/143 conforme.
+
 ### Lot H1 — Contextualisation structurelle des textes embedés (`102cc8e`)
 
 **Ajouté**

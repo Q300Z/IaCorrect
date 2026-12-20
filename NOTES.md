@@ -16,14 +16,31 @@ correctif fallback `git grep -F` `returncode not in (0, 1)` — git grep sort
 **Lot D (exports `--json` + docs) FAIT** : `benchmark --json` / `compare
 --json` (parsers + handlers, tableau texte inchangé par défaut),
 `tests/test_cli_json_exports.py` (5 tests), `CHANGELOG.md` +
-`ARCHITECTURE.md` créés. Gates verts : ruff OK, mypy **0 erreur/52
-fichiers**, **559/559 tests OK (skipped=1)**, `check_integrations.sh` vert.
-**13 commits non poussés** (`1931464`, `54be725`, `6a67670`, `73e7dcc` backfill
-D, `8cd7920` Lot F, `4d311b6` backfill F, `810d78b` Lot G, `3c4bb31` backfill
-G, `db3d035` docs critique algorithmes, `ae8c5e5` Lot H planifié, `0d9db60`
-Lot H0, `1bd47e8` backfill H0, `102cc8e` Lot H1 — origin/main = `a3fad0d`) —
-**push uniquement sur demande explicite**. Hash du commit Lot G backfillé dans
-ce fichier (commit docs autonome, précédé par `810d78b`).
+`ARCHITECTURE.md` créés.
+**2026-12-20 : `git pull --ff-only` `74e4ade..1a8aee2`** (45 commits lots
+A→H1 récupérés depuis origin — les 13 commits « non poussés » cités ici sont
+donc intégrés à l'historique distant ; origin/main était `a3fad0d` avant
+notre propre travail de migration tree-sitter `7d6895e..74e4ade`, poussé).
+**Après tout pull : `uv sync` obligatoire** (6 nouvelles grammaires
+tree-sitter go/c-sharp/elixir/cpp/prisma, `tree-sitter-javascript` retiré —
+venv périmé = 44 erreurs `ModuleNotFoundError: tree_sitter_cpp`). Gates
+post-pull : 666/666 tests, mypy 0 erreur/56 fichiers, intégrations 4/4.
+
+**Revue critique des lots A→H1 FAITE** (2026-12-20, à la demande) : rapport
+bien/mal/risques livré ; **5 correctifs commités signés, NON poussés**
+(`origin/main..HEAD` = 5 commits, « push uniquement sur demande explicite ») :
+`465f9da` staleness recherche workspace (`WorkspaceRetriever.annotate_staleness`
++ appel CLI), `3c3486d` prisma épinglé au hash `3556b2c1` (tag v1.6.0
+mutable), `5ad3432` fingerprint E2 par hash de contenu (plus mtime+size),
+`2c91e0f` purge atomique des vecteurs symboles avant re-embed H1 (plus de
+fenêtre v1/v2 mélangée après crash), `7d5e32c` gate benchmark `gate_slack(n)
+= max(0.05, 1/n)` + `gate_floor()` arrondi bas + baseline régénérée (2026-12-20,
+capture les gains MRR de H1) + échec bruyant des prérequis manquants en CI.
+Zone D (parité JSON/codes de sortie) vérifiée live sans défaut : 6 commandes
+`--json` exit 0 + JSON pur ; erreurs exit 1 message propre ; flag inconnu
+exit 2 ; signaux 130/137/143. Suite complète après correctifs : **673/673
+tests OK**, mypy clean. Détail : entrée CHANGELOG « Revue critique des lots
+A→H1 ».
 
 **Lot H0 (benchmark en gate de non-régression) FAIT** : voir entrée 11 sous
 « Prochaines étapes » (harness + `--queries` + fixture déterministe +
