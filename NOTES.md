@@ -50,6 +50,32 @@ des cibles hors top-100 = échec de recall non rattrapable par H4 — bornes
 honnêtes à figer dans le go/no-go.ROADMAP H4 mise à jour (pivot rtl8821ce,
 mesures, bug `.c`, statut pré-travail).
 
+**Fixture agent (pré-travail A) — FAIT** : `eval/agent_fixture.json` dans
+rtl8821ce_new (15 requêtes concepts françaises ancrées historique réel,
+51 fichiers attendus tous indexés rôle code ; `hal8821c_fw.c` 2,5 Mo hors
+`max_file_bytes` → remplacé par `hal8821c_fw.h`). Baseline avant H4 :
+hybrid_graph r@10=**0,494**/mrr=0,560 (référence à battre), fts 0,400,
+intent 0,411, sym_hybrid 0,378/mrr 0,585, hybrid_rrf 0,372, vector 0,306.
+Les concepts sont plus durs que les fixtures fichiers → bon indicateur.
+
+**Décision L tranchée par l'utilisateur : on garde tout** — set features v1
+= 7 (BM25/canal, cosinus, canaux contributeurs, rang RRF, définition-vs-
+usage D, récence, proximité). Inventaire code fait : `RetrievalHit` expose
+score/sources/vector_similarity ; `symbols` 394 déclarations `.h` + 3 912
+définitions (même nom des deux côtés → distinguer par extension + doublons,
+`body_preview` non discriminant) ; `file_imports.imported_symbol` = en-têtes
+inclus en C, jonction par basename **210/211 fichiers** ; récence via
+`commits.committed_at`+`commit_files.file_path` (156/1 425).
+
+**Go/no-go FIGÉ (ROADMAP)** : G1 fixture agent hybrid_graph r@10 ≥ 0,54 et
+mrr ≥ 0,61 ; G2 non-régression cas minés r@10 ≥ 0,497 ; G3 jamais >
+oracle_any@100 (0,924/0,697) sinon fuite de labels ; G4 latence µs CPU.
+GO si G1+G2, sinon off par défaut + résultat consigné (précédent H2).
+
+**Commits signés** : `292ff4a` (fix `.c` + tests), `73c13da` (docs pré-
+travail). Reste non poussé : 5 commits signés (dont `8c9bb5e`, `51cf887`,
+`58add70`).
+
 **NB egobot** : si on revient un jour à egobot pour la mesure, il faudra
 d'abord (a) lancer la phase `--summarize` (sinon pas de canal vectoriel
 fichier) et (b) vérifier les vecteurs symboles. Le benchmark « historique »

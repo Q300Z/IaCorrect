@@ -634,29 +634,89 @@ silencieusement ignoré.
   tree-sitter-cpp parse le C pur. Corrigé : `.c` ajouté aux deux endroits +
   test (`test_plain_c_source_is_extracted`). Effet : index 492 → **721
   fichiers**, 442 → **4 306 symboles**, cas minés 20 → **66**. Gates verts
-  (ruff, mypy, 674/674, check_benchmark 4/4).
+  (ruff, mypy, 674/674, check_benchmark 4/4). Commits signés `292ff4a`
+  (fix) + `73c13da` (docs).
+- **Fixture agent (pré-travail A, fait le 2026-12-20)** :
+  `eval/agent_fixture.json` dans rtl8821ce_new — 15 requêtes
+  conceptuelles en français ancrées dans l'historique réel du pilote
+  (WPA3/OWE, association, resume PCIe, DMA RX/TX, deadlocks wiphy/rtnl,
+  RSSI/CQM, débordements tampons, MAC, alimentation, eeprom/efuse,
+  firmware…), chaque requête listant implémentations **et** usages
+  attendus (51 fichiers au total, tous vérifiés indexés rôle `code`).
+  Baseline avant H4 (mesurée `benchmark --queries`) :
+  | mode | r@10 | mrr | any@10 |
+  |---|---|---|---|
+  | hybrid_graph | **0,494** | 0,560 | 0,733 |
+  | fts | 0,400 | 0,384 | 0,667 |
+  | intent | 0,411 | 0,405 | 0,600 |
+  | sym_hybrid | 0,378 | 0,585 | 0,667 |
+  | hybrid_rrf | 0,372 | 0,456 | 0,667 |
+  | vector | 0,306 | 0,284 | 0,600 |
+  Lecture : les requêtes concepts sont plus difficiles que les fixtures
+  fichiers (r@10 ≈ 0,30–0,49 vs ≈ 1,0 sur egobot) — confirme qu'elles
+  mesurent le bon problème. `hybrid_graph` (mode défaut de production)
+  est la référence à battre.
+- **Set de features v1 (correction L tranchée : on garde tout)** :
+  1. score BM25 par canal (existant) ; 2. cosinus vectoriel (existant) ;
+  3. canaux contributeurs (existant) ; 4. rang/contribution RRF
+  (existant) ; 5. **définition vs usage** (tables `symbols` +
+  `file_imports`/`type_relations`, ~30 lignes) — sert directement
+  l'objectif « où est implémenté vs utilisé » ; 6. **récence**
+  (`commits.committed_at` + `commit_files`, 1 requête SQL, ~20 lignes) ;
+  7. **proximité** = nombre d'arêtes (`file_imports`/`type_relations`)
+  reliant le candidat aux autres fichiers du top-K (~40 lignes, 1
+  requête SQL). Risque contrebalancé par régularisation L2 + split
+  temporel (G/J) ; une feature inutile à la mesure sera retirée.
+- **Inventaire code des features (fait le 2026-12-20)** — toutes les 7
+  sont calculables sur rtl8821ce :
+  1–4. `RetrievalHit` expose déjà `score`, `sources` (canaux),
+  `vector_similarity` (None si hit purement lexical), rang de fusion ;
+  5. **définition vs usage** : table `symbols` (394 déclarations `.h` /
+  3 912 définitions `.c` ; un même nom existe des deux côtés — ex.
+  `EFUSE_GetMaskArray…` dans `.c` et `.h`) + `file_imports` (jonction par
+  basename : **210/211 fichiers** rattachables à un en-tête indexé) ;
+  6. **récence** : `commits.committed_at` + `commit_files.file_path`
+  (156 commits, 1 425 paires) — 1 requête `GROUP BY` ;
+  7. **proximité** : graphe d'inclusions via `file_imports` (même
+  jonction basename) — arête entre candidats = inclusion directe ou
+  en-tête commun ; 1 requête. NB : `body_preview` non discriminant (rempli
+  partout) → distinguer définition/déclaration par extension + doublons
+  de nom, pas par `body_preview`.
+- **Critères go/no-go figés (2026-12-20, avant de coder)** :
+  - **G1 — critère primaire (fixture agent, 15 requêtes)** : r@10 de
+    `hybrid_graph` ≥ **0,54** (baseline 0,494 ; +0,05 minimal) **et** mrr
+    ≥ **0,61** (baseline 0,560). C'est le mode de production et la
+    métrique qui mirror l'objectif agent.
+  - **G2 — non-régression (66 cas minés)** : r@10 `hybrid_graph` ≥
+    **0,497** (baseline 0,517 ; perte tolérée 0,02).
+  - **G3 — honnêteté** : r@10 mesuré ne doit **jamais dépasser**
+    `oracle_any@100` (0,924 fichier / 0,697 symbole) ; au-delà →
+    suspicion de fuite de labels, investigation obligatoire.
+  - **G4 — latence** : re-classement en µs sur CPU (contrainte de
+    design ; pas de dépendance lourde).
+  - **GO** si G1 **et** G2 atteints ; sinon H4 reste off par défaut et
+    le résultat négatif est consigné (précédent H2).
 - **Budget des étapes LLM (correction E)** : borne sur le nombre de
   requêtes générées par dépôt (N derniers commits + échantillon stratifié
   de l'historique), pas de déversement intégral de l'historique.
-- **Ordre d'attaque proposé** : pré-travail (inventaire features L +
-  plafond oracle C + fixture agent A + go/no-go figé) → Git → SVN →
-  synthétiques → feedback ; mesure **rtl8821ce** + gate H0 **avant toute
-  activation** ; fixture distincte (risque de sur-ajustement au dépôt
-  d'entraînement).
+- **Ordre d'attaque** : pré-travail **terminé** (plafond oracle C ✅,
+  fixture agent A + baseline ✅, set features L ✅ + inventaire code ✅,
+  go/no-go figé ✅) → Git → SVN → synthétiques → feedback ; mesure
+  **rtl8821ce** + gate H0 **avant toute activation** ; fixture distincte
+  (risque de sur-ajustement au dépôt d'entraînement).
 - **Décisions ouvertes** : corpus doc sans git (git init vs entraîner sur
   le code + mesurer le transfert vs labels manuels/synthétiques) ; format
-  exact du prompt de génération (à préparer sur un commit rtl8821ce) ;
-  récence/proximité : retirer ou ajouter (correction L) ; seuils
-  go/no-go à définir figés avant code.
+  exact du prompt de génération (à préparer sur un commit rtl8821ce).
 - **Garde-fous** : **dernier chantier du lot** (après H0–H2) car il exige
   un harness stable et des baselines mesurées — prérequis remplis ; éviter
   les dépendances lourdes ; risque principal = sur-ajustement → mesurer
   sur dépôt fixture distinct ; défaut off jusqu'à mesure positive.
-- **Statut** : **design figé + corrections critiques intégrées (2026-12-20)**
-  — H0 fait (gate vert), labels minés disponibles, ménage H2 terminé ;
-  **pré-travail en cours** : plafond oracle mesuré sur rtl8821ce (66 cas,
-  voir ci-dessus) ; reste : inventaire features L, fixture agent A,
-  go/no-go figé.
+- **Statut** : **design figé + pré-travail terminé (2026-12-20)** — H0 fait
+  (gate vert), ménage H2 terminé ; plafond oracle mesuré (66 cas), fixture
+  agent construite + baseline mesurée, set features v1 figé (7 features,
+  inventaire code fait : toutes calculables), go/no-go chiffré (G1–G4) ;
+  reste avant code : décision corpus doc sans git + format du prompt de
+  génération (étape Git). **En attente du go utilisateur.**
 
 ### H5 — Quantification et ANN (P3.6, conditionnel)
 
