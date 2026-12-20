@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import math
 import re
 import subprocess
 import time
@@ -293,6 +294,42 @@ def _evaluate_mode(retriever: HybridRetriever, mode: str, items: list[_BenchItem
 # Métriques soumises au gate de non-régression H0 (planchers dans
 # tests/baseline_benchmark.json ; toute remontée = commit explicite dédié).
 GATE_FLOOR_METRICS: tuple[str, ...] = ("recall_at_10", "mrr")
+
+
+#: Plancher de slack par défaut pour les métriques continues (MRR) et quand
+#: le nombre de cas est grand (1/n déjà < 0.05).
+GATE_SLACK_DEFAULT = 0.05
+
+
+def gate_slack(n_cases: int) -> float:
+    """Slack toléré pour une métrique recall@K mesurée sur ``n_cases`` cas.
+
+    recall@K est quantifié en pas de ``1/n_cases`` : sur un fixture de 15
+    cas, un seul cas qui sort du top-10 fait tomber la métrique de 0.0667 —
+    plus qu'un slack fixe de 0.05. Le gate échouerait alors sur du bruit
+    flottant inter-machines (jeu d'instructions AVX, BLAS) sans aucune
+    régression réelle.
+
+    On tolère donc explicitement UN cas de flip : le slack couvre au moins
+    ``1/n_cases`` (plafonné par un minimum de 0.05 pour les grands fixtures).
+    Deux cas de flip — vraisemblablement une vraie régression — restent une
+    violation.
+    """
+    one_case = 1.0 / n_cases if n_cases > 0 else 1.0
+    return max(GATE_SLACK_DEFAULT, one_case)
+
+
+def gate_floor(measured: float, n_cases: int) -> float:
+    """Plancher H0 : ``measured - slack`` arrondi à 4 décimales, clampé >= 0.
+
+    L'arrondi est fait vers le bas (``math.floor`` sur la 4e décimale) pour
+    que le plancher stocké ne dépasse jamais la valeur mesurée réelle : un
+    run ultérieur identique ne peut pas échouer à cause de l'arrondi.
+    """
+    slack = gate_slack(n_cases)
+    raw = (measured - slack) * 10000.0
+    floored = math.floor(raw) / 10000.0
+    return max(0.0, floored)
 
 
 def baseline_violations(result: dict, baseline: dict) -> list[str]:

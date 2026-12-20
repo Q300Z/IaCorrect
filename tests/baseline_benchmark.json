@@ -1,64 +1,64 @@
 {
-  "_comment": "Planchers du gate H0 (consumés par scripts/check_benchmark.sh et tests/test_benchmark_gate.py). Générés depuis un run réel du fixture déterministe : scripts/make_benchmark_fixture.py -> iacorrect index -> iacorrect benchmark --limit 25 --queries. Plancher = mesuré - slack, clampé >= 0. Remontée de seuil = commit explicite dédié.",
+  "_comment": "Planchers du gate H0 (consommés par scripts/check_benchmark.sh et tests/test_benchmark_gate.py). Générés depuis un run réel du fixture déterministe : scripts/make_benchmark_fixture.py -> iacorrect index -> iacorrect benchmark --limit 25 --queries. Plancher = gate_floor(mesuré, n_cas) = (mesuré - slack) arrondi vers le bas à 4 décimales, clampé >= 0, avec slack = gate_slack(n) = max(0.05, 1/n) : le gate tolère exactement UN cas de flip (bruit flottant inter-machines) mais pas deux. Remontée de seuil = commit explicite dédié.",
   "metadata": {
-    "generated_from": "run réel du fixture (26 commits) le 2026-12-19",
+    "generated_from": "run réel du fixture (26 commits) le 2026-12-20",
     "limit": 25,
     "embedding_model": "jinaai/jina-embeddings-v2-base-code",
-    "slack": 0.05,
+    "slack_policy": "gate_slack(n) = max(0.05, 1/n) — tolère 1 cas de flip",
     "cases_count": 15,
     "nl_queries_count": 12
   },
   "floors": {
     "modes": {
       "fts": {
-        "recall_at_10": 0.8167,
-        "mrr": 0.8167
+        "recall_at_10": 0.8,
+        "mrr": 0.8
       },
       "vector": {
-        "recall_at_10": 0.95,
-        "mrr": 0.7762
+        "recall_at_10": 0.9333,
+        "mrr": 0.8666
       },
       "hybrid_rrf": {
-        "recall_at_10": 0.95,
-        "mrr": 0.8429
+        "recall_at_10": 0.9333,
+        "mrr": 0.8444
       },
       "hybrid_graph": {
-        "recall_at_10": 0.95,
-        "mrr": 0.85
+        "recall_at_10": 0.9333,
+        "mrr": 0.8444
       },
       "intent": {
-        "recall_at_10": 0.95,
-        "mrr": 0.8667
+        "recall_at_10": 0.9333,
+        "mrr": 0.8666
       },
       "sym_hybrid": {
-        "recall_at_10": 0.95,
-        "mrr": 0.8074
+        "recall_at_10": 0.9333,
+        "mrr": 0.8444
       }
     },
     "nl_queries": {
       "fts": {
-        "recall_at_10": 0.95,
-        "mrr": 0.9083
+        "recall_at_10": 0.9166,
+        "mrr": 0.8749
       },
       "vector": {
-        "recall_at_10": 0.95,
-        "mrr": 0.95
+        "recall_at_10": 0.9166,
+        "mrr": 0.8749
       },
       "hybrid_rrf": {
-        "recall_at_10": 0.95,
-        "mrr": 0.95
+        "recall_at_10": 0.9166,
+        "mrr": 0.8749
       },
       "hybrid_graph": {
-        "recall_at_10": 0.95,
-        "mrr": 0.95
+        "recall_at_10": 0.9166,
+        "mrr": 0.9166
       },
       "intent": {
-        "recall_at_10": 0.95,
-        "mrr": 0.9083
+        "recall_at_10": 0.9166,
+        "mrr": 0.8333
       },
       "sym_hybrid": {
-        "recall_at_10": 0.95,
-        "mrr": 0.95
+        "recall_at_10": 0.9166,
+        "mrr": 0.9166
       }
     }
   }

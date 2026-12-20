@@ -9,6 +9,11 @@
 # Usage: scripts/check_benchmark.sh
 # Variables d'environnement :
 #   IACORRECT_BENCH_LIMIT  limite de cas minés (défaut 25 ; le défaut CLI est 40)
+#
+# En CI (variable d'environnement CI définie, comme sur GitHub Actions), un
+# prérequis manquant (.venv, baseline, git) fait ÉCHOUER le gate : un SKIP
+# silencieux masquerait une gate désactivée sur une CI mal configurée. En
+# local, le prérequis manquant reste un SKIP (confort dev).
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -23,14 +28,26 @@ ok()   { printf '  OK   %s\n' "$1"; }
 ko()   { printf '  KO   %s\n' "$1" >&2; }
 
 if [[ ! -x "${PY}" || ! -x "${IACORRECT}" ]]; then
+  if [[ -n "${CI:-}" ]]; then
+    ko ".venv introuvable en CI — 'uv sync' doit précéder le gate (gate non évalué)"
+    exit 1
+  fi
   echo "  SKIP .venv introuvable (uv sync pour l'installer)"
   exit 0
 fi
 if [[ ! -f "${BASELINE}" ]]; then
+  if [[ -n "${CI:-}" ]]; then
+    ko "baseline absente en CI (${BASELINE}) — gate non évalué"
+    exit 1
+  fi
   echo "  SKIP baseline absente (${BASELINE})"
   exit 0
 fi
 if ! command -v git >/dev/null 2>&1; then
+  if [[ -n "${CI:-}" ]]; then
+    ko "git introuvable en CI (requis pour construire le fixture) — gate non évalué"
+    exit 1
+  fi
   echo "  SKIP git introuvable (requis pour construire le fixture)"
   exit 0
 fi

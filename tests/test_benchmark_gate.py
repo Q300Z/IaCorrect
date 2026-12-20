@@ -19,7 +19,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from iacorrect.benchmark import NlQuery, baseline_violations, load_nl_queries
+from iacorrect.benchmark import (
+    GATE_SLACK_DEFAULT,
+    NlQuery,
+    baseline_violations,
+    gate_floor,
+    gate_slack,
+    load_nl_queries,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FIXTURE_SCRIPT = REPO_ROOT / "scripts" / "make_benchmark_fixture.py"
@@ -87,6 +94,47 @@ class TestBaselineViolations(unittest.TestCase):
     def test_missing_floors_key_raises(self) -> None:
         with self.assertRaises(ValueError):
             baseline_violations(_result(), {})
+
+
+class TestGateSlack(unittest.TestCase):
+    """Politique de slack du gate H0 : tolère exactement UN cas de flip."""
+
+    def test_slack_covers_one_case_flip(self) -> None:
+        # Sur un fixture de 15 cas, un cas = 0.0667 > slack fixe 0.05 : le
+        # slack doit couvrir au moins un pas de quantisation (1/n).
+        self.assertGreaterEqual(gate_slack(15), 1 / 15)
+        self.assertGreater(gate_slack(15), GATE_SLACK_DEFAULT)
+
+    def test_slack_falls_back_to_default_for_large_fixtures(self) -> None:
+        # 1/n déjà < 0.05 : le slack par défaut s'applique.
+        self.assertEqual(gate_slack(40), GATE_SLACK_DEFAULT)
+        self.assertEqual(gate_slack(1000), GATE_SLACK_DEFAULT)
+
+    def test_one_case_flip_passes_two_flips_fail(self) -> None:
+        n = 15
+        measured = 1.0  # fixture parfaite : 15/15 dans le top-10
+        floor = gate_floor(measured, n)
+        one_flip = 14 / 15  # bruit flottant inter-machines : doit passer
+        two_flips = 13 / 15  # vraie régression vraisemblable : doit violer
+        self.assertGreaterEqual(one_flip, floor)
+        self.assertLess(two_flips, floor)
+        # Via baseline_violations, pour être sûr que la comparaison réelle
+        # suit la même logique.
+        result = _result()
+        result["modes"]["vector"]["recall_at_10"] = one_flip
+        baseline = {"floors": {"modes": {"vector": {"recall_at_10": floor}}}}
+        self.assertEqual(baseline_violations(result, baseline), [])
+        result["modes"]["vector"]["recall_at_10"] = two_flips
+        self.assertTrue(baseline_violations(result, baseline))
+
+    def test_floor_rounds_down_and_clamps_at_zero(self) -> None:
+        # n=12 : un cas = 0.08333... ; le plancher arrondi doit rester <=
+        # « mesuré - un cas » (l'arrondi vers le bas ne peut pas le dépasser).
+        measured = 11 / 12
+        floor = gate_floor(measured, 12)
+        self.assertLessEqual(floor, measured - 1 / 12)
+        # Clampage à zéro pour une métrique nulle.
+        self.assertEqual(gate_floor(0.02, 15), 0.0)
 
 
 class TestLoadNlQueries(unittest.TestCase):
