@@ -12,6 +12,7 @@ from pathlib import Path
 from iacorrect.analyzer import analyze_issue
 from iacorrect.config import WorkspaceConfig
 from iacorrect.indexer import index_repository
+from iacorrect.retriever import RetrievalHit
 from iacorrect.workspace import WorkspaceRetriever
 
 
@@ -237,6 +238,82 @@ depends_on = ["a"]
             ws = WorkspaceConfig.from_toml(toml_path)
             with self.assertRaises(ValueError):
                 ws.resolve_project_chain("a")
+
+    def test_workspace_annotate_staleness_flags_changed_files(self) -> None:
+        """Lot E parity: workspace search must flag stale hits per project DB."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            lib_repo = root / "repos/lib"
+            app_repo = root / "repos/app"
+            (lib_repo / "src").mkdir(parents=True)
+            (app_repo / "src").mkdir(parents=True)
+            lib_file = lib_repo / "src/Validator.java"
+            app_file = app_repo / "src/Checkout.java"
+            lib_file.write_text(
+                "package lib;\npublic class Validator { public boolean isValid(String v) { return true; } }\n",
+                encoding="utf-8",
+            )
+            app_file.write_text(
+                "package app;\npublic class Checkout { public void run() { Validator.isValid(\"x\"); } }\n",
+                encoding="utf-8",
+            )
+            for repo in (lib_repo, app_repo):
+                _git(repo, "init")
+                _git(repo, "config", "user.email", "t@e.com")
+                _git(repo, "config", "user.name", "T")
+                _git(repo, "add", ".")
+                _git(repo, "commit", "-m", "init")
+
+            toml_path = root / "iacorrect.toml"
+            toml_path.write_text(
+                """
+[storage]
+data_dir = "./data"
+
+[projects.lib]
+path = "./repos/lib"
+vcs = "git"
+
+[projects.app]
+path = "./repos/app"
+vcs = "git"
+depends_on = ["lib"]
+""",
+                encoding="utf-8",
+            )
+            ws = WorkspaceConfig.from_toml(toml_path)
+            embedder = _FakeEmbedder()
+            index_repository(ws.settings_for_project("lib"), full=True, embedder=embedder)
+            index_repository(ws.settings_for_project("app"), full=True, embedder=embedder)
+
+            with WorkspaceRetriever(ws, "app", embedder) as wr:
+                hits = wr.search_files("Validator Checkout", "validate checkout", top_k=20)
+                self.assertTrue(hits)
+                # Both project DBs are queried: the annotation must group by
+                # project, not assume a single DB.
+                self.assertEqual({h.project for h in hits}, {"app", "lib"})
+                self.assertTrue(all(not h.stale for h in hits))
+
+                # Both files change on disk after indexing.
+                lib_file.write_text(
+                    "package lib;\npublic class Validator { public boolean isValid(String v) { return false; } }\n",
+                    encoding="utf-8",
+                )
+                app_file.write_text(
+                    "package app;\npublic class Checkout { public void run() { Validator.isValid(\"y\"); } }\n",
+                    encoding="utf-8",
+                )
+
+                stale_count = wr.annotate_staleness(hits)
+                self.assertEqual(stale_count, len(hits))
+                self.assertTrue(all(h.stale for h in hits))
+
+                # A hit whose project is unknown cannot be verified: stale.
+                ghost = RetrievalHit(
+                    file_path="ghost/Missing.java", score=0.5, sources=["fts"], project="ghost"
+                )
+                self.assertEqual(wr.annotate_staleness([ghost]), 1)
+                self.assertTrue(ghost.stale)
 
 
 if __name__ == "__main__":

@@ -402,6 +402,10 @@ def _handle_search(
                     include_docs=s.search_include_docs,
                     search_scope=scope_list,
                 )
+                # Lot E parity: flag results whose file changed on disk since
+                # it was indexed. Workspace search spans several DBs, so the
+                # annotation is done per project DB inside the retriever.
+                retriever.annotate_staleness(hits)
         else:
             conn = _open_readonly(s)
             try:

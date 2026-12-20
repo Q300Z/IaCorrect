@@ -12,7 +12,12 @@ from pathlib import Path
 from iacorrect.config import ProjectConfig, WorkspaceConfig
 from iacorrect.db import connect
 from iacorrect.protocols import EmbedderProtocol
-from iacorrect.retriever import HybridRetriever, RetrievalHit, resolve_allowed_roles
+from iacorrect.retriever import (
+    HybridRetriever,
+    RetrievalHit,
+    annotate_staleness as _annotate_staleness,
+    resolve_allowed_roles,
+)
 
 logger = logging.getLogger(__name__)
 _SENTENCE_SPLIT_RE = re.compile(r"(?<!\d)\.(?:\s|$)")
@@ -75,6 +80,29 @@ class WorkspaceRetriever:
 
     def __exit__(self, *args: object) -> None:
         self.close()
+
+    def annotate_staleness(self, hits: list[RetrievalHit]) -> int:
+        """Flag hits whose file no longer matches its project's indexed snapshot.
+
+        Parity with the single-project search branch (Lot E): workspace
+        search spans several databases, so hits are grouped by their
+        ``project`` and checked against the DB of that project. A hit whose
+        project is unknown cannot be verified and is treated as stale.
+        Returns the number of stale hits.
+        """
+        grouped: dict[str, list[RetrievalHit]] = {}
+        for hit in hits:
+            grouped.setdefault(hit.project, []).append(hit)
+        stale_count = 0
+        for name, group in grouped.items():
+            handle = self._by_name.get(name)
+            if handle is None:
+                for hit in group:
+                    hit.stale = True
+                stale_count += len(group)
+                continue
+            stale_count += _annotate_staleness(handle.conn, group, handle.config.path)
+        return stale_count
 
     def resolve_project_repo(self, project_name: str | None = None) -> Path:
         """Return repository root Path for project_name (defaults to primary project)."""
