@@ -26,10 +26,18 @@ tree-sitter go/c-sharp/elixir/cpp/prisma, `tree-sitter-javascript` retiré —
 venv périmé = 44 erreurs `ModuleNotFoundError: tree_sitter_cpp`). Gates
 post-pull : 666/666 tests, mypy 0 erreur/56 fichiers, intégrations 4/4.
 
+**2026-12-20 : `uv sync -U` (manuel, utilisateur)** — refresh de 12 paquets
+dont **fastembed 0.9.1→0.10.0**, huggingface-hub 1.33→2.8, loguru 0.7→0.8,
+ruff 0.17.6→0.17.8 + ajout `httpx2`/`httpcore2`/`truststore`. Verifié APRÈS
+le refresh : 673/673 tests, mypy clean, intégrations complètes, **gate
+benchmark OK avec mesures identiques** (les embeddings du fixture ne bougent
+pas) — baseline `tests/baseline_benchmark.json` toujours valide. Lock
+commité dans le commit chore dédié.
+
 **Revue critique des lots A→H1 FAITE** (2026-12-20, à la demande) : rapport
 bien/mal/risques livré ; **5 correctifs commités signés, NON poussés**
-(`origin/main..HEAD` = 8 commits : 5 correctifs + docs + suivi lint, « push
-uniquement sur demande explicite ») :
+(`origin/main..HEAD` = 9 commits : 5 correctifs + docs + suivi lint +
+refresh deps, « push uniquement sur demande explicite ») :
 `465f9da` staleness recherche workspace (`WorkspaceRetriever.annotate_staleness`
 + appel CLI), `3c3486d` prisma épinglé au hash `3556b2c1` (tag v1.6.0
 mutable), `5ad3432` fingerprint E2 par hash de contenu (plus mtime+size),
