@@ -66,7 +66,7 @@ def _fake_make_embedder(model_name: str, cache_dir: Path, *args: object, **kwarg
 
 def _git(repo: Path, *args: str) -> None:
     subprocess.run(
-        ["git", "-c", "commit.gpgsign=false", "-C", str(repo), *args],
+        ["git", "-c", "commit.gpgsign=false", "-c", "user.name=IaCorrect Tests", "-c", "user.email=tests@iacorrect.invalid", "-C", str(repo), *args],
         capture_output=True,
         check=True,
     )

@@ -17,7 +17,7 @@ _USAGE = {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
 
 def _git(repo: Path, *args: str) -> None:
     subprocess.run(
-        ["git", "-c", "core.quotePath=false", "-c", "commit.gpgsign=false", "-C", str(repo), *args],
+        ["git", "-c", "core.quotePath=false", "-c", "commit.gpgsign=false", "-c", "user.name=IaCorrect Tests", "-c", "user.email=tests@iacorrect.invalid", "-C", str(repo), *args],
         capture_output=True,
         text=True,
         check=True,

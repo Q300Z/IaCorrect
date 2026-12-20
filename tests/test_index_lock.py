@@ -90,7 +90,7 @@ def _write_lock(path: Path, pid: int, started_at: str | None = None,
 
 def _git(repo: Path, *args: str) -> None:
     subprocess.run(
-        ["git", "-c", "commit.gpgsign=false", "-C", str(repo), *args],
+        ["git", "-c", "commit.gpgsign=false", "-c", "user.name=IaCorrect Tests", "-c", "user.email=tests@iacorrect.invalid", "-C", str(repo), *args],
         capture_output=True, text=True, check=True,
     )
 
