@@ -28,7 +28,8 @@ post-pull : 666/666 tests, mypy 0 erreur/56 fichiers, intégrations 4/4.
 
 **Revue critique des lots A→H1 FAITE** (2026-12-20, à la demande) : rapport
 bien/mal/risques livré ; **5 correctifs commités signés, NON poussés**
-(`origin/main..HEAD` = 5 commits, « push uniquement sur demande explicite ») :
+(`origin/main..HEAD` = 8 commits : 5 correctifs + docs + suivi lint, « push
+uniquement sur demande explicite ») :
 `465f9da` staleness recherche workspace (`WorkspaceRetriever.annotate_staleness`
 + appel CLI), `3c3486d` prisma épinglé au hash `3556b2c1` (tag v1.6.0
 mutable), `5ad3432` fingerprint E2 par hash de contenu (plus mtime+size),
@@ -36,7 +37,11 @@ mutable), `5ad3432` fingerprint E2 par hash de contenu (plus mtime+size),
 fenêtre v1/v2 mélangée après crash), `7d5e32c` gate benchmark `gate_slack(n)
 = max(0.05, 1/n)` + `gate_floor()` arrondi bas + baseline régénérée (2026-12-20,
 capture les gains MRR de H1) + échec bruyant des prérequis manquants en CI.
-Zone D (parité JSON/codes de sortie) vérifiée live sans défaut : 6 commandes
+Suivi : `1dec4b4` tri d'imports ruff (I001) dans `workspace.py` — introduit
+par `465f9da`, détecté seulement au relancement de `check_integrations.sh`
+(fin de session) : **le gate intégrations complet doit être relancé après
+chaque correctif**, pas seulement tests + mypy. Zone D (parité JSON/codes
+de sortie) vérifiée live sans défaut : 6 commandes
 `--json` exit 0 + JSON pur ; erreurs exit 1 message propre ; flag inconnu
 exit 2 ; signaux 130/137/143. Suite complète après correctifs : **673/673
 tests OK**, mypy clean. Détail : entrée CHANGELOG « Revue critique des lots
