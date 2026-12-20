@@ -15,9 +15,9 @@ from iacorrect.protocols import EmbedderProtocol
 from iacorrect.retriever import (
     HybridRetriever,
     RetrievalHit,
-    annotate_staleness as _annotate_staleness,
     resolve_allowed_roles,
 )
+from iacorrect.retriever import annotate_staleness as _annotate_staleness
 
 logger = logging.getLogger(__name__)
 _SENTENCE_SPLIT_RE = re.compile(r"(?<!\d)\.(?:\s|$)")
