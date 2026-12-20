@@ -287,6 +287,48 @@ class TestEmbedContextMigration(HermeticEmbeddingsMixin, unittest.TestCase):
         self.assertEqual(res["reused_symbols"], 0)
         self.assertEqual(res["embedded_symbols"], _symbol_count(self.settings.db_path))
 
+    def test_crash_mid_migration_leaves_no_mixed_vectors(self):
+        """Un crash pendant le re-embed ne peut plus mélanger les versions v1/v2.
+
+        La purge atomique des vecteurs de symboles AVANT le re-embed garantit
+        qu'après un crash en cours de migration, ``vec_item_map`` ne contient
+        que des vecteurs v2 déjà écrits (ou rien) — jamais de mélange
+        sémantiquement incohérent dans les résultats de recherche. Le run
+        suivant rejoue le re-embed complet (clé méta toujours absente).
+        """
+        index_repository(self.settings, full=True, embedder=self.embedder)
+        # Index hérité : la clé méta disparaît -> re-embed global au run suivant.
+        conn = connect(self.settings.db_path)
+        conn.execute("DELETE FROM meta WHERE key = 'embed_context_version'")
+        conn.commit()
+        conn.close()
+        self.assertGreater(_symbol_count(self.settings.db_path), 0)
+
+        class _CrashEmbedder(_DeterministicEmbedder):
+            def embed_passages(
+                self, texts: list[str], batch_size: int = 64
+            ) -> list[list[float]]:
+                raise RuntimeError("crash simulé pendant le re-embed")
+
+        with self.assertRaises(RuntimeError):
+            index_repository(self.settings, full=False, embedder=_CrashEmbedder("test-model"))
+
+        # Aucun vecteur de symboles v1 ne subsiste : la purge pré-migration a
+        # tout vidé, et le crash a eu lieu avant la première écriture.
+        conn = connect(self.settings.db_path)
+        try:
+            remaining = conn.execute(
+                "SELECT COUNT(*) FROM vec_item_map WHERE item_type = 'symbol'"
+            ).fetchone()[0]
+            files = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+        finally:
+            conn.close()
+        self.assertEqual(remaining, 0)
+        self.assertGreater(files, 0)
+        # La clé méta n'a jamais été écrite : le prochain run rejoue la
+        # migration (at-least-once).
+        self.assertNotIn("embed_context_version", _meta(self.settings.db_path))
+
 
 if __name__ == "__main__":
     unittest.main()

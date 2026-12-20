@@ -241,6 +241,23 @@ def _run_index_pipeline(
         # toutes les lignes encore en base sont des candidats au re-embed,
         # indépendamment du jeu de modifications.
         candidate_paths.update(r["path"] for r in conn.execute("SELECT path FROM files"))
+        # H1 durci : purge atomique de TOUS les vecteurs de symboles AVANT le
+        # re-embed (les vecteurs de résumés ``file_summary`` sont préservés).
+        # Un crash en cours de migration ne peut plus laisser un mélange
+        # v1/v2 : la table ne contient alors que les vecteurs v2 déjà écrits
+        # (ou rien) — la recherche dégrade vers le lexical/graphe au lieu de
+        # rendre des hits sémantiquement incohérents. Le run suivant rejoue
+        # le re-embed complet (clé méta toujours absente : at-least-once).
+        with conn:
+            conn.execute(
+                """
+                DELETE FROM vec_symbols
+                WHERE item_id IN (
+                    SELECT item_id FROM vec_item_map WHERE item_type = 'symbol'
+                )
+                """
+            )
+            conn.execute("DELETE FROM vec_item_map WHERE item_type = 'symbol'")
         logger.info(
             "Embed context v%s -> v%s : re-embed global des vecteurs de symboles (one-shot).",
             stored_ctx_version,
