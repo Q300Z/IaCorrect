@@ -484,36 +484,150 @@ silencieusement ignoré.
 
 ### H4 — Learning-to-Rank auto-labelé (P3.5)
 
-- **Algorithme** : LTR (LightGBM/ranklib, ou modèle logistic/lambdaRank
-  simple) sur des **features de fusion existantes** : score BM25, cosinus
-  dense, rang graphe, degré, récence, distance de proximité ; **labels =
-  commits minés** (`mine_commit_cases` les produit déjà : fichiers modifiés
-  = positifs, co-changes strictement antérieurs = signal, leave-one-out déjà
-  en place). C'est la famille « search-and-score » de GitHub Code Search.
+> **Design figé 2026-12-20** (discussion utilisateur en 3 tours, cf.
+> `NOTES.md`). Critique indépendante faite (sous-agent en échec infra →
+> revue en session principale) : ses corrections sont **intégrées dans la
+> section ci-dessous** (marqueurs « correction A–L », détail des
+> justifications dans `NOTES.md`). Implémentation en attente du go
+> utilisateur ; les corrections s'appliquent dès le démarrage du chantier.
+
+- **Objectif premier (boussole du lot)** : permettre à un **agent LLM** de
+  parler de concepts/sujets transposables en code et de savoir **où le
+  concept est implémenté et utilisé** dans le code. La recherche est la
+  bouche d'entrée de ce raisonnement : un classement meilleur = l'agent
+  reçoit un contexte plus juste, avec moins de tours et de tokens
+  d'exploration. Les métriques (r@10/MRR sur fixture) restent le garde-fou
+  mesurable, mais l'utilité pour l'agent est le critère de fond.
+- **Algorithme** : LTR (ranklib/logistique ou petit modèle ONNX — **pas**
+  LightGBM) sur des **features de fusion** : score BM25 (par canal),
+  cosinus dense (`RetrievalHit.vector_similarity`, `retriever.py:49`),
+  canaux contributeurs (`sources`), rangs de fusion. **Correction L** : la
+  récence et la proximité ne sont **pas** calculées à ce jour dans le
+  retrieveur (grep vérifié 2026-12-20) — soit on les retire du set v1,
+  soit on les ajoute (bon marché : `commits.committed_at`, `co_changes`
+  existent) en reformulant honnêtement le coût (« à ajouter », pas
+  « déjà là »). **Correction D (objectif premier)** : ajouter les features
+  définition vs référence (correspondance FQN, arêtes `file_imports`) —
+  c'est ce qui distinguera « où le concept est **implémenté** » de « où il
+  est **utilisé** ». C'est la famille « search-and-score » de GitHub Code
+  Search. H4 ne change **pas le recall** des canaux : il apprend à
+  **re-peser la fusion**. **Correction K** : v1 = **modèle unique** ; le
+  par-corpus (doc ≠ code) est une option ultérieure (gouvernance N
+  modèles = N péremptions). Le reranker supprimé (H2) n'est **pas** un
+  prérequis : mêmes features de fusion, et sa latence (+1,8–12,4 s/requête)
+  est incompatible avec l'inférence µs.
 - **Pourquoi** : gap **G2** — RRF (K=60) fusionne par **rangs uniquement** :
   l'intensité des scores est jetée (un match BM25 écrasant et un match
   marginal au rang 2 pèsent pareil). Les labels sont **gratuits** (l'historique
   Git est déjà dans la DB) : c'est le seul endroit où IaCorrect a un avantage
   structurel sur un moteur générique.
-- **Comment l'implémenter** :
+- **Architecture** :
   1. Extraction des features depuis les hits existants (aucun nouvel index
      nécessaire) ;
-  2. Script d'entraînement (ex. `iacorrect ltr train` ou
-     `scripts/train_ltr.py`) → fichier modèle dans le data dir ; inférence
-     µs ;
-  3. Intégration : étape post-fusion (ou nouveau mode de recherche dédié),
-     clé `[search].ltr_model` (défaut off) ;
-  4. Anti-sur-ajustement : split **temporel** (le commit du cas est exclu —
-     leave-one-out déjà implémenté), gate plancher H0, re-entraînement
-    périodique sur les nouveaux commits (péremption du modèle).
-- **Comment il faut l'implémenter** (garde-fous) : **dernier chantier du lot**
-  (après H0–H2) car il exige un harness stable et des baselines mesurées ;
-  éviter les dépendances lourdes (LightGBM ~ des MB ; préférer ranklib/logistic
-  ou un petit modèle ONNX) ; risque principal = sur-ajustement au dépôt
-  d'entraînement → mesurer sur dépôt fixture distinct.
-- **Statut** : **prochain chantier** (2026-12-20) — H0 fait (gate vert),
-  labels minés disponibles, ménage H2 terminé ; le reranker supprimé n'est
-  pas un prérequis (features = fusion existante).
+  2. Entraînement (`iacorrect ltr train` ou `scripts/train_ltr.py`) →
+     fichier modèle dans le data dir ; inférence µs ;
+  3. Intégration : étape post-fusion, clé `[search].ltr_model`
+     (défaut **off**) ;
+  4. Anti-sur-ajustement : split **temporel** (leave-one-out déjà implémenté
+     — **correction J** : l'exclusion porte sur l'**unité de changement
+     entière**, pas un commit isolé, sinon fuite d'information via les
+     unités squashées), gate plancher H0, re-entraînement périodique sur
+     les nouveaux commits (péremption du modèle).
+- **Coûts** : indexation **zéro** (pas de re-embed, pas de re-index, pas de
+  bump de schéma) ; entraînement LTR **trivial sur CPU** (logistique
+  ~10 features × quelques milliers de lignes = secondes/minutes,
+  périodique) — le GPU n'y change rien ; le vrai coût = les **étapes LLM**
+  (génération de requêtes, condensé d'historique ; GPU ollama). L'embedding
+  a déjà son sidecar GPU (`:8090`) ; enrichir les `file_summary` par LLM
+  entraînerait le re-embed des vecteurs résumé (1 vecteur/fichier, borné).
+- **Usine à labels — 4 étages** :
+  - **Étage 1 — cas minés réels** : `mine_commit_cases` (Git ; filtre
+    qualité actuel : ≥ 20 car. + regex bruit + 1–5 fichiers `M`).
+    **Extension SVN mécanique** : `SvnBackend.commit_log()` existe déjà
+    (`vcs.py:383`).
+  - **Étage 2 — requêtes LLM depuis les diffs** (nouvel extracteur
+    d'entraînement, **libéral** ; le gate H0 reste strict, à part) : les
+    messages de commit peuvent être sales/absents → ne plus filtrer
+    dessus ; la requête est **générée par le LLM depuis le diff** (message
+    = indice optionnel ; le diff est la source de vérité : « s'il y a un
+    commit, c'est qu'il y a une raison »). **Gros commits non bypassés**
+    (sinon on louppe l'historique) : squash en « unités de changement »
+    (même auteur + fenêtre temporelle + recouvrement fichiers), split par
+    module/répertoire, labels **pondérés par fréquence** dans l'unité.
+    **Corrections F/H** : le squash exige un **recouvrement de fichiers**
+    (pas uniquement temporel) + une taille bornée, et les unités squashées
+    sont **pondérées moins** que les commits propres (risque : fusionner
+    des changements parallèles non liés) ; filtre de bruit au niveau du
+    **label** (pas du message) : downweight des commits format-only/
+    rename-only ; mineurs de **hard negatives** (hits de fusion que
+    l'historique n'a pas changés).
+  - **Étage 3 — requêtes synthétiques depuis les `file_summary`**
+    (famille Doc2Query/Promptagator) : N requêtes plausibles par fichier →
+    labels **sans aucun VCS** — débloque le corpus doc
+    (`/home/tboutin/docs`, pas un dépôt git) et les projets sans
+    versioning. **Correction G (règle dure, pas une intention)** : les
+    labels minés **dominent la loss** (pondération), les requêtes
+    synthétiques sont dédupliquées, en split séparé, **jamais dominantes**
+    — sinon le rangueur apprend le vocabulaire du LLM (le même modèle
+    écrit résumés et requêtes) au lieu de celui des agents/utilisateurs.
+  - **Étage 4 — feedback utilisateur persistant + graphe statique** :
+    enregistrer (requête, fichier, `content_hash` au moment du feedback,
+    horodatage) ; **maintien à jour** : fichier supprimé = drop, contenu
+    modifié = décroissance du poids, renommé = migration (même hash,
+    nouveau chemin) — réutilise le `content_hash` déjà calculé.
+    **Correction I** : la décroissance est **spécifiée** (exponentielle en
+    jours + amplitude du diff de hash) ; la migration renommage échoue si
+    contenu ET chemin changent → à l'entraînement, **re-résoudre les
+    chemins** plutôt que faire confiance aux migrations. Rien de tel dans
+    `src/` aujourd'hui (à construire). Labels faibles gratuits : relations
+    import/appel/FQN (`file_imports`, `type_relations`). `NoVcsBackend`
+    existe déjà (`vcs.py:440`).
+- **Contexte du prompt de génération de requêtes** (pas de diff nu — sinon
+  le LLM ignore le « pourquoi ») : s'assemble depuis la DB —
+  `files.summary` (résumé LLM, `db.py:430`), `class_skeleton`/`package_name`,
+  symboles touchés (`symbols` : `name`, `signature`, `doc`, `body_preview`,
+  lignes — `db.py:444-456`), `commits.message` (meilleur indice du
+  « pourquoi », `db.py:498`), `co_changes` (`db.py:488`),
+  `file_imports`/`type_relations`. Le « quoi » = diff + hunks ; le
+  « pourquoi / à quoi sert » = résumé + docstrings + message + co-changes ;
+  l'intention reste **inférée** (une approximation plausible suffit pour
+  une requête). Piège : index à HEAD vs diff historique → option précision
+  `git show <rev>:<chemin>` pour cas ambigus. Jamais de fichier entier
+  (prompt compact : résumé + symboles touchés + hunks bornés + message).
+- **Évaluation alignée sur l'objectif (corrections critiques A/B/C)** :
+  1. **Fixture « agent »** (A) : requêtes conceptuelles + fichiers attendus
+     (implémentation **et** usages), mesurée avant/après H4 — les r@10/MRR
+     sur fixtures fichiers restent le garde-fou, pas l'unique critère ;
+  2. **Plafond oracle mesuré avant l'entraînement** (C) : r@10 d'un
+     re-classement parfait du vivier existant — plafond bas = problème de
+     **recall des canaux**, pas de classement (H4 serait le mauvais
+     levier ; cf. mode intent egobot 0,336) ;
+  3. **Critères go/no-go figés dans cette ROADMAP avant de coder** (évite
+     la rationalisation a posteriori) ;
+  4. **Deux formes de requêtes d'entraînement** (B) : orientées
+     *changement* (depuis les diffs) **et** orientées *concepts* (depuis
+     résumés/co-changes) — sinon le rangueur entraîné sur le premier type
+     ne transfère pas aux requêtes de production (orientées concepts).
+- **Budget des étapes LLM (correction E)** : borne sur le nombre de
+  requêtes générées par dépôt (N derniers commits + échantillon stratifié
+  de l'historique), pas de déversement intégral de l'historique.
+- **Ordre d'attaque proposé** : pré-travail (inventaire features L +
+  plafond oracle C + fixture agent A + go/no-go figé) → Git → SVN →
+  synthétiques → feedback ; mesure egobot + gate H0 **avant toute
+  activation** ; fixture distincte (risque de sur-ajustement au dépôt
+  d'entraînement).
+- **Décisions ouvertes** : corpus doc sans git (git init vs entraîner sur
+  le code + mesurer le transfert vs labels manuels/synthétiques) ; format
+  exact du prompt de génération (à préparer sur un commit egobot) ;
+  récence/proximité : retirer ou ajouter (correction L) ; seuils
+  go/no-go à définir figés avant code.
+- **Garde-fous** : **dernier chantier du lot** (après H0–H2) car il exige
+  un harness stable et des baselines mesurées — prérequis remplis ; éviter
+  les dépendances lourdes ; risque principal = sur-ajustement → mesurer
+  sur dépôt fixture distinct ; défaut off jusqu'à mesure positive.
+- **Statut** : **design figé + corrections critiques intégrées (2026-12-20)**
+  — H0 fait (gate vert), labels minés disponibles, ménage H2 terminé ;
+  implémentation en attente du go utilisateur.
 
 ### H5 — Quantification et ANN (P3.6, conditionnel)
 

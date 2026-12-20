@@ -34,10 +34,102 @@ reproduit localement avec `GIT_CONFIG_GLOBAL=/dev/null`) → 13 helpers
 `_git` des tests devenus auto-suffisants (`-c user.name/-c user.email`) ;
 673/673 verts sans identité. `make_benchmark_fixture.py` déjà immunisé.
 
-**État** : HEAD = `73ac23f` ; arbre de travail = 3 docs (verdict/décisions
-H2/H3) + 13 fichiers tests (correctif CI). Propositions de commit :
-(1) fix CI identité git, (2) docs verdict H2 + décisions H3/H4.
-Prochaine étape : implémentation H4.
+**État** : commits signés `8c9bb5e` (fix CI identité) + `51cf887` (docs
+verdicts) — arbre propre, **non poussés** (origin/main = `73ac23f`).
+Prochaine étape : implémentation H4 (en attente du go utilisateur).
+
+**Découvert pour H4 (2026-12-20)** : `/home/tboutin/docs` n'est **pas un
+dépôt git** → `mine_commit_cases` ne peut pas y produire de labels ; les
+labels gratuits de H4 n'existent que sur les dépôts avec historique
+(egobot, IaCorrect). Pour l'LTR sur la doc : passer la doc sous git, ou
+entraîner sur le code + mesurer transfert, ou labels manuels — arbitrage
+utilisateur au démarrage de H4. Mode de recherche par défaut =
+`hybrid_graph` (fusion FTS+vec+graphe, `config.py:231`) ; le constat
+utilisateur « la doc sort surtout du FTS » vient de la fusion, pas d'un
+canal vectoriel éteint. Coût H4 : indexation **zéro** (pas de re-embed,
+pas de re-index, pas de bump schéma) ; recherche **négligeable**
+(features déjà calculées puis jetées à la fusion RRF, inférence µs/hit).
+
+**H4 — axes labels discutés avec l'utilisateur (2026-12-20)** : ① qualité
+des messages déjà filtrée (`benchmark.py:119` : ≥ 20 car. + regex bruit
+chore/release/merge + 1–5 fichiers `M`) — la vraie limite est la **quantité**
+(egobot ~40 cas) et la qualité « comme requête » ; ② axes proposés/validés :
+**historique condensé par LLM** (batchs par fichier → requêtes descriptives +
+`file_summary` enrichi ; aucun ré-écriture du Git, artefacts dérivés
+seulement) et **requêtes synthétiques depuis les `file_summary`** (aucun VCS
+requis → débloque le corpus doc sans git et les projets sans versioning ;
+famille Doc2Query/Promptagator) ; ③ sans VCS : `NoVcsBackend` existe déjà
+(`vcs.py:440`) — options = requêtes synthétiques / labels faibles du graphe
+statique / **feedback persistant à construire** (rien dans `src/` aujourd'hui,
+grep « feedback » vide) / `git init` en pragmatique ; ④ SVN :
+`SvnBackend.commit_log()` existe déjà (`vcs.py:383`) → le minage SVN est une
+extension mécanique du minage Git. Intégration dans ROADMAP au démarrage H4.
+
+**H4 — raffinement labels (2026-12-20, 2e tour utilisateur)** : ① **ne plus
+filtrer sur la qualité du message** (les messages peuvent être sales/absents) :
+pour l'entraînement LTR, la requête est **générée par LLM depuis le diff**
+(le message = indice optionnel) — le diff est la source de vérité (« s'il y a
+un commit, c'est qu'il y a une raison ») ; **les gros commits ne sont pas
+bypassés** : squashing en « unités de changement » (fenêtre temporelle même
+auteur + recouvrement fichiers) + split des gros commits par module/répertoire
++ labels pondérés par fréquence ; **distinction à garder** : le gate benchmark
+reste strict (paires propres pour mesurer), l'entraînement devient libéral
+(2 extracteurs, zéro risque pour le gate). ② **feedback persistant à maintenir** :
+enregistrer (requête, fichier, `content_hash` au moment du feedback, horodatage) ;
+à l'entraînement → fichier supprimé = drop, contenu modifié = décroissance du
+poids, renommé = migration (même hash, nouveau chemin) ; réutilise le
+`content_hash` déjà calculé (invalidation re-embed). ③ **coût CPU/GPU** :
+l'entraînement LTR lui-même est trivial (logistique ~10 features × quelques
+milliers de lignes = secondes/minutes CPU, périodique) — le GPU n'y change
+rien ; le vrai coût = les **étapes LLM** (génération requêtes, condensé
+historique) qui dépendent du GPU de l'ollama ; l'embedding a déjà son sidecar
+GPU (:8090) ; enrichir les `file_summary` par LLM impacterait le re-embed des
+vecteurs résumé (1 par fichier, borné, sidecar GPU).
+
+**H4 — contexte du prompt de génération de requêtes (2026-12-20, 3e tour)** :
+un diff nu ne suffit pas (pas le « pourquoi ») ; mais le contexte est **déjà
+indexé** — le prompt s'assemble depuis la DB : `files.summary` (résumé LLM,
+`db.py:430`), `class_skeleton`/`package_name`, `symbols` touchés (`name`,
+`signature`, `doc` docstring, `body_preview`, lignes — `db.py:444-456`),
+`commits.message` (meilleur indice du « pourquoi », `db.py:498`),
+`co_changes` (`db.py:488`), `file_imports`/`type_relations`. Le « quoi » vient
+du diff+hunks, le « pourquoi/à quoi sert » du résumé+docstrings+message+
+co-changes ; l'intention reste **inférée** (approximative suffisante pour une
+requête). Piège : index à HEAD vs diff historique → option précision
+`git show <rev>:<chemin>` pour cas ambigus. Coût : jamais de fichier entier,
+prompt compact (résumé + symboles touchés + hunks bornés + message).
+
+**H4 — critique indépendante (2026-12-20, 4e tour)** : sous-agent `relecteur`
+échec infra 2× (« Model unavailable: local/qwen4-35b ») → critique faite en
+session principale (règle relance), sur vérifications code. **Constats
+vérifiés** : `RetrievalHit` (`retriever.py:34-57`) porte `score`/`sources`/
+`vector_similarity` (cosinus brut conservé, l.49) ; BM25 par canal
+(`:180/:207/:233`) ; fusion RRF par rangs uniquement (`:641-649`) ; tables
+DB confirmées (`files.summary` `db.py:430`, `symbols.body_preview` `:452`,
+`commits.message` `:498`, `co_changes` `:488`, `commit_files` `:503`).
+**Incohérence code** : `recency`/`proximity` ABSENTS de `retriever.py`
+(grep vide) → l'affirmation « features déjà calculées » ne vaut que pour
+BM25/cosinus/rangs/sources ; récence+proximité à ajouter (bon marché :
+`commits.committed_at`, `co_changes` existent) ou retirer du set v1.
+**Corrections avant implémentation** : (1) inventaire features honnête ;
+(2) éval alignée objectif-agent (concept→implémentation/usages, tours/tokens)
++ plafond oracle de re-ranking mesuré avant entraînement (H4 ne répare pas le
+recall — mode intent egobot 0,336 possiblement recall) + critères go/no-go
+figés ; (3) mismatch distribution : requêtes d'entraînement orientées
+changement (diffs) vs production orientées concepts → générer les deux
+formes. Autres points : squash = risque de fusion de changements non liés
+(exiger recouvrement fichiers, pondérer < commit propre) ; biais Doc2Query
+(même LLM résumés+requêtes → minés dominent la loss, règle dure) ; bruit
+label-level (commits format/rename-only → downweight + hard negatives) ;
+décroissance feedback sous-spécifiée + migration renommage échoue si contenu
+ET chemin changent ; leave-one-out doit exclure l'unité de changement entière.
+**Verdict** : architecture solide (défaut off, gate H0, µs, pas d'index),
+les 3 corrections sont des raffinements, pas une refonte.
+**Suites (5e tour utilisateur)** : toutes les corrections (A–L) intégrées
+dans la ROADMAP H4 (section réécrite, marqueurs « correction X ») ; ordre
+d'attaque mis à jour avec le pré-travail (inventaire features L, plafond
+oracle C, fixture agent A, go/no-go figé) ; décisions ouvertes étendues
+(récence/proximité à retirer ou ajouter ; seuils go/no-go).
 
 ## Session 2026-12-20 (matin) — post-indexation : gates verts + H2 mesuré
 
