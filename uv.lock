@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12, <3.14"
 resolution-markers = [
     "python_full_version >= '3.13'",
@@ -313,7 +313,7 @@ requires-dist = [
     { name = "tree-sitter-html", specifier = ">=0.23.0" },
     { name = "tree-sitter-java", specifier = ">=0.23.0" },
     { name = "tree-sitter-markdown", specifier = ">=0.5.0" },
-    { name = "tree-sitter-prisma", git = "https://github.com/victorhqc/tree-sitter-prisma?rev=v1.6.0" },
+    { name = "tree-sitter-prisma", git = "https://github.com/victorhqc/tree-sitter-prisma?rev=3556b2c1f20ec9ac91e92d32c43d9d2a0ca3cc49" },
     { name = "tree-sitter-rust", specifier = ">=0.24.0" },
     { name = "tree-sitter-sql", specifier = ">=0.3.0" },
     { name = "tree-sitter-typescript", specifier = ">=0.23.0" },
@@ -880,7 +880,7 @@ wheels = [
 [[package]]
 name = "tree-sitter-prisma"
 version = "1.6.0"
-source = { git = "https://github.com/victorhqc/tree-sitter-prisma?rev=v1.6.0#3556b2c1f20ec9ac91e92d32c43d9d2a0ca3cc49" }
+source = { git = "https://github.com/victorhqc/tree-sitter-prisma?rev=3556b2c1f20ec9ac91e92d32c43d9d2a0ca3cc49#3556b2c1f20ec9ac91e92d32c43d9d2a0ca3cc49" }
 
 [[package]]
 name = "tree-sitter-rust"

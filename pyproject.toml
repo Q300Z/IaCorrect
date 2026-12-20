@@ -20,8 +20,10 @@ dependencies = [
     "tree-sitter-c-sharp>=0.23.0",
     "tree-sitter-elixir>=0.3.0",
     "tree-sitter-cpp>=0.23.0",
-    # Not published on PyPI: pinned git tag, built from source by uv.
-    "tree-sitter-prisma @ git+https://github.com/victorhqc/tree-sitter-prisma@v1.6.0",
+    # Not published on PyPI: pinned to an exact commit — the v1.6.0 tag is
+    # mutable and would let a rebuild pick up different sources. Built from
+    # source by uv (needs a C toolchain).
+    "tree-sitter-prisma @ git+https://github.com/victorhqc/tree-sitter-prisma@3556b2c1f20ec9ac91e92d32c43d9d2a0ca3cc49",
 ]
 
 [project.scripts]
