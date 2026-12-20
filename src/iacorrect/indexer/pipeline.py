@@ -445,21 +445,31 @@ def _version_fingerprint() -> str:
 
 
 def _dirty_set_fingerprint(settings: Settings, rel_paths: set[str]) -> str:
-    """SHA-256 of (path, mtime_ns, size) for each dirty path, sorted.
+    """SHA-256 of (path, content hash) for each dirty path, sorted.
 
-    Same currency as the staleness annotations elsewhere in the tool (mtime +
-    size), so a file edited between runs changes the hash even when the VCS
-    still reports the same path set.
+    Content-based — NOT mtime + size: an edit that preserves both (a
+    same-size rewrite, or ``touch -r`` restoring the timestamp) must still
+    bust the E2 short-circuit. This matches the currency of the staleness
+    annotations elsewhere in the tool (``sha256_text(read_text_robust(path))``,
+    the exact computation used for per-file ``content_hash``). The dirty set
+    is the set of uncommitted changes — small, and read by the extractor
+    anyway on the runs where the fingerprint does not match.
     """
     digest = hashlib.sha256()
     for rel in sorted(rel_paths):
+        full = settings.repo_dir / rel
         try:
-            st = (settings.repo_dir / rel).stat()
-            digest.update(f"{rel}\t{st.st_mtime_ns}\t{st.st_size}\n".encode())
+            content_hash = (
+                _extractors.sha256_text(_extractors.read_text_robust(full))
+                if full.is_file()
+                else None
+            )
         except OSError:
-            # Disappeared between enumeration and fingerprinting: sentinel so
-            # the hash can never equal a run where the file was present.
-            digest.update(f"{rel}\t-\t-\n".encode())
+            # Unreadable or disappeared between enumeration and
+            # fingerprinting: sentinel so the hash can never equal a run
+            # where the file was present and readable.
+            content_hash = None
+        digest.update(f"{rel}\t{content_hash or '-'}\n".encode())
     return digest.hexdigest()
 
 
@@ -551,7 +561,7 @@ def _compute_change_set(
                 deleted_paths.add(p)
 
         # E2 : fingerprint of the run state — (head_rev, dirty set by
-        # path+mtime+size, extractor versions). When it matches the value
+        # path+content hash, extractor versions). When it matches the value
         # persisted at the end of the previous run, the working tree is
         # byte-identical to what was indexed last: skip the prev_dirty
         # re-verification and the stale_rows scan, and drop the dirty

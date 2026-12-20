@@ -12,6 +12,7 @@ TestReindexFingerprint pins its short-circuit semantics.
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -364,6 +365,52 @@ class TestReindexFingerprint(unittest.TestCase):
                 "150",
                 set(),
             )
+            self.assertIn("src/a.py", candidates)
+            self.assertIn("src/a.py", dirty)
+            conn.close()
+
+    def test_content_change_preserving_mtime_and_size_breaks_shortcircuit(self) -> None:
+        """Le fingerprint E2 est par CONTENU, pas par mtime+size.
+
+        Trou corrigé : une réécriture qui préserve taille ET mtime (touch -r,
+        rewrite à taille égale) doit invalider le court-circuit — sinon
+        ``iacorrect index`` skipperait un fichier réellement modifié.
+        """
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "src").mkdir()
+            a = root / "src" / "a.py"
+            original = "class A:\n    pass\n"
+            replacement = "class A:\n    pasq\n"  # même longueur, contenu différent
+            self.assertEqual(len(original), len(replacement))
+            a.write_text(original, encoding="utf-8")
+            st_before = a.stat()
+            settings, conn = self._seed(root, last_indexed_commit="150")
+            fp_dirty_before = _dirty_set_fingerprint(settings, {"src/a.py"})
+            conn.execute(
+                "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+                (
+                    FINGERPRINT_META_KEY,
+                    _fingerprint_value("150", fp_dirty_before, _version_fingerprint()),
+                ),
+            )
+            conn.commit()
+            # Réécriture à taille identique, mtime restauré : le couple
+            # (mtime_ns, size) ne bouge pas, le contenu si.
+            a.write_text(replacement, encoding="utf-8")
+            os.utime(a, ns=(st_before.st_atime_ns, st_before.st_mtime_ns))
+            self.assertEqual(a.stat().st_size, st_before.st_size)
+            self.assertEqual(a.stat().st_mtime_ns, st_before.st_mtime_ns)
+
+            candidates, _deleted, dirty, _fp = _compute_change_set(
+                conn,
+                settings,
+                _FakeVcs(head="150", dirty=("src/a.py",)),
+                "150",
+                "150",
+                set(),
+            )
+            # Pas de court-circuit : le contenu a changé.
             self.assertIn("src/a.py", candidates)
             self.assertIn("src/a.py", dirty)
             conn.close()
