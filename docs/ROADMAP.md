@@ -608,17 +608,44 @@ silencieusement ignoré.
      *changement* (depuis les diffs) **et** orientées *concepts* (depuis
      résumés/co-changes) — sinon le rangueur entraîné sur le premier type
      ne transfère pas aux requêtes de production (orientées concepts).
+- **Mesure du plafond oracle (pré-travail C, 2026-12-20) — dépôt de
+  référence pivoté vers `rtl8821ce_new`** (pilote WiFi, 211 commits git,
+  740 fichiers ; l'index egobot s'est révélé dégradé : `vec_summaries=0`
+  phase LLM jamais lancée + vecteurs symboles quasi absents — ses chiffres
+  « hybrid » antérieurs sont à requalifier). Après rebuild d'index sain :
+  - **Base de cas** : 66 cas minés sur 158 commits (`--no-merges`) ;
+    rejets : 29 messages < 20 car., 7 bruit regex, 54 commits hors code
+    (Makefile/scripts/tests), 2 > 5 fichiers.
+  - **hybrid_graph (niveau fichier)** : cur r@10 = 0,517 / mrr = 0,436 ;
+    re-classement parfait du top-50 → r@10 = **0,858** (marge +0,34) ;
+    top-100 → 0,881 ; oracle_any@100 = **0,924**.
+  - **sym_hybrid (niveau symbole)** : cur r@10 = 0,444 / mrr = 0,368 ;
+    parfait top-50 → **0,608** (marge +0,16) ; oracle_any@100 = **0,697**.
+  - **Lecture** : H4 est un **bon levier** — la marge de re-pesage est
+    grande (surtout canal fichier) ; mais **7,6 % des cas (fichier) /
+    30 % (symbole) ont leur cible hors top-100** : échec de *recall* des
+    canaux, non rattrapable par H4 (bornes honnêtes à figer dans le
+    go/no-go). Le classifieur parfait est une borne haute ; un LTR réel
+    n'en captera qu'une fraction.
+- **Bug extracteur `.c` découvert par le pré-travail (corrigé)** :
+  `CppExtractor.extensions` omettait `.c` (et `classify_file_role` aussi →
+  rôle « config ») ; 232 des 740 fichiers de rtl8821ce (les `.c`, y compris
+  `core/rtw_mlme_ext.c`) étaient silencieusement ignorés — la grammaire
+  tree-sitter-cpp parse le C pur. Corrigé : `.c` ajouté aux deux endroits +
+  test (`test_plain_c_source_is_extracted`). Effet : index 492 → **721
+  fichiers**, 442 → **4 306 symboles**, cas minés 20 → **66**. Gates verts
+  (ruff, mypy, 674/674, check_benchmark 4/4).
 - **Budget des étapes LLM (correction E)** : borne sur le nombre de
   requêtes générées par dépôt (N derniers commits + échantillon stratifié
   de l'historique), pas de déversement intégral de l'historique.
 - **Ordre d'attaque proposé** : pré-travail (inventaire features L +
   plafond oracle C + fixture agent A + go/no-go figé) → Git → SVN →
-  synthétiques → feedback ; mesure egobot + gate H0 **avant toute
+  synthétiques → feedback ; mesure **rtl8821ce** + gate H0 **avant toute
   activation** ; fixture distincte (risque de sur-ajustement au dépôt
   d'entraînement).
 - **Décisions ouvertes** : corpus doc sans git (git init vs entraîner sur
   le code + mesurer le transfert vs labels manuels/synthétiques) ; format
-  exact du prompt de génération (à préparer sur un commit egobot) ;
+  exact du prompt de génération (à préparer sur un commit rtl8821ce) ;
   récence/proximité : retirer ou ajouter (correction L) ; seuils
   go/no-go à définir figés avant code.
 - **Garde-fous** : **dernier chantier du lot** (après H0–H2) car il exige
@@ -627,7 +654,9 @@ silencieusement ignoré.
   sur dépôt fixture distinct ; défaut off jusqu'à mesure positive.
 - **Statut** : **design figé + corrections critiques intégrées (2026-12-20)**
   — H0 fait (gate vert), labels minés disponibles, ménage H2 terminé ;
-  implémentation en attente du go utilisateur.
+  **pré-travail en cours** : plafond oracle mesuré sur rtl8821ce (66 cas,
+  voir ci-dessus) ; reste : inventaire features L, fixture agent A,
+  go/no-go figé.
 
 ### H5 — Quantification et ANN (P3.6, conditionnel)
 

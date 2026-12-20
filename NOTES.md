@@ -3,6 +3,59 @@
 > Condensé le 2026-12-19. Historique détaillé : `git log` ; chiffres
 > benchmark : `README.md`.
 
+## Session 2026-12-20 (pre-travail H4) — pivot rtl8821ce + bug extracteur `.c`
+
+**Pivot du pré-travail H4** : l'index egobot s'est révélé non exploitable
+pour la mesure du plafond oracle — `vec_summaries=0` (phase LLM `--summarize`
+jamais lancée, opt-in), symboles quasi sans vecteurs, et l'utilisateur
+propose `/home/tboutin/Documents/drivers/rtl8821ce_new` (dépôt pilote WiFi
+rtl8821ce, **211 commits git / 740 fichiers suivis**, historique 2018→2026,
+index existant `.iacorrect/rtl8821ce.db`).
+
+**Bug critique découvert — fichiers `.c` silencieusement ignorés** :
+`CppExtractor.extensions` contenait `.cpp/.cc/.cxx/.c++/.hpp/.hh/.hxx/.h++/.h`
+mais **pas `.c`** ; `classify_file_role` omettait aussi `.c` (→ rôle
+« config »). Conséquence sur rtl8821ce : 232 des 740 fichiers suivis
+(tous les `.c`, dont `core/rtw_mlme_ext.c` 482 Ko, `hal8821c_fw.c` 2,5 Mo)
+jamais indexés → 101 commits sur 158 rejetés par le mineur de cas benchmark
+(fichiers modifiés absents de `files WHERE file_role='code'`), seulement
+20 cas minés et **tous ciblant des `.h` sans symboles** (sym_hybrid oracle
+= 0 partout — mesure invalide). La grammaire tree-sitter-cpp parse le C pur
+(sous-ensemble) ; les `.h` C étaient déjà indexés avec `language="cpp"`.
+
+**Correctif appliqué (non commité)** : ① `cpp_extractor.py` — `".c"` ajouté
+aux `extensions` (commentaire mis à jour) ; ② `base.py`
+`classify_file_role` — `".c"` → rôle `code` ; ③ tests :
+`test_plain_c_source_is_extracted` (fixture C : 2 fonctions + include →
+langage cpp, rôle code, symboles extraits) + assertions
+`classify_file_role("core/rtw_mlme_ext.c")=="code"` et `".c" in
+supported_extensions()`. **Gates verts** : ruff OK, mypy OK (56 fichiers),
+unittest **674/674** (+1), `check_benchmark.sh` 4/4 sans violation de
+plancher.
+
+**Réindexation rtl8821ce** : l'incrémental n'a rien vu (HEAD ==
+`last_indexed_commit`, arbre propre → ensemble de changements vide, la
+logique est git-diff) ; rebuild `iacorrect index --full` **fait** :
+721 fichiers (vs 492), **4 306 symboles** (vs 442, ×10), 4 306 vecteurs
+symbole, 122 co-changes, 2 889 ui_strings.
+
+**Plafond oracle mesuré (66 cas minés / 158 commits)** : rejets du mineur =
+29 msg<20 car., 7 bruit regex, 54 commits hors code (Makefile/scripts/tests),
+2 >5 fichiers. **hybrid_graph** : cur r@10=0,517/mrr=0,436 ; parfait top-50
+→ **0,858** (marge +0,34) ; top-100 → 0,881 ; oracle_any@100=0,924.
+**sym_hybrid** : cur r@10=0,444/mrr=0,368 ; parfait top-50 → **0,608**
+(+0,16) ; oracle_any@100=0,697. **Lecture** : H4 = bon levier (grande marge
+de re-pesage, surtout canal fichier), mais 7,6 % (fichier) / 30 % (symbole)
+des cibles hors top-100 = échec de recall non rattrapable par H4 — bornes
+honnêtes à figer dans le go/no-go.ROADMAP H4 mise à jour (pivot rtl8821ce,
+mesures, bug `.c`, statut pré-travail).
+
+**NB egobot** : si on revient un jour à egobot pour la mesure, il faudra
+d'abord (a) lancer la phase `--summarize` (sinon pas de canal vectoriel
+fichier) et (b) vérifier les vecteurs symboles. Le benchmark « historique »
+cité plus haut (sym_hybrid 0,635/0,614) a donc été mesuré sur un index
+dégradé — à requalifier.
+
 ## Session 2026-12-20 (soir) — intégration des correctifs distants (73ac23f)
 
 **8 commits distants récupérés** (`1a8aee2..73ac23f`, pull ff après
