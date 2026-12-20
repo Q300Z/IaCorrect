@@ -223,6 +223,7 @@ def classify_file_role(rel_path: str) -> str:
             ".cs",
             ".ex",
             ".exs",
+            ".c",
             ".cpp",
             ".cc",
             ".cxx",

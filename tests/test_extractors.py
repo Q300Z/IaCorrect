@@ -408,7 +408,9 @@ const saveClient = (data) => {
         self.assertEqual(classify_file_role("src/main/java/Foo.java"), "code")
         self.assertEqual(classify_file_role("web/edit.jsp"), "code")
         self.assertEqual(classify_file_role("conf/applicationContext.xml"), "config")
+        self.assertEqual(classify_file_role("core/rtw_mlme_ext.c"), "code")
         self.assertIn(".jsp", supported_extensions())
+        self.assertIn(".c", supported_extensions())
 
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -1554,6 +1556,29 @@ bool Token::validate(const std::string& token) const {
 
     def _extract(self, code: str, path: str = "src/acme/auth/token.cpp") -> CppExtractor:
         return CppExtractor().extract(path, code, sha256_text(code))
+
+    def test_plain_c_source_is_extracted(self) -> None:
+        """Les sources C purs (``.c``) passent par la grammaire C++ (sous-ensemble)."""
+        code = """#include <rtw_mlme.h>
+#include <hal_com.h>
+
+static u32 rtw_mlme_deauth_timeout(struct mlme_priv *pmlmepriv)
+{
+    return pmlmepriv->deauth_timeout;
+}
+
+void rtw_mlme_init(struct rtw_mlme_priv *priv)
+{
+    priv->state = RTW_STATE_INIT;
+}
+"""
+        ext = self._extract(code, path="core/rtw_mlme_ext.c")
+        self.assertEqual(ext.language, "cpp")
+        self.assertEqual(ext.file_role, "code")
+        names = {s.name for s in ext.symbols}
+        self.assertIn("rtw_mlme_deauth_timeout", names)
+        self.assertIn("rtw_mlme_init", names)
+        self.assertIn("rtw_mlme.h", ext.imports)
 
     def test_symbols_relations_and_skeleton(self) -> None:
         ext = self._extract(self.EX_FIXTURE)

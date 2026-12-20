@@ -409,8 +409,9 @@ def _is_inside_throw(node: Node) -> bool:
 class CppExtractor:
     """Tree-sitter extractor for C++ sources and headers."""
 
-    #: ``.h`` is included on purpose: the C++ grammar parses C headers too.
-    extensions: tuple[str, ...] = (".cpp", ".cc", ".cxx", ".c++", ".hpp", ".hh", ".hxx", ".h++", ".h")
+    #: ``.h`` and ``.c`` are included on purpose: the C++ grammar parses C
+    #: headers and C sources too (plain C is a subset of what it handles).
+    extensions: tuple[str, ...] = (".c", ".cpp", ".cc", ".cxx", ".c++", ".hpp", ".hh", ".hxx", ".h++", ".h")
     # Common CMake/IDE build directories (``build`` is not in BASE_EXCLUDED_DIRS).
     EXCLUDED_DIRS: frozenset[str] = frozenset(
         {"build", "out", "cmake-build-debug", "cmake-build-release"}
