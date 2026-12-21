@@ -70,6 +70,7 @@ class _ScriptedLLM:
         model: str,
         timeout: float = 180.0,
         api_key: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> None:
         self.base_url = base_url
         self.model = model

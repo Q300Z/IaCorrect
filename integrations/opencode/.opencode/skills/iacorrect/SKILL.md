@@ -10,9 +10,11 @@ compatibility: opencode >= 2.0.0
 # IaCorrect Skill
 
 IaCorrect indexes a repository (Git, SVN, or plain directory) into a SQLite database
-(FTS5 + sqlite-vec + type/co-change graph) and exposes 6 tools:
+(FTS5 + sqlite-vec + type/co-change graph) and exposes 10 tools:
 `iacorrect_stats`, `iacorrect_bootstrap`, `iacorrect_search`, `iacorrect_analyze`,
-`iacorrect_index`, `iacorrect_query`.
+`iacorrect_index`, `iacorrect_query`, plus the granular 100 % SQL tools
+`iacorrect_find_references`, `iacorrect_find_implementations`, `iacorrect_skeleton`
+and `iacorrect_ui_strings` (no embedder, no LLM — instant).
 
 ## Workflow
 
@@ -37,7 +39,14 @@ IaCorrect indexes a repository (Git, SVN, or plain directory) into a SQLite data
 - **Locate a pattern** (« où est ce pattern ? »): `iacorrect_search` / `iacorrect_analyze`
   return ranked candidates. Default scores are RRF fusion scores (~0.02–0.05 for top
   hits); the calibrated 0.45 threshold applies to cosine similarity (`min_sim`), not to
-  RRF — never compare the two.
+  RRF — never compare the two. `iacorrect_analyze` also reports a `confidence` field
+  (high/medium/low) derived from candidate scores: **`low` means the ticket is probably
+  out of scope** — say so instead of inventing a diagnosis.
+- **Target a known symbol** (« où est utilisé/défini `X` ? »): the granular tools beat grep
+  and full-file reads — `iacorrect_find_references` (exact symbol references),
+  `iacorrect_find_implementations` (classes extending/implementing a type),
+  `iacorrect_skeleton` (file structure before reading it), `iacorrect_ui_strings` (trace a
+  user-visible label back to its source). All are instant SQL lookups on the index.
 - **Enumerate exhaustively** (« liste tout »): use `iacorrect_query` for structural
   questions answered by the index itself — fields of a type, classes extending/implementing
   X, files importing a symbol, schema exploration. Read `references/schema-map.md` first

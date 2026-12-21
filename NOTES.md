@@ -112,10 +112,55 @@ Implémentation :
   repli WAL actif, toml, flag CLI) ; `tests/test_indexer_phases.py` adapté
   (signature `_fingerprint_value` + `_path_set_fingerprint`).
 
-**Prochaines étapes** : P2 — ① confiance (`[search].min_score/max_score`
-déjà là — vérifier/câbler l'exposition aux outils MCP) ; ② robustesse
-`chat_json` (réparation JSON tronqué, détection backend) ; ③ outils MCP
-granulaires (6 actuels, `tool-spec.json`).
+### P2 — FAIT (commit signé, 2026-12-21)
+
+Gates : ruff ✓, mypy 0/59 ✓, unittest 797/797 ✓ (1 skip, +32 tests P2),
+check_integrations ✓, check_benchmark 4/4 ✓.
+
+Implémentation :
+- **P2-8 confiance + seuils analyze** (`analyzer.py`, `cli/commands.py`) :
+  `sym_hits`/`file_hits` fenêtrés par `[search].min_score/max_score` (score
+  final post-RRF, mêmes sémantiques que le CLI search) ; canal `test_hits`
+  délibérément non filtré (soutien) ; défaut None = aucun filtrage. Champ
+  `confidence` (high/medium/low) dans la sortie `analyze_issue` (donc dans
+  `--json`) : `lo_anchor = settings.search_min_score` sinon 0,02 ;
+  `hi_anchor = lo_anchor × 2,5` ; low = aucun candidat ou best < lo.
+  Affichage texte `=== CONFIDENCE ===` dans `_handle_analyze`. Échelle :
+  rang 1 mono-canal RRF ≈ 0,0164 (rrf_k=60) + prior fichier plafonné.
+- **P2-9 robustesse LLM** (`llm.py`, `config.py` + 4 sites de
+  construction) : `_repair_truncated_json` (scan pile délimiteurs/état
+  chaîne/échappement, refermeture, trim virgules pendantes) +
+  `_UNCLOSED_FENCE_RE` (fences ```json non refermées) dans
+  `extract_json_object` ; `chat_json` double le budget max_tokens à chaque
+  retry (plafonné 4096) ; `LLMClient(reasoning_effort=)` ajoute
+  `payload["reasoning_effort"]` seulement si défini (None = zéro rupture) —
+  remplace le patch externe pour gemma4:26b. Config `[llm].reasoning_effort`
+  / env `LLM_REASONING_EFFORT` (toml > env), propagé aux 4 constructions
+  LLMClient (analyzer, llm_phases ×2, agent_unindexed). Un seul knob pour
+  LLM analyse ET résumé.
+- **P2-10 outils granulaires MCP** : `embedder` optionnel dans
+  `HybridRetriever` (garde `_require_embedder` levée uniquement quand des
+  vecteurs sont réellement consultés) ; 4 sous-commandes CLI
+  (`find-references`, `find-implementations`, `skeleton`, `ui-strings`,
+  handlers `_handle_*` dans commands.py, modèle `_handle_query` sans
+  embedder ni LLM) ; 4 outils `iacorrect_*` dans `tool-spec.json`
+  (10 au total, source de vérité) ; handlers plugin TS factorisés
+  (`addGranularTool`, pilotés par la spec) ; sections `## iacorrect_*`
+  dans `references/parameters.md` + SKILL.md ; `main()` charge le workspace
+  pour les 4 commandes (sinon `--project` ignoré).
+- Tests : `tests/test_analyzer_p2_confidence.py` (7),
+  `tests/test_cli_granular_tools.py` (14), `tests/test_llm.py` (+11 :
+  réparation JSON, budget retry, reasoning_effort) ; `test_tool_spec.py`
+  adapté (EXPECTED_TOOLS 10, regex rejectUnknownKeys factorisée) ;
+  `test_e2e_pipeline.py` (`_ScriptedLLM` accepte reasoning_effort).
+- Docs : `docs/CONFIGURATION.md` (`[llm].reasoning_effort` + note
+  confiance/seuils analyze), `iacorrect.example.toml`, template
+  `config init` (config_cmd.py).
+
+**Prochaines étapes** : P3 — ① extracteurs 11 `.css/.scss` (immédiat,
+front_application/front_portailCitoyens) ; ② 12 `.dart/.kt/.swift/.m/.mm`
+(grammars tree-sitter à évaluer) ; ③ champ `unindexed_extensions` dans
+stats/analyze --json.
 
 ## Session 2026-12-21 (quater) — réparation symboles + bug commit_files + benchmark v5 canonique
 

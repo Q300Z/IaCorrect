@@ -439,6 +439,64 @@ export default Plugin.define({
           return { content: await runIaCorrect(root, cmd) };
         },
       });
+
+      // P2-10 : outils granulaires (find_references, find_implementations,
+      // skeleton, ui_strings) — handlers entièrement pilotés par la spec :
+      // positionnels dans l'ordre de la spec puis drapeaux ; `repo`/`db` sont
+      // portés par pushOverrides et `project` par defaultScopeArgs (jamais
+      // émis deux fois). Aucun embedder/LLM côté CLI : réponse immédiate.
+      const addGranularTool = (
+        short: string,
+        specName: string,
+        positional: string,
+      ): void => {
+        const spec = SPECS_BY_NAME.get(specName)!;
+        editor.add({
+          name: spec.name,
+          description: spec.description,
+          input: buildInputSchema(spec),
+          async execute(input, context) {
+            const args = input as AnyArgs;
+            const rejected = rejectUnknownKeys(
+              args,
+              short,
+              acceptedKeys(spec),
+            );
+            if (rejected) return { content: rejected };
+            const root = resolveRoot(context);
+            if (!args.repo && !args.db) {
+              const missing = missingIndexHint(root);
+              if (missing) return { content: missing };
+            }
+            const positionalArgs: string[] = [];
+            const flagArgs: string[] = [];
+            for (const [pname, param] of Object.entries(spec.params)) {
+              // repo/db → pushOverrides ; project → defaultScopeArgs.
+              if (pname === "repo" || pname === "db" || pname === "project") continue;
+              const value = args[pname];
+              if (value === undefined || value === null || value === false) continue;
+              if (param.positional && pname === positional) {
+                positionalArgs.push(String(value));
+              } else if (param.flag) {
+                if (value === true) flagArgs.push(param.flag);
+                else flagArgs.push(param.flag, String(value));
+              }
+            }
+            const cmd = [spec.cli_command, ...positionalArgs, ...flagArgs];
+            const scope =
+              args.repo || args.db
+                ? []
+                : defaultScopeArgs(root, args.project as string | undefined);
+            cmd.push(...scope);
+            pushOverrides(cmd, root, args);
+            return { content: await runIaCorrect(root, cmd) };
+          },
+        });
+      };
+      addGranularTool("find_references", "iacorrect_find_references", "symbol");
+      addGranularTool("find_implementations", "iacorrect_find_implementations", "type_name");
+      addGranularTool("skeleton", "iacorrect_skeleton", "file");
+      addGranularTool("ui_strings", "iacorrect_ui_strings", "query");
     });
   },
 });

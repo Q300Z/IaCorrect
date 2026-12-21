@@ -275,6 +275,10 @@ class Settings:
         default_factory=lambda: _env("LLM_BASE_URL", "http://localhost:11434/v1")
     )
     llm_model: str = field(default_factory=lambda: _env("LLM_MODEL", "qwen4:32b"))
+    #: P2-9 — ``[llm].reasoning_effort`` (env ``LLM_REASONING_EFFORT``) :
+    #: pilotage du raisonnement des modèles hybrides (ex. ``"none"`` pour
+    #: gemma4:26b). ``None`` = champ absent du payload (zéro rupture).
+    reasoning_effort: str | None = field(default_factory=lambda: _env_opt("LLM_REASONING_EFFORT"))
     summary_llm_base_url: str = field(
         default_factory=lambda: _env(
             "SUMMARY_LLM_BASE_URL", _env("LLM_BASE_URL", "http://localhost:11434/v1")
@@ -489,6 +493,7 @@ class Settings:
                 immutable_reads=ws.storage_immutable_reads,
                 llm_base_url=ws.llm_base_url,
                 llm_model=ws.llm_model,
+                reasoning_effort=ws.llm_reasoning_effort,
                 summary_llm_base_url=ws.summary_llm_base_url,
                 summary_llm_model=ws.summary_llm_model,
                 summary_workers=ws.summary_workers,
@@ -580,6 +585,8 @@ class WorkspaceConfig:
     llm_model: str
     embedding_model: str
     embedding_url: str | None = None
+    #: P2-9 — ``[llm].reasoning_effort`` ; répercuté dans Settings.
+    llm_reasoning_effort: str | None = None
     #: P1.7 — ``[storage].immutable_reads`` ; répercuté dans Settings par
     #: ``settings_for_project`` et lu directement par les connexions
     #: lecture-seule multi-projets (WorkspaceRetriever).
@@ -690,6 +697,10 @@ class WorkspaceConfig:
             llm_sec.get("base_url") or _env("LLM_BASE_URL", "http://localhost:11434/v1")
         )
         llm_model = str(llm_sec.get("model") or _env("LLM_MODEL", "qwen4:32b"))
+        # P2-9 : effort de raisonnement (modèles hybrides type gemma4:26b) —
+        # toml > env ; absent = champ omis du payload LLM (zéro rupture).
+        raw_reasoning_effort = llm_sec.get("reasoning_effort") or _env_opt("LLM_REASONING_EFFORT")
+        llm_reasoning_effort = str(raw_reasoning_effort) if raw_reasoning_effort else None
         summary_llm_base_url = str(
             llm_sec.get("summary_base_url") or _env("SUMMARY_LLM_BASE_URL", llm_base_url)
         )
@@ -897,6 +908,7 @@ class WorkspaceConfig:
             storage_immutable_reads=immutable_reads,
             llm_base_url=llm_base_url,
             llm_model=llm_model,
+            llm_reasoning_effort=llm_reasoning_effort,
             summary_llm_base_url=summary_llm_base_url,
             summary_llm_model=summary_llm_model,
             summary_workers=summary_workers,
@@ -1003,6 +1015,7 @@ class WorkspaceConfig:
             cache_dir=self.cache_dir,
             llm_base_url=self.llm_base_url,
             llm_model=self.llm_model,
+            reasoning_effort=self.llm_reasoning_effort,
             summary_llm_base_url=self.summary_llm_base_url,
             summary_llm_model=self.summary_llm_model,
             summary_workers=self.summary_workers,

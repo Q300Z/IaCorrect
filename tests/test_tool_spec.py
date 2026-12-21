@@ -1,5 +1,5 @@
 """Spec d'arguments partagée (P2-10) : `tool-spec.json` est la source de vérité
-unique des 6 outils OpenCode `iacorrect_*`.
+unique des 10 outils OpenCode `iacorrect_*`.
 
 Ces tests verrouillent la cohérence entre :
 - la spec (`integrations/opencode/.opencode/tool-spec.json`) : structure,
@@ -45,6 +45,11 @@ EXPECTED_TOOLS = {
     "iacorrect_analyze",
     "iacorrect_index",
     "iacorrect_query",
+    # P2-10 : outils granulaires 100 % SQL (aucun embedder, aucun LLM).
+    "iacorrect_find_references",
+    "iacorrect_find_implementations",
+    "iacorrect_skeleton",
+    "iacorrect_ui_strings",
 }
 
 
@@ -173,14 +178,21 @@ class TestPluginConsumesSpec(unittest.TestCase):
         self.assertIn("acceptedKeys", source)
 
     def test_no_hardcoded_allowed_key_lists(self) -> None:
-        # rejectUnknownKeys doit recevoir sa liste depuis la spec (acceptedKeys),
-        # jamais un tableau littéral de clés.
+        # Chaque appel rejectUnknownKeys doit recevoir sa liste depuis la spec
+        # (acceptedKeys), jamais un tableau littéral de clés. Le nombre de sites
+        # d'appel n'est plus égal au nombre d'outils depuis P2-10 : les handlers
+        # granulaires partagent une factorisation (addGranularTool, un seul site
+        # d'appel). L'invariant « tout outil de la spec est registered par le
+        # plugin » est vérifié séparément ci-dessous.
         source = PLUGIN_TS.read_text(encoding="utf-8")
-        calls = re.findall(r"rejectUnknownKeys\(args,\s*\"(\w+)\",\s*([^)]+)\)", source)
-        self.assertEqual(len(calls), len(EXPECTED_TOOLS))
-        for short_name, allowed in calls:
-            with self.subTest(tool=short_name):
+        calls = re.findall(r"rejectUnknownKeys\(\s*\w+\s*,\s*[^,()]+\s*,\s*([^)]+)\)", source)
+        self.assertGreaterEqual(len(calls), 1, "aucun appel rejectUnknownKeys dans le plugin")
+        for allowed in calls:
+            with self.subTest(allowed=allowed.strip()):
                 self.assertIn("acceptedKeys(", allowed)
+        for tool in EXPECTED_TOOLS:
+            with self.subTest(tool=tool):
+                self.assertIn(tool, source, f"outil {tool} non référencé par le plugin")
 
 
 if __name__ == "__main__":

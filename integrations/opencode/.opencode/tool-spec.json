@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "$comment": "Source de vérité unique des arguments des 6 outils iacorrect_* (P2-10). Consommé par le plugin OpenCode (schémas d'input + rejet des clés inconnues), vérifié par tests/test_tool_spec.py contre le parser CLI (iacorrect.cli.build_parser) et la documentation (references/parameters.md). Ne pas dupliquer ces listes ailleurs : toute évolution passe par ce fichier.",
+  "$comment": "Source de vérité unique des arguments des 10 outils iacorrect_* (P2-10). Consommé par le plugin OpenCode (schémas d'input + rejet des clés inconnues), vérifié par tests/test_tool_spec.py contre le parser CLI (iacorrect.cli.build_parser) et la documentation (references/parameters.md). Ne pas dupliquer ces listes ailleurs : toute évolution passe par ce fichier.",
   "tools": [
     {
       "name": "iacorrect_stats",
@@ -112,6 +112,58 @@
         "project": { "type": "string", "flag": "--project", "description": "Project name from iacorrect.toml" },
         "json": { "type": "boolean", "flag": "--json", "description": "Return {columns, rows, truncated} as JSON" },
         "max_rows": { "type": "integer", "minimum": 0, "flag": "--max-rows", "description": "Max rows to display (0 = unlimited, default 100)" },
+        "repo": { "type": "string", "flag": "--repo", "description": "Repository path override (--repo; relative paths resolve against the project root)" },
+        "db": { "type": "string", "flag": "--db", "description": "SQLite index path override (--db; relative paths resolve against the project root)" }
+      }
+    },
+    {
+      "name": "iacorrect_find_references",
+      "cli_command": "find-references",
+      "description": "Find exact references to a symbol in the indexed code/config symbols (FTS5 exact match). Prefer this over grep for a known symbol name: returns file:line ranges directly, no embedder or LLM needed (fast).",
+      "params": {
+        "symbol": { "type": "string", "minLength": 1, "required": true, "positional": true, "description": "Symbol to locate (simple name like \"login\" or qualified \"UserService.login\")" },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 100, "flag": "--limit", "description": "Max results (default 15)" },
+        "project": { "type": "string", "flag": "--project", "description": "Project name from iacorrect.toml" },
+        "json": { "type": "boolean", "flag": "--json", "description": "Return results as a JSON array of {file_path, parent_name, name, start_line, end_line}" },
+        "repo": { "type": "string", "flag": "--repo", "description": "Repository path override (--repo; relative paths resolve against the project root)" },
+        "db": { "type": "string", "flag": "--db", "description": "SQLite index path override (--db; relative paths resolve against the project root)" }
+      }
+    },
+    {
+      "name": "iacorrect_find_implementations",
+      "cli_command": "find-implementations",
+      "description": "Find classes/interfaces that extend or implement a given type (indexed type relations). Returns file paths of implementors directly — no embedder or LLM needed (fast).",
+      "params": {
+        "type_name": { "type": "string", "minLength": 1, "required": true, "positional": true, "description": "Type (class/interface) to search implementors for, e.g. \"PaymentGateway\"" },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 100, "flag": "--limit", "description": "Max results (default 12)" },
+        "project": { "type": "string", "flag": "--project", "description": "Project name from iacorrect.toml" },
+        "json": { "type": "boolean", "flag": "--json", "description": "Return results as a JSON array of {file_path, source_class, relation, target_type}" },
+        "repo": { "type": "string", "flag": "--repo", "description": "Repository path override (--repo; relative paths resolve against the project root)" },
+        "db": { "type": "string", "flag": "--db", "description": "SQLite index path override (--db; relative paths resolve against the project root)" }
+      }
+    },
+    {
+      "name": "iacorrect_skeleton",
+      "cli_command": "skeleton",
+      "description": "Print the indexed class skeleton (signatures: fields, methods, annotations) of a file. Cheap way to understand a file's structure before reading it fully — no embedder or LLM needed (fast).",
+      "params": {
+        "file": { "type": "string", "minLength": 1, "required": true, "positional": true, "description": "File path relative to the indexed repository root (the files.path column; use iacorrect_find_references or iacorrect_search to discover paths)" },
+        "project": { "type": "string", "flag": "--project", "description": "Project name from iacorrect.toml" },
+        "json": { "type": "boolean", "flag": "--json", "description": "Return {file, skeleton} as JSON (skeleton null when the file has no indexed skeleton)" },
+        "repo": { "type": "string", "flag": "--repo", "description": "Repository path override (--repo; relative paths resolve against the project root)" },
+        "db": { "type": "string", "flag": "--db", "description": "SQLite index path override (--db; relative paths resolve against the project root)" }
+      }
+    },
+    {
+      "name": "iacorrect_ui_strings",
+      "cli_command": "ui-strings",
+      "description": "Search indexed UI strings (labels, messages, i18n keys extracted during indexing) by keyword. Use to trace a user-visible text back to its source — no embedder or LLM needed (fast).",
+      "params": {
+        "query": { "type": "string", "minLength": 1, "required": true, "positional": true, "description": "Keyword to look for in UI string text or key (substring match)" },
+        "file": { "type": "string", "flag": "--file", "description": "Restrict the search to one indexed file path (relative to repo root)" },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 200, "flag": "--limit", "description": "Max results (default 25)" },
+        "project": { "type": "string", "flag": "--project", "description": "Project name from iacorrect.toml" },
+        "json": { "type": "boolean", "flag": "--json", "description": "Return results as a JSON array of {file_path, line, kind, key, text}" },
         "repo": { "type": "string", "flag": "--repo", "description": "Repository path override (--repo; relative paths resolve against the project root)" },
         "db": { "type": "string", "flag": "--db", "description": "SQLite index path override (--db; relative paths resolve against the project root)" }
       }

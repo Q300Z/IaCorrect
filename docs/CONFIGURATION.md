@@ -439,6 +439,13 @@ model = "qwen4:32b"
 # principal quand les deux rôles partagent le même serveur.
 # api_key = "env:IACORRECT_LLM_API_KEY"
 # summary_api_key = "env:IACORRECT_SUMMARY_LLM_API_KEY"
+# P2-9 : effort de raisonnement transmis tel quel au champ OpenAI
+# ``reasoning_effort`` (analyses ET résumés ; à défaut, variable d'environnement
+# LLM_REASONING_EFFORT). Utile pour les modèles à raisonnement intégré
+# (ex. gemma4:26b : reasoning_effort = "none" évite des réflexions intégrées
+# gaspillées). Absent par défaut → champ omis du payload (zéro rupture sur les
+# backends qui l'ignorent).
+# reasoning_effort = "none"
 
 [embeddings]
 model = "jinaai/jina-embeddings-v2-base-code"
@@ -537,6 +544,13 @@ Notes :
 - `config show` affiche chaque réglage avec son origine
   (`iacorrect.toml` ou `défaut`) ; `config init` génère les sections
   commentées correspondantes.
+- P2-8 : `[search].min_score` / `[search].max_score` fenêtre aussi les
+  candidats de `analyze` (même échelle post-RRF) : un ticket hors périmètre
+  ne reçoit plus de top_k de contexte. La sortie `analyze` (dont `--json`)
+  expose un champ `confidence` (`high`/`medium`/`low`) dérivé du meilleur
+  score candidat vs la borne `[search].min_score` (défaut 0,02 ; « high »
+  exige 2,5× cette borne) : `low` signale un ticket probablement hors
+  périmètre — l'agent doit le dire plutôt qu'inventer un diagnostic.
 
 ### Profils d'inférence (`--profile`, URL-3)
 

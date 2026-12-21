@@ -67,7 +67,18 @@ def main() -> None:
 
     try:
         _validate_target_paths(args)
-        if args.command in ("index", "stats", "search", "analyze", "query"):
+        if args.command in (
+            "index",
+            "stats",
+            "search",
+            "analyze",
+            "query",
+            # P2-10 : outils granulaires — même résolution workspace/project.
+            "find-references",
+            "find-implementations",
+            "skeleton",
+            "ui-strings",
+        ):
             need_ws = bool(args.project or args.all_projects or args.with_deps)
             try:
                 ws = _load_workspace(

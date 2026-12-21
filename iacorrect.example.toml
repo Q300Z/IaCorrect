@@ -16,6 +16,11 @@ summary_workers = 4
 # summary_api_key dédié.
 # api_key = "env:IACORRECT_LLM_API_KEY"
 # summary_api_key = "env:IACORRECT_SUMMARY_LLM_API_KEY"
+# P2-9: reasoning effort passed through to the OpenAI `reasoning_effort` field
+# (analyses AND summaries; fallback env LLM_REASONING_EFFORT). Useful for
+# integrated-reasoning models (e.g. gemma4:26b: "none"). Omitted by default —
+# zero breakage on backends that ignore the field.
+# reasoning_effort = "none"
 
 [embeddings]
 # Executed locally on CPU via fastembed (zero VRAM required)

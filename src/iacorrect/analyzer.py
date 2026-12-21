@@ -401,7 +401,10 @@ def analyze_issue(
     active_llm: LLMClientProtocol
     if llm is None:
         own_llm = LLMClient(
-            settings.llm_base_url, settings.llm_model, api_key=settings.llm_api_key
+            settings.llm_base_url,
+            settings.llm_model,
+            api_key=settings.llm_api_key,
+            reasoning_effort=settings.reasoning_effort,
         )
         active_llm = own_llm
     else:
@@ -484,6 +487,23 @@ def analyze_issue(
             roles=("test",),
             prebuilt_fts=prebuilt,
         )
+        # P2-8 : gating par seuils de score ([search].min_score/max_score,
+        # mêmes sémantiques que le CLI ``search`` : fenêtrage sur le score
+        # final après fusion RRF). Un ticket hors périmètre ne reçoit plus
+        # de top_k de contexte. Défaut None = aucun filtrage (zéro rupture).
+        # Le canal tests reste délibérément non filtré (il ne sert qu'à la
+        # liste ``test_files``, canal de soutien à faible impact).
+        min_score = settings.search_min_score
+        max_score = settings.search_max_score
+        if min_score is not None or max_score is not None:
+
+            def _in_window(h: RetrievalHit) -> bool:
+                return (min_score is None or h.score >= min_score) and (
+                    max_score is None or h.score <= max_score
+                )
+
+            sym_hits = [h for h in sym_hits if _in_window(h)]
+            file_hits = [h for h in file_hits if _in_window(h)]
         test_files = [
             f"[{h.project}] {h.file_path}" if h.project else h.file_path for h in test_hits
         ][:4]
@@ -754,8 +774,22 @@ def analyze_issue(
                 "tool_dedup_hits": tool_dedup_hits,
             }
         )
+        # P2-8 : confiance high/medium/low dérivée du meilleur score candidat
+        # vs la borne de pertinence ([search].min_score, défaut 0.02 — cf.
+        # docs/CONFIGURATION.md) ; « high » exige 2,5 fois cette borne
+        # (corroboration au-delà du simple rang 1 d'un canal RRF).
+        lo_anchor = settings.search_min_score if settings.search_min_score is not None else 0.02
+        hi_anchor = lo_anchor * 2.5
+        best_score = max((h.score for h in sym_hits), default=None)
+        if best_score is None or best_score < lo_anchor:
+            confidence = "low"
+        elif best_score >= hi_anchor:
+            confidence = "high"
+        else:
+            confidence = "medium"
         return {
             "pass1": pass1,
+            "confidence": confidence,
             "candidates": [
                 {
                     "project": h.project,

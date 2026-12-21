@@ -464,6 +464,9 @@ summary_workers = 4                      # parallélisme des résumés
 # summary_api_key = "env:IACORRECT_SUMMARY_LLM_API_KEY"  # Strata) — indirecte
 # env:NOM (lue dans l'environnement / .env) ou valeur brute (non recommandée
 # si ce fichier est suivi par git). Masqué par `config show`.
+# reasoning_effort = "none"           # P2-9 : effort de raisonnement transmis au
+#                                     # champ OpenAI (analyses + résumés ; défaut
+#                                     # : omit, zéro rupture). Ex. gemma4:26b.
 
 [embeddings]
 model = "jinaai/jina-embeddings-v2-base-code"  # modèle d'embeddings code

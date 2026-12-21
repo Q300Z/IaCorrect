@@ -230,6 +230,59 @@ def build_parser(*, full_help: bool = False) -> argparse.ArgumentParser:
         help="Max rows to display (0 = unlimited, default 100, toml : [query].max_rows)",
     )
 
+    # P2-10 : outils granulaires 100 % SQL (aucun embedder, aucun LLM) —
+    # surface MCP OpenCode fine pour les agents (cf. tool-spec.json).
+    p_find_refs = sub.add_parser(
+        "find-references",
+        parents=[common],
+        help="Find exact references to a symbol (granular SQL tool, no embedder)",
+    )
+    p_find_refs.add_argument(
+        "symbol", help='Symbol to locate (ex. : "login" or "UserService.login")'
+    )
+    p_find_refs.add_argument(
+        "--limit", type=int, default=15, help="Max results (default 15)"
+    )
+    p_find_refs.add_argument("--json", action="store_true", help="Output results as JSON")
+
+    p_find_impls = sub.add_parser(
+        "find-implementations",
+        parents=[common],
+        help="Find classes/interfaces extending or implementing a type (granular SQL tool)",
+    )
+    p_find_impls.add_argument(
+        "type_name", help='Type to search implementors for (ex. : "PaymentGateway")'
+    )
+    p_find_impls.add_argument(
+        "--limit", type=int, default=12, help="Max results (default 12)"
+    )
+    p_find_impls.add_argument("--json", action="store_true", help="Output results as JSON")
+
+    p_skeleton = sub.add_parser(
+        "skeleton",
+        parents=[common],
+        help="Print the indexed class skeleton of a file (granular SQL tool)",
+    )
+    p_skeleton.add_argument(
+        "file",
+        help="File path relative to the indexed repository root (files.path column)",
+    )
+    p_skeleton.add_argument("--json", action="store_true", help="Output as JSON ({file, skeleton})")
+
+    p_ui_strings = sub.add_parser(
+        "ui-strings",
+        parents=[common],
+        help="Search indexed UI strings (labels, messages — granular SQL tool)",
+    )
+    p_ui_strings.add_argument("query", help="Keyword to look for in UI string text or key")
+    p_ui_strings.add_argument(
+        "--file", default=None, help="Restrict to one indexed file path (relative to repo root)"
+    )
+    p_ui_strings.add_argument(
+        "--limit", type=int, default=25, help="Max results (default 25)"
+    )
+    p_ui_strings.add_argument("--json", action="store_true", help="Output results as JSON")
+
     p_docs = sub.add_parser(
         "docs",
         parents=[common],

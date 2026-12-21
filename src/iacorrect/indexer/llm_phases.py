@@ -169,6 +169,7 @@ def _generate_missing_commit_messages(
             settings.summary_llm_base_url,
             settings.summary_llm_model,
             api_key=settings.summary_llm_api_key,
+            reasoning_effort=settings.reasoning_effort,
         )
         active_llm: LLMClientProtocol = own_llm
     else:
@@ -575,6 +576,7 @@ def _generate_class_summaries(
             settings.summary_llm_base_url,
             settings.summary_llm_model,
             api_key=settings.summary_llm_api_key,
+            reasoning_effort=settings.reasoning_effort,
         )
         active_llm = own_llm
     else:

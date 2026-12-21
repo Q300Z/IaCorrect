@@ -102,6 +102,64 @@ Discover the live schema first (`PRAGMA table_info(<table>)` or `SELECT sql FROM
 sqlite_master WHERE sql IS NOT NULL`) — it always reflects the real index. A deeper
 reference is `docs/SCHEMA.md` in the IaCorrect repository, when that repo is checked out.
 
+## iacorrect_find_references
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `symbol` | string (required) | Symbol to locate — simple name (`login`) or qualified (`UserService.login`). Exact FTS5 match on indexed code/config symbols. |
+| `limit` | integer 1–100 | Max results (default 15). |
+| `project` | string | Project name from `iacorrect.toml`. |
+| `json` | boolean | Return a JSON array of `{file_path, parent_name, name, start_line, end_line}`. |
+| `repo` | string | Repository path override (`--repo`); relative paths resolve against the project root. |
+| `db` | string | SQLite index path override (`--db`); relative paths resolve against the project root. |
+
+Answers « où est utilisé/défini X ? » without grep: text output is `- <file>:<start>-<end>  <Parent.symbol>`.
+Granular 100 % SQL tool — no embedder, no LLM: instant. For semantic/variant queries prefer
+`iacorrect_search`.
+
+## iacorrect_find_implementations
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `type_name` | string (required) | Type (class/interface) to search implementors for, e.g. `PaymentGateway`. |
+| `limit` | integer 1–100 | Max results (default 12). |
+| `project` | string | Project name from `iacorrect.toml`. |
+| `json` | boolean | Return a JSON array of `{file_path, source_class, relation, target_type}`. |
+| `repo` | string | Repository path override (`--repo`); relative paths resolve against the project root. |
+| `db` | string | SQLite index path override (`--db`); relative paths resolve against the project root. |
+
+Lists classes/interfaces that `extend`/`implement` the type from indexed type relations
+(`implements`, `extends`). Granular 100 % SQL tool — no embedder, no LLM.
+
+## iacorrect_skeleton
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `file` | string (required) | File path relative to the indexed repository root (the `files.path` column). |
+| `project` | string | Project name from `iacorrect.toml`. |
+| `json` | boolean | Return `{file, skeleton}` as JSON (`skeleton` null when no skeleton is indexed). |
+| `repo` | string | Repository path override (`--repo`); relative paths resolve against the project root. |
+| `db` | string | SQLite index path override (`--db`); relative paths resolve against the project root. |
+
+Prints the indexed class skeleton (fields, methods, signatures) — the cheap way to
+understand a file's structure before reading it fully. Errors when the path matches no
+indexed file or the file has no skeleton. Granular 100 % SQL tool — no embedder, no LLM.
+
+## iacorrect_ui_strings
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `query` | string (required) | Keyword looked for in UI string text or key (substring match). |
+| `file` | string | Restrict the search to one indexed file path (relative to repo root). |
+| `limit` | integer 1–200 | Max results (default 25). |
+| `project` | string | Project name from `iacorrect.toml`. |
+| `json` | boolean | Return a JSON array of `{file_path, line, kind, key, text}`. |
+| `repo` | string | Repository path override (`--repo`); relative paths resolve against the project root. |
+| `db` | string | SQLite index path override (`--db`); relative paths resolve against the project root. |
+
+Traces a user-visible text (label, message, i18n key) back to its source. Granular
+100 % SQL tool — no embedder, no LLM.
+
 ## Scoping & binary resolution (runner)
 
 Scope resolution order:

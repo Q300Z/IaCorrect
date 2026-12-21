@@ -107,7 +107,7 @@ class HybridRetriever:
     def __init__(
         self,
         conn: sqlite3.Connection,
-        embedder: EmbedderProtocol,
+        embedder: EmbedderProtocol | None = None,
         ltr_model: LtrModel | None = None,
         ltr_pool: int = 50,
     ) -> None:
@@ -264,14 +264,30 @@ class HybridRetriever:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    def _require_embedder(self) -> EmbedderProtocol:
+        """Embedder obligatoire pour les canaux vectoriels uniquement (P2-10).
+
+        Les outils granulaires 100 % SQL (``find_references``,
+        ``find_implementations``, squelettes, ``ui_strings``) peuvent être
+        construits sans embedder — gain de démarrage pour les agents.
+        """
+        if self.embedder is None:
+            raise RuntimeError(
+                "embedder absent : cette recherche vectorielle nécessite un embedder ; "
+                "les chemins FTS5/SQL purs (find_references, find_implementations, "
+                "skeleton, ui_strings) restent disponibles sans lui."
+            )
+        return self.embedder
+
     def _vector_symbol_search(self, query: str, k: int, roles: tuple[str, ...]) -> list[dict]:
-        q_vec = pack_vector(self.embedder.embed_query(query))
         role_set = set(roles)
         total_vecs = self.conn.execute(
             "SELECT COUNT(*) FROM vec_item_map WHERE item_type = 'symbol'"
         ).fetchone()[0]
         if total_vecs == 0:
             return []
+        embedder = self._require_embedder()
+        q_vec = pack_vector(embedder.embed_query(query))
 
         results: list[dict] = []
         for mult in (3, 8):
@@ -349,7 +365,8 @@ class HybridRetriever:
         ).fetchone()[0]
         if total_sums == 0:
             return []
-        q_vec = pack_vector(self.embedder.embed_query(query))
+        embedder = self._require_embedder()
+        q_vec = pack_vector(embedder.embed_query(query))
         fetch_k = min(total_sums, k * 2)
         raw_rows = self.conn.execute(
             """
@@ -402,7 +419,8 @@ class HybridRetriever:
         ).fetchone()[0]
         if total == 0:
             return []
-        q_vec = pack_vector(self.embedder.embed_query(query))
+        embedder = self._require_embedder()
+        q_vec = pack_vector(embedder.embed_query(query))
         fetch_k = min(total, max(k * 4, 20))
         rows = self.conn.execute(
             """

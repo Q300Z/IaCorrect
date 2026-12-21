@@ -384,6 +384,146 @@ def _handle_query(
         conn.close()
 
 
+def _granular_settings(
+    ws: WorkspaceConfig | None,
+    args: argparse.Namespace,
+    command: str,
+) -> Settings:
+    """Résolution commune des outils granulaires P2-10 (index seul, sans LLM)."""
+    _warn_ignored_flags(command, args)
+    s = _resolve_settings(
+        ws, args.project, args.repo, args.db, args.config, profile=getattr(args, "profile", None)
+    )
+    _warn_index_repo_mismatch(s)
+    return s
+
+
+def _handle_find_references(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+    ws: WorkspaceConfig | None,
+) -> None:
+    """Handler de ``find-references`` — références exactes d'un symbole (P2-10).
+
+    Outil granulaire 100 % SQL (FTS5) : aucun embedder, aucun LLM — démarrage
+    immédiat pour les agents qui ciblent un symbole connu.
+    """
+    s = _granular_settings(ws, args, "find-references")
+    conn = _open_readonly(s)
+    try:
+        rows = HybridRetriever(conn, None).find_references(args.symbol, limit=args.limit)
+    finally:
+        conn.close()
+    if args.json:
+        print(json.dumps(rows, indent=2, ensure_ascii=False, default=str))
+        return
+    if not rows:
+        print(f"(aucune référence trouvée pour « {args.symbol} »)")
+        return
+    for r in rows:
+        parent = str(r.get("parent_name") or "").strip()
+        name = str(r.get("name") or "")
+        sym = f"{parent}.{name}" if parent else name
+        print(f"- {r['file_path']}:{r['start_line']}-{r['end_line']}  {sym}")
+
+
+def _handle_find_implementations(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+    ws: WorkspaceConfig | None,
+) -> None:
+    """Handler de ``find-implementations`` — héritiers/implémenteurs (P2-10).
+
+    Outil granulaire 100 % SQL (``type_relations``) : aucun embedder, aucun LLM.
+    """
+    s = _granular_settings(ws, args, "find-implementations")
+    conn = _open_readonly(s)
+    try:
+        rows = HybridRetriever(conn, None).find_implementations(
+            args.type_name, limit=args.limit
+        )
+    finally:
+        conn.close()
+    if args.json:
+        print(json.dumps(rows, indent=2, ensure_ascii=False, default=str))
+        return
+    if not rows:
+        print(f"(aucune implémentation trouvée pour « {args.type_name} »)")
+        return
+    for r in rows:
+        print(
+            f"- {r['file_path']}  {r.get('source_class') or '?'} "
+            f"{r.get('relation') or '?'} {r.get('target_type') or '?'}"
+        )
+
+
+def _handle_skeleton(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+    ws: WorkspaceConfig | None,
+) -> None:
+    """Handler de ``skeleton`` — squelette de classe d'un fichier (P2-10).
+
+    Outil granulaire 100 % SQL : aucun embedder, aucun LLM. Le chemin est
+    relatif à la racine du dépôt indexé (colonne ``files.path``).
+    """
+    s = _granular_settings(ws, args, "skeleton")
+    conn = _open_readonly(s)
+    try:
+        row = conn.execute(
+            "SELECT class_skeleton FROM files WHERE path = ?", (args.file,)
+        ).fetchone()
+    finally:
+        conn.close()
+    skeleton = str(row["class_skeleton"]) if row and row["class_skeleton"] else None
+    if args.json:
+        print(json.dumps({"file": args.file, "skeleton": skeleton}, indent=2, ensure_ascii=False))
+        return
+    if skeleton is None:
+        raise CliError(
+            f"aucun squelette indexé pour « {args.file} » — chemin relatif à la "
+            "racine du dépôt (vérifiez-le via find-references ou iacorrect_query : "
+            "SELECT path FROM files WHERE path LIKE ...)."
+        )
+    print(skeleton)
+
+
+def _handle_ui_strings(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+    ws: WorkspaceConfig | None,
+) -> None:
+    """Handler de ``ui-strings`` — recherche dans les chaînes UI indexées (P2-10).
+
+    Outil granulaire 100 % SQL (``ui_strings``) : aucun embedder, aucun LLM.
+    """
+    s = _granular_settings(ws, args, "ui-strings")
+    conn = _open_readonly(s)
+    try:
+        sql = "SELECT file_path, line, kind, key, text FROM ui_strings WHERE (text LIKE ? OR key LIKE ?)"
+        params: list[object] = [f"%{args.query}%", f"%{args.query}%"]
+        if args.file:
+            sql += " AND file_path = ?"
+            params.append(args.file)
+        sql += " ORDER BY file_path, line LIMIT ?"
+        params.append(args.limit)
+        rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+    finally:
+        conn.close()
+    if args.json:
+        print(json.dumps(rows, indent=2, ensure_ascii=False, default=str))
+        return
+    if not rows:
+        print(f"(aucune chaîne UI ne correspond à « {args.query} »)")
+        return
+    for r in rows:
+        text = " ".join(str(r.get("text") or "").split())
+        if len(text) > 160:
+            text = text[:157] + "…"
+        key = str(r.get("key") or "")
+        print(f"- {r['file_path']}:{r['line']}  [{r.get('kind') or '?'}] {key} = {text}")
+
+
 def _handle_search(
     parser: argparse.ArgumentParser,
     args: argparse.Namespace,
@@ -718,6 +858,9 @@ def _handle_analyze(
         return
     print("=== PASS 1 (LLM Query Plan) ===")
     print(json.dumps(res["pass1"], indent=2, ensure_ascii=False))
+    # P2-8 : niveau de confiance des candidats (``low`` → ticket probablement
+    # hors périmètre : ne pas inventer de diagnostic).
+    print(f"\n=== CONFIDENCE ===\n{res.get('confidence', 'unknown')}")
     print("\n=== CANDIDATES ===")
     for c in res["candidates"]:
         proj_tag = f"[{c['project']}] " if c.get("project") else ""
@@ -878,6 +1021,10 @@ COMMANDS: dict[str, Callable] = {
     "stats": _handle_stats,
     "doctor": _handle_doctor,
     "query": _handle_query,
+    "find-references": _handle_find_references,
+    "find-implementations": _handle_find_implementations,
+    "skeleton": _handle_skeleton,
+    "ui-strings": _handle_ui_strings,
     "search": _handle_search,
     "analyze": _handle_analyze,
     "benchmark": _handle_benchmark,

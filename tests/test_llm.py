@@ -199,5 +199,125 @@ class TestTransient400Retry(unittest.TestCase):
         self.assertEqual(calls, 2)
 
 
+class TestP29JsonRepair(unittest.TestCase):
+    """P2-9 : réparation de JSON tronqué par ``max_tokens`` + fences ouvertes."""
+
+    def test_repair_closes_open_string_and_braces(self) -> None:
+        from iacorrect.llm import _repair_truncated_json
+
+        repaired = _repair_truncated_json('{"a": 1, "b": "unclosed text')
+        self.assertIsNotNone(repaired)
+        self.assertEqual(json.loads(repaired), {"a": 1, "b": "unclosed text"})
+
+    def test_repair_closes_nested_delimiters(self) -> None:
+        from iacorrect.llm import _repair_truncated_json
+
+        repaired = _repair_truncated_json('{"a": [1, 2, {"b": "x"}')
+        self.assertIsNotNone(repaired)
+        self.assertEqual(json.loads(repaired), {"a": [1, 2, {"b": "x"}]})
+
+    def test_repair_trims_trailing_commas(self) -> None:
+        from iacorrect.llm import _repair_truncated_json
+
+        repaired = _repair_truncated_json('{"a": 1,')
+        self.assertEqual(json.loads(repaired or ""), {"a": 1})
+
+    def test_repair_returns_none_when_balanced(self) -> None:
+        from iacorrect.llm import _repair_truncated_json
+
+        self.assertIsNone(_repair_truncated_json('{"a": "ok"}'))
+        self.assertIsNone(_repair_truncated_json("no object here"))
+
+    def test_extract_json_object_repairs_truncation(self) -> None:
+        # Troncature en cours de valeur chaîne : la réparation referme.
+        raw = '{"kind": "bug", "problem": "le service plante quand'
+        parsed = extract_json_object(raw)
+        self.assertEqual(parsed["kind"], "bug")
+
+    def test_extract_json_object_handles_unclosed_fence(self) -> None:
+        # Fence ```json non refermée (troncature au milieu du bloc).
+        raw = 'Voici le diagnostic :\n```json\n{"kind": "question", "intent": "expliquer"}'
+        parsed = extract_json_object(raw)
+        self.assertEqual(parsed, {"kind": "question", "intent": "expliquer"})
+
+    def test_extract_json_object_still_raises_on_garbage(self) -> None:
+        with self.assertRaises((json.JSONDecodeError, ValueError)):
+            extract_json_object("aucun JSON du tout")
+
+
+class TestP29ReasoningEffort(unittest.TestCase):
+    """P2-9 : ``reasoning_effort`` optionnel, absent du payload par défaut."""
+
+    def _client_with_capture(self, bodies: list[dict]) -> LLMClient:
+        def handler(request: httpx.Request) -> httpx.Response:
+            bodies.append(json.loads(request.content.decode("utf-8")))
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"role": "assistant", "content": '{"ok": true}'}}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                },
+            )
+
+        client = LLMClient("http://mock.local/v1", "m")
+        client._client = httpx.Client(
+            base_url="http://mock.local/v1",
+            transport=httpx.MockTransport(handler),
+        )
+        return client
+
+    def test_reasoning_effort_omitted_by_default(self) -> None:
+        bodies: list[dict] = []
+        with self._client_with_capture(bodies) as client:
+            client.chat_raw([{"role": "user", "content": "hi"}])
+        self.assertNotIn("reasoning_effort", bodies[0])
+
+    def test_reasoning_effort_sent_when_configured(self) -> None:
+        bodies: list[dict] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            bodies.append(json.loads(request.content.decode("utf-8")))
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"role": "assistant", "content": '{"ok": true}'}}],
+                },
+            )
+
+        client = LLMClient(
+            "http://mock.local/v1", "m", reasoning_effort="none"
+        )
+        client._client = httpx.Client(
+            base_url="http://mock.local/v1",
+            transport=httpx.MockTransport(handler),
+        )
+        with client:
+            client.chat_raw([{"role": "user", "content": "hi"}])
+        self.assertEqual(bodies[0]["reasoning_effort"], "none")
+
+    def test_chat_json_doubles_budget_on_retry_capped_at_4096(self) -> None:
+        budgets: list[int] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            budgets.append(body["max_tokens"])
+            # Première réponse : JSON invalide → retry avec budget doublé.
+            content = "pas du JSON" if len(budgets) == 1 else '{"ok": true}'
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"role": "assistant", "content": content}}]},
+            )
+
+        client = LLMClient("http://mock.local/v1", "m")
+        client._client = httpx.Client(
+            base_url="http://mock.local/v1",
+            transport=httpx.MockTransport(handler),
+        )
+        with client, patch("time.sleep"):
+            out = client.chat_json("sys", "usr", max_tokens=3000)
+        self.assertEqual(out, {"ok": True})
+        self.assertEqual(budgets, [3000, 4096])  # 3000*2 = 6000 → plafonné 4096
+
+
 if __name__ == "__main__":
     unittest.main()

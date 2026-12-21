@@ -25,6 +25,9 @@ _TRANSIENT_400_MARKERS = ("high demand", "try again shortly", "temporarily")
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
+# P2-9 : fence ```json non refermée (réponse tronquée avant la clôture) —
+# on récupère tout ce qui suit l'ouverture, la réparation fait le reste.
+_UNCLOSED_FENCE_RE = re.compile(r"```(?:json)?[ \t]*\r?\n(\{.*)\Z", re.DOTALL | re.IGNORECASE)
 
 
 def strip_thinking(text: str) -> str:
@@ -32,18 +35,94 @@ def strip_thinking(text: str) -> str:
     return _THINK_RE.sub("", text).strip()
 
 
+def _repair_truncated_json(text: str) -> str | None:
+    """Referme une structure JSON tronquée par ``max_tokens`` (P2-9).
+
+    Scan depuis le premier ``{`` en suivant l'état chaîne/échappement et la
+    pile des délimiteurs ouverts ; referme la chaîne laissée ouverte, retire
+    les virgules finales pendantes, puis ferme les délimiteurs en ordre
+    inverse. Renvoie ``None`` si la structure est déjà équilibrée (ce n'est
+    pas une troncature) ou si aucun objet n'est présent — ``json.loads``
+    reste le juge final, cet outil ne fait que refermer.
+    """
+    start = text.find("{")
+    if start == -1:
+        return None
+    body = text[start:]
+    stack: list[str] = []
+    in_string = False
+    escape = False
+    for ch in body:
+        if escape:
+            escape = False
+            continue
+        if in_string:
+            if ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch in "{[":
+            stack.append(ch)
+        elif ch in "}]" and stack:
+            stack.pop()
+    if not stack and not in_string and not escape:
+        return None  # équilibré : pas une troncature, rien à refermer
+    repaired = body
+    if in_string:
+        if escape:
+            repaired += '"'  # \ traînant en fin : consomme l'échappement
+        repaired += '"'  # referme la chaîne ouverte
+    repaired = repaired.rstrip()
+    while repaired.endswith(","):
+        repaired = repaired[:-1].rstrip()
+    while stack:
+        opener = stack.pop()
+        repaired += "}" if opener == "{" else "]"
+    return repaired
+
+
+def _repair_json_object(text: str) -> dict | None:
+    """Extraction + réparation best-effort d'un JSON tronqué → dict (ou None)."""
+    repaired = _repair_truncated_json(text)
+    if repaired is None:
+        return None
+    try:
+        obj = json.loads(repaired)
+    except (json.JSONDecodeError, ValueError):
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
 def extract_json_object(text: str) -> dict:
-    """Extract a JSON object from raw LLM output."""
+    """Extract a JSON object from raw LLM output.
+
+    P2-9 : gère les fences ```json non refermées (troncature) et tente une
+    réparation best-effort du JSON tronqué (fermeture chaînes/délimiteurs)
+    avant d'échouer.
+    """
     cleaned = strip_thinking(text)
     m = _FENCE_RE.search(cleaned)
     if m:
         cleaned = m.group(1)
     else:
-        start = cleaned.find("{")
-        end = cleaned.rfind("}")
-        if start != -1 and end != -1 and end > start:
-            cleaned = cleaned[start : end + 1]
-    return json.loads(cleaned)
+        m_open = _UNCLOSED_FENCE_RE.search(cleaned)
+        if m_open:
+            cleaned = m_open.group(1)
+        else:
+            start = cleaned.find("{")
+            end = cleaned.rfind("}")
+            if start != -1 and end != -1 and end > start:
+                cleaned = cleaned[start : end + 1]
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        repaired = _repair_truncated_json(cleaned)
+        if repaired is None:
+            raise
+        return json.loads(repaired)
 
 
 @dataclass
@@ -125,6 +204,7 @@ class LLMClient:
         timeout: float = 180.0,
         max_retries: int = 3,
         api_key: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
@@ -133,6 +213,11 @@ class LLMClient:
         # posé via les en-têtes par défaut du client, jamais journalisé.
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else None
         self._client = httpx.Client(base_url=self.base_url, timeout=timeout, headers=headers)
+        # P2-9 : pilotage propre du raisonnement des modèles hybrides
+        # (ex. gemma4:26b, ``reasoning_effort: "none"``). ``None`` (défaut) =
+        # aucun champ ajouté au payload → zéro rupture sur les backends qui
+        # l'ignorent ou ne le supportent pas.
+        self.reasoning_effort = reasoning_effort
 
     def close(self) -> None:
         self._client.close()
@@ -202,6 +287,11 @@ class LLMClient:
             payload["tools"] = tools
         if disable_thinking:
             payload["chat_template_kwargs"] = {"enable_thinking": False}
+        if self.reasoning_effort:
+            # P2-9 : champ OpenAI standard, ignoré par les backends qui ne le
+            # connaissent pas ; permet ``"none"`` pour les modèles à raisonnement
+            # intégré (gemma4:26b…) sans patch externe du client.
+            payload["reasoning_effort"] = self.reasoning_effort
 
         resp = self._post_chat(payload)
         data = resp.json()
@@ -242,11 +332,12 @@ class LLMClient:
     ) -> dict:
         last_err: Exception | None = None
         prompt_user = user
+        budget = max_tokens
         for _ in range(2):
             raw = self.chat(
                 system=system,
                 user=prompt_user,
-                max_tokens=max_tokens,
+                max_tokens=budget,
                 temperature=0.05,
                 disable_thinking=disable_thinking,
                 usage=usage,
@@ -256,4 +347,8 @@ class LLMClient:
             except (json.JSONDecodeError, ValueError, TypeError) as exc:
                 last_err = exc
                 prompt_user = f"{user}\n\nIMPORTANT: Return ONLY a valid JSON object, no markdown."
+                # P2-9 : la troncature par ``max_tokens`` est la cause de
+                # panne la plus fréquente — le retry double le budget (plafonné
+                # à 4096) pour laisser le modèle terminer son JSON.
+                budget = min(budget * 2, 4096)
         raise ValueError(f"Failed to parse JSON from LLM after 2 attempts: {last_err}")
