@@ -717,6 +717,78 @@ public class TokenService {
                 self.assertEqual(beta_hashes, {del_hash})
                 self.assertGreaterEqual(alpha_refs, 2)  # les deux commits alpha
 
+    def test_p3_languages_and_unindexed_extensions_e2e(self) -> None:
+        """P3 bout-en-bout : les nouveaux langages (css/dart/kotlin) passent
+        par index_repository (dispatch → extraction → relations → persistance)
+        et `stats.unindexed_extensions` remonte les extensions sans extracteur,
+        y compris la préservation de la méta lors d'un run incrémental."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            repo = root / "repo"
+            repo.mkdir()
+            _git(repo, "init")
+            _git(repo, "config", "user.email", "e2e@example.com")
+            _git(repo, "config", "user.name", "E2E")
+
+            (repo / "src").mkdir()
+            (repo / "src" / "card.css").write_text(
+                ".card { color: red; }\n", encoding="utf-8"
+            )
+            (repo / "src" / "impl.dart").write_text(
+                "class Impl extends Base {\n  int value = 0;\n}\n", encoding="utf-8"
+            )
+            (repo / "src" / "Service.kt").write_text(
+                "class Service : Base() {\n    fun go() = 1\n}\n", encoding="utf-8"
+            )
+            (repo / "docs").mkdir()
+            (repo / "docs" / "guide.rst").write_text("Guide", encoding="utf-8")
+            _git(repo, "add", ".")
+            _git(repo, "commit", "-m", "feat: p3 languages sample")
+
+            settings = Settings(
+                project_root=root,
+                repo_dir=repo,
+                db_path=root / "data/test.db",
+                cache_dir=root / ".cache",
+                embedding_model="fake-embedder",
+                embedding_dim=16,
+            )
+            with patch("iacorrect.indexer.make_embedder", _fake_make_embedder):
+                res = index_repository(settings, full=True)
+
+            self.assertEqual(
+                res["stats"]["unindexed_extensions"], {".rst": 1}
+            )  # seul rejet : aucun extracteur .rst
+
+            conn = connect(settings.db_path, read_only=True)
+            langs = {
+                r["path"]: r["language"] for r in conn.execute("SELECT path, language FROM files")
+            }
+            self.assertEqual(langs["src/card.css"], "css")
+            self.assertEqual(langs["src/impl.dart"], "dart")
+            self.assertEqual(langs["src/Service.kt"], "kotlin")
+            self.assertNotIn("docs/guide.rst", langs)  # rejeté, pas indexé
+            rels = {
+                (r["source_class"], r["relation"], r["target_type"])
+                for r in conn.execute(
+                    "SELECT source_class, relation, target_type FROM type_relations"
+                )
+            }
+            self.assertIn(("Impl", "extends", "Base"), rels)  # Dart extends
+            self.assertIn(("Service", "extends", "Base"), rels)  # Kotlin ctor → extends
+            conn.close()
+
+            # Run incrémental (fichier modifié) : la méta unindexed_extensions
+            # du run précédent est conservée (le chemin VCS ne la collecte pas).
+            (repo / "src" / "card.css").write_text(
+                ".card { color: blue; }\n", encoding="utf-8"
+            )
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-m", "fix: card color")
+            with patch("iacorrect.indexer.make_embedder", _fake_make_embedder):
+                res2 = index_repository(settings, full=False)
+            self.assertEqual(res2["stats"]["unindexed_extensions"], {".rst": 1})
+
 
 if __name__ == "__main__":
     unittest.main()

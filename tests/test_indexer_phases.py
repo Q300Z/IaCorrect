@@ -356,19 +356,52 @@ class TestUnindexedExtensions(unittest.TestCase):
             ).fetchone()
             self.assertIsNone(row)
 
-            # Non-empty: persisted as JSON, sorted by extension.
+            # Non-empty: persisted as JSON, sorted by extension (input deliberately
+            # unsorted to make the ordering assertion meaningful).
             _finalize_index(
                 conn, settings, vcs, "150", None, set(), set(), 16,
-                had_changes=True, unindexed_extensions={".log": 1, ".rst": 2},
+                had_changes=True, unindexed_extensions={".rst": 2, ".log": 1},
             )
             row = conn.execute(
                 "SELECT value FROM meta WHERE key = 'unindexed_extensions'"
             ).fetchone()
             self.assertIsNotNone(row)
+            self.assertEqual(list(json.loads(row["value"])), [".log", ".rst"])
             self.assertEqual(json.loads(row["value"]), {".log": 1, ".rst": 2})
 
             stats = get_stats(conn)
             self.assertEqual(stats["unindexed_extensions"], {".log": 1, ".rst": 2})
+            conn.close()
+
+    def test_finalize_preserves_previous_meta_when_not_collecting(self) -> None:
+        """Chemin VCS incrémental (ou scan complet sans extension inconnue) :
+        la méta `unindexed_extensions` d'un run précédent est conservée, pas
+        effacée par un appel avec un dictionnaire vide ou None."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            settings = _settings(root)
+            conn = connect(settings.db_path)
+            init_schema(conn, 16)
+            conn.execute(
+                "INSERT INTO meta(key, value) VALUES (?, ?)",
+                ("unindexed_extensions", json.dumps({".rst": 3})),
+            )
+            conn.commit()
+            vcs = _FakeVcs()
+
+            for payload in (None, {}):
+                _finalize_index(
+                    conn, settings, vcs, "151", None, set(), set(), 16,
+                    had_changes=True, unindexed_extensions=payload,
+                )
+                row = conn.execute(
+                    "SELECT value FROM meta WHERE key = 'unindexed_extensions'"
+                ).fetchone()
+                self.assertIsNotNone(row)
+                self.assertEqual(json.loads(row["value"]), {".rst": 3})
+
+            stats = get_stats(conn)
+            self.assertEqual(stats["unindexed_extensions"], {".rst": 3})
             conn.close()
 
     def test_stats_defaults_to_empty_dict(self) -> None:

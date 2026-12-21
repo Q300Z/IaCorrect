@@ -114,8 +114,10 @@ class TestLanguageVersionsRegistry(unittest.TestCase):
             "kotlin",
             "swift",
             "objc",
+            "text",  # TextConfigExtractor (repli configuration/fichiers texte)
         }
-        self.assertTrue(expected_languages.issubset(LANGUAGE_VERSIONS.keys()))
+        # Équivalence exacte : aucun langage manquant, aucun ajout inattendu.
+        self.assertEqual(set(LANGUAGE_VERSIONS), expected_languages)
 
     def test_no_duplicate_language_with_conflicting_version(self) -> None:
         # Aggregation is fail-fast on conflicts; a successful import means the
@@ -143,6 +145,7 @@ class TestPerLanguageIncrementalMigration(unittest.TestCase):
             settings = _settings(root)
             self._seed(settings, "src/Main.java", "java", EXTRACTOR_VERSION)
             self._seed(settings, "src/app.py", "python", EXTRACTOR_VERSION)
+            self._seed(settings, "lib/x.dart", "dart", EXTRACTOR_VERSION)
 
             conn = connect(settings.db_path)
             with mock.patch.dict(LANGUAGE_VERSIONS, {"java": EXTRACTOR_VERSION + 1}):
@@ -158,6 +161,7 @@ class TestPerLanguageIncrementalMigration(unittest.TestCase):
 
             self.assertIn("src/Main.java", candidates)  # java re-extracted
             self.assertNotIn("src/app.py", candidates)  # python untouched
+            self.assertNotIn("lib/x.dart", candidates)  # dart untouched (P3)
             self.assertEqual(deleted, set())
 
     def test_global_baseline_bump_reruns_every_language(self) -> None:

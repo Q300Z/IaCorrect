@@ -2172,12 +2172,21 @@ enum class Color {
     def test_kotlin_registered_in_registry(self) -> None:
         self.assertIn(".kt", supported_extensions())
         self.assertEqual(classify_file_role("src/main.kt"), "code")
-        self.assertEqual(classify_file_role("src/main_test.kt"), "code")  # .kts not matched
+        # Kotlin : PascalCase uniquement (Test.kt/Tests.kt) — _test.kt minuscule
+        # n'est pas un pattern de test, le fichier reste du code.
+        self.assertEqual(classify_file_role("src/main_test.kt"), "code")
         self.assertEqual(classify_file_role("src/AppTest.kt"), "test")
         self.assertEqual(classify_file_role("src/AppTests.kt"), "test")
+        # .kts (build scripts) : pas du code Kotlin classé — rôle config.
+        self.assertEqual(classify_file_role("build.gradle.kts"), "config")
         from iacorrect.extractors import _EXTRACTORS
 
-        self.assertIn("KotlinExtractor", {type(e).__name__ for e in _EXTRACTORS})
+        extractors = {type(e).__name__: e for e in _EXTRACTORS}
+        self.assertIn("KotlinExtractor", extractors)
+        # Décision P3 : .kts n'est pas porté par KotlinExtractor ; il reste
+        # supporté en tant que configuration/texte (TextConfigExtractor).
+        self.assertIn(".kts", supported_extensions())
+        self.assertNotIn(".kts", extractors["KotlinExtractor"].extensions)
 
 
 class TestSwiftExtractor(unittest.TestCase):
@@ -2320,6 +2329,12 @@ int main(void) {
         names = {s.name for s in ext.symbols if s.symbol_type == "class"}
         for expected in ("Helper", "Foo"):
             self.assertIn(expected, names)
+        # Foo apparaît deux fois comme classe : l'@interface lui-même et la
+        # catégorie @interface Foo (Category) émettent chacune leur symbole ;
+        # le bloc @implementation Foo n'ajoute PAS de troisième symbole
+        # (dédoublonnage via interface_names — comportement P3 documenté).
+        foo_classes = [s for s in ext.symbols if s.symbol_type == "class" and s.name == "Foo"]
+        self.assertEqual(len(foo_classes), 2)
         methods = {(s.parent_name, s.name) for s in ext.symbols if s.symbol_type == "method"}
         self.assertIn(("Foo", "configure"), methods)
         self.assertIn(("Foo", "extra"), methods)  # category method
@@ -2351,6 +2366,10 @@ int main(void) {
 """
         ext = self._extract(code, "src/bar.m")
         self.assertEqual(ext.language, "objc")
+        # @implementation Bar sans @interface du même nom : le symbole de
+        # classe est quand même émis (branche ObjC « implementation seule »).
+        names = {s.name for s in ext.symbols if s.symbol_type == "class"}
+        self.assertIn("Bar", names)
         for name, broken in [
             ("empty", ""),
             ("broken", "@@@ }}} {{{"),

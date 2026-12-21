@@ -214,12 +214,52 @@ Implémentation :
   `@use … as t` invalide en CSS pur → mangé par la recovery de la grammaire
   (fixture déplacée côté SCSS où la grammaire gère `use_statement`).
 
-**Prochaines étapes** : file P0→P3 épuisée (backfill `a391e92` fait dans
-ce fichier). Reste au choix de l'utilisateur — re-indexation des dépôts
-terrain avec les nouveaux langages (`stats` vérifiera
+### Revue pertinence tests P3 — FAIT (commit signé `<HASH_REVIEW>`, 2026-12-21)
+
+Revue croisée : sous-agent relecteur (lecture seule) + vérifications ciblées.
+Verdict : **aucun bug d'assertion** ; 5 corrections de verrouillage appliquées.
+
+1. `test_extractors.py` Kotlin : commentaire faux `# .kts not matched` corrigé
+   (la vraie raison de `main_test.kt` → `"code"` : Kotlin ne matche que
+   `Test.kt`/`Tests.kt`, PascalCase). Ajouts : `build.gradle.kts` → `"config"` ;
+   verrou `.kts` = **supporté** (TextConfigExtractor) mais **absent de**
+   `KotlinExtractor.extensions` — attention, une première version
+   `assertNotIn(".kts", supported_extensions())` était FAUSSE : `.kts` figure
+   dans `supported_extensions()` via l'extracteur config (`text_extractors.py`).
+2. `test_extractor_versions.py` : `issubset` → **équivalence exacte** ; la
+   liste verrouillée inclut désormais `"text"` (déclaré par TextConfigExtractor
+   via `OUTPUT_VERSIONS` — sans lui, l'équivalence échouait).
+3. `test_extractor_versions.py` : seed `lib/x.dart` ajouté au test de bump
+   unitaire (dart non re-extrait quand seul java bump — chaîne P3 ancrée).
+4. `test_indexer_phases.py` : `test_finalize_preserves_previous_meta_when_not_collecting`
+   (méta conservée quand `_finalize_index` reçoit `None` ou `{}` — chemin VCS
+   incrémental) + assertion d'ordre renforcée (input non trié, clés vérifiées
+   dans l'ordre via `list(json.loads(...))`).
+5. `test_extractors.py` ObjC : branche « `@implementation` seul » assertée
+   (`Bar` émis comme classe) ; `Foo` compté à **2** symboles classe (l'interface
+   et la catégorie `@interface Foo (Category)` en émettent chacune un ;
+   `@implementation Foo` n'ajoute pas de troisième — dédoublonnage
+   `interface_names`). **Observation** : la catégorie émet un symbole `class`
+   homonyme de sa classe de base — comportement P3 commité, non documenté dans
+   SCHEMA.md ; envisager un `symbol_type` dédié plus tard si gêne.
+6. `test_e2e_pipeline.py` : nouveau `test_p3_languages_and_unindexed_extensions_e2e`
+   — css/dart/kotlin bout-en-bout (dispatch → extraction → relations
+   `Impl/Service extends Base` → persistance `type_relations`), `.rst` →
+   `stats.unindexed_extensions == {".rst": 1}`, et **préservation de la méta
+   lors du run incrémental suivant** (via `index_repository` réel).
+
+Sains confirmés sans changement : Swift tout→implements, seuils ui_strings,
+tests d'exclusions (`assertLessEqual` = sémantique de propriété), tests registre.
+
+Gates : unittest **828/828** (1 skip, +2 méthodes de test), ruff ✓, mypy 0/64 ✓,
+check_integrations ✓, check_benchmark 4/4 ✓.
+
+**Prochaines étapes** : file P0→P3 épuisée + revue tests P3 (backfill
+`<HASH_REVIEW>` dans ce fichier). Reste au choix de l'utilisateur —
+re-indexation des dépôts terrain avec les nouveaux langages (`stats` vérifiera
 `unindexed_extensions`), H5 int8 conditionnel (`stats --storage` = mesure),
-ou autre chantier. Les 7 commits signés (P0→P3 + backfills) ne sont **pas
-poussés** (jamais de push sans instruction explicite).
+ou autre chantier. Les 9 commits signés (P0→P3 + backfills + revue tests) ne
+sont **pas poussés** (jamais de push sans instruction explicite).
 
 ## Session 2026-12-21 (quater) — réparation symboles + bug commit_files + benchmark v5 canonique
 
