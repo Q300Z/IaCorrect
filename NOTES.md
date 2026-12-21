@@ -65,7 +65,7 @@ Implémentation :
 - Tests : `tests/test_analyzer_p0.py` (15 tests : métriques par passe,
   dédup, outil UI, template/no-code, toml, overrides CLI).
 
-### P1 — FAIT (commit signé, à backfiller)
+### P1 — FAIT (commit signé `1f1467f`, 2026-12-21)
 
 Gates : ruff ✓, mypy 0/59 ✓, unittest 765/765 ✓ (1 skip),
 check_integrations ✓, check_benchmark 4/4 ✓.
