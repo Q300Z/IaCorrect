@@ -263,6 +263,13 @@ class Settings:
     db_path: Path = None  # type: ignore[assignment]
     cache_dir: Path = None  # type: ignore[assignment]
 
+    #: P1.7 — ouvre les connexions en lecture seule avec ``immutable=1``
+    #: (aucun ``-wal``/``-shm`` requis) quand aucun WAL actif n'est détecté
+    #: ([storage].immutable_reads). Défaut False : comportement historique
+    #: (``mode=ro``) conservé. À activer uniquement quand l'index est garanti
+    #: statique (pas de rebuild concurrent) — ex. workers d'analyse parallèles.
+    immutable_reads: bool = False
+
     # --- LLM (analysis + class summaries) ---
     llm_base_url: str = field(
         default_factory=lambda: _env("LLM_BASE_URL", "http://localhost:11434/v1")
@@ -479,6 +486,7 @@ class Settings:
             return cls(
                 project_root=ws.root_dir,
                 cache_dir=ws.cache_dir,
+                immutable_reads=ws.storage_immutable_reads,
                 llm_base_url=ws.llm_base_url,
                 llm_model=ws.llm_model,
                 summary_llm_base_url=ws.summary_llm_base_url,
@@ -572,6 +580,10 @@ class WorkspaceConfig:
     llm_model: str
     embedding_model: str
     embedding_url: str | None = None
+    #: P1.7 — ``[storage].immutable_reads`` ; répercuté dans Settings par
+    #: ``settings_for_project`` et lu directement par les connexions
+    #: lecture-seule multi-projets (WorkspaceRetriever).
+    storage_immutable_reads: bool = False
     summary_llm_base_url: str = "http://localhost:11434/v1"
     summary_llm_model: str = "qwen2.5-coder:7b"
     summary_workers: int = 4
@@ -669,6 +681,10 @@ class WorkspaceConfig:
                 cache_dir = cache_dir.resolve()
         else:
             cache_dir = _default_cache_dir()
+
+        # P1.7 : lectures strictement en lecture seule (immutable=1) quand
+        # l'index est garanti statique ; défaut False (mode=ro historique).
+        immutable_reads = _toml_bool("[storage]", storage_sec, "immutable_reads", False)
 
         llm_base_url = str(
             llm_sec.get("base_url") or _env("LLM_BASE_URL", "http://localhost:11434/v1")
@@ -878,6 +894,7 @@ class WorkspaceConfig:
             root_dir=root_dir,
             data_dir=data_dir,
             cache_dir=cache_dir,
+            storage_immutable_reads=immutable_reads,
             llm_base_url=llm_base_url,
             llm_model=llm_model,
             summary_llm_base_url=summary_llm_base_url,
@@ -1001,6 +1018,7 @@ class WorkspaceConfig:
             index_batch_files=self.index_batch_files,
             excluded_dirs=self.excluded_dirs,
             exclude_patterns=self.exclude_patterns,
+            immutable_reads=self.storage_immutable_reads,
             expected_vcs=proj.vcs,
             max_cochange_files=self.max_cochange_files,
             index_summarize=self.index_summarize,

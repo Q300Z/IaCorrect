@@ -170,6 +170,12 @@ def build_parser(*, full_help: bool = False) -> argparse.ArgumentParser:
         help="Output as JSON (already the default output of this command; flag "
         "accepted for consistency with the other data commands)",
     )
+    p_stats.add_argument(
+        "--storage",
+        action="store_true",
+        help="Add a storage breakdown (file sizes, per-table rows/bytes, free "
+        "pages) — measurement tool for the int8 quantization decision (H5)",
+    )
 
     p_doc = sub.add_parser(
         "doctor",

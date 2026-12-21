@@ -463,6 +463,12 @@ model = "jinaai/jina-embeddings-v2-base-code"
 # les index dans un répertoire centralisé (<data_dir>/<nom-du-projet>.db) —
 # utile pour les workspaces multi-projets hors des dépôts.
 # data_dir = "./data"
+# immutable_reads = false
+#   Ouvre les connexions en lecture seule avec immutable=1 (aucun -wal/-shm
+#   à créer, montage 100 % en lecture, pas de contention entre workers
+#   parallèles). À activer UNIQUEMENT quand l'index est garanti statique
+#   (pas de rebuild concurrent) ; rétrogradé automatiquement en mode=ro dès
+#   qu'un WAL actif est détecté. Défaut : false (mode=ro historique).
 
 [index]
 # Dossiers et motifs supplémentaires à exclure lors de l'indexation

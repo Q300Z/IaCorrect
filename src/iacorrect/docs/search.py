@@ -125,7 +125,7 @@ def search_corpora(
             )
             continue
         try:
-            conn = connect(db_path, read_only=True)
+            conn = connect(db_path, read_only=True, immutable=settings.immutable_reads)
         except sqlite3.Error as exc:  # base corrompue / illisible : on n'échoue pas la recherche
             emit(f"Corpus illisible, ignoré : {corpus_path} ({exc})")
             continue

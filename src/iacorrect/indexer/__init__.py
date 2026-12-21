@@ -50,6 +50,7 @@ from .pipeline import (
     _purge_deleted_and_stale,
     _run_index_pipeline,
     get_stats,
+    get_storage_stats,
     index_repository,
 )
 from .rebuild import (
@@ -121,6 +122,7 @@ __all__ = [
     "_walk_repo",
     "errors",
     "get_stats",
+    "get_storage_stats",
     "index_repository",
     "llm_phases",
     "make_embedder",

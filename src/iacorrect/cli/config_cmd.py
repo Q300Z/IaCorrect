@@ -263,6 +263,11 @@ def _cmd_config_show(args: argparse.Namespace, ws: WorkspaceConfig | None) -> No
             str(s.cache_dir),
             origin(None, storage_sec.get("cache_dir") is not None, ("IACORRECT_CACHE_DIR",)),
         ),
+        (
+            "Réglages — stockage : lectures immuables (immutable=1)",
+            "activé" if s.immutable_reads else "désactivé",
+            origin(None, storage_sec.get("immutable_reads") is not None, ()),
+        ),
         # --- Réglages persistants (sections toml [index]/[search]/[analyze]/
         # [query]) : la CLI n'a pas de drapeau équivalent ici (commande
         # `config show`), donc l'origine est toml ou défaut.
@@ -478,6 +483,11 @@ model = "jinaai/jina-embeddings-v2-base-code"  # modèle d'embeddings code
 # les index dans un répertoire centralisé (<data_dir>/<nom-du-projet>.db).
 # data_dir = "./data"
 # cache_dir = "~/.cache/iacorrect"        # cache temporaire (défaut : cache système)
+# immutable_reads = false                 # P1.7 : lectures strictement en
+#                                         # lecture seule (immutable=1, aucun
+#                                         # -wal/-shm) — à activer seulement si
+#                                         # l'index est garanti statique ;
+#                                         # défaut : mode=ro historique
 
 [memory]
 max_ram_percent = 70.0                   # part de RAM visée par les batchs (0..100)
@@ -589,7 +599,7 @@ def _cmd_config_validate(args: argparse.Namespace, ws: WorkspaceConfig | None) -
         "llm": {"base_url", "model", "summary_base_url", "summary_model", "summary_workers",
                 "api_key", "summary_api_key"},
         "embeddings": {"model", "base_url"},
-        "storage": {"data_dir", "cache_dir"},
+        "storage": {"data_dir", "cache_dir", "immutable_reads"},
         "memory": {
             "max_ram_mb",
             "max_ram_percent",

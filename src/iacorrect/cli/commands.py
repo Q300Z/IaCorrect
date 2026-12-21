@@ -25,7 +25,7 @@ from iacorrect.config import Settings, WorkspaceConfig, migrate_legacy_db_name
 from iacorrect.db import connect
 from iacorrect.docs import CORPUS_WEIGHT, fuse_hits_rrf, index_corpus, search_corpora
 from iacorrect.index_lock import IndexRunLock
-from iacorrect.indexer import get_stats, index_repository
+from iacorrect.indexer import get_stats, get_storage_stats, index_repository
 from iacorrect.ltr import LtrModel
 from iacorrect.memory_guard import MemoryGuard
 from iacorrect.protocols import EmbedderProtocol
@@ -270,6 +270,7 @@ def _handle_stats(
     """Handler de la sous-commande ``stats`` (ex-branche de ``_dispatch``)."""
 
     _warn_ignored_flags("stats", args)
+    include_storage = bool(getattr(args, "storage", False))
     if args.all_projects:
         if ws is None:
             parser.error("--all requires --config or iacorrect.toml in current directory")
@@ -278,7 +279,10 @@ def _handle_stats(
             s = ws.settings_for_project(pname)
             conn = _open_readonly(s)
             try:
-                all_stats[pname] = get_stats(conn)
+                stats = get_stats(conn)
+                if include_storage:
+                    stats["storage"] = get_storage_stats(conn, s.db_path)
+                all_stats[pname] = stats
             finally:
                 conn.close()
         print(json.dumps(all_stats, indent=2, ensure_ascii=False))
@@ -287,7 +291,10 @@ def _handle_stats(
         _warn_index_repo_mismatch(s)
         conn = _open_readonly(s)
         try:
-            print(json.dumps(get_stats(conn), indent=2, ensure_ascii=False))
+            stats = get_stats(conn)
+            if include_storage:
+                stats["storage"] = get_storage_stats(conn, s.db_path)
+            print(json.dumps(stats, indent=2, ensure_ascii=False))
         finally:
             conn.close()
 
@@ -564,7 +571,7 @@ def _handle_search(
             test_count = 0
             doc_count = 0
             if s.db_path.is_file():
-                c_chk = connect(s.db_path, read_only=True)
+                c_chk = connect(s.db_path, read_only=True, immutable=s.immutable_reads)
                 try:
                     indexed_count = int(
                         c_chk.execute("SELECT COUNT(*) FROM files").fetchone()[0]

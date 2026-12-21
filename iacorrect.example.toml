@@ -35,6 +35,11 @@ model = "jinaai/jina-embeddings-v2-base-code"
 # lives in its own project directory (<project>/.iacorrect/<project>.db).
 # An explicit data_dir centralizes indexes (multi-repo workspaces).
 data_dir = "./data"
+# P1.7: open read-only connections with immutable=1 (no -wal/-shm needed).
+# Only enable when the index is guaranteed static (no concurrent rebuild);
+# the flag is automatically downgraded to mode=ro when a WAL is active.
+# Default: false (historic mode=ro behaviour).
+# immutable_reads = true
 
 [memory]
 # Protections anti-OOM (MemoryGuard) et streaming par lots

@@ -34,6 +34,7 @@ from iacorrect.indexer.pipeline import (
     FINGERPRINT_META_KEY,
     _dirty_set_fingerprint,
     _fingerprint_value,
+    _path_set_fingerprint,
     _version_fingerprint,
 )
 from iacorrect.vcs import VcsDiff
@@ -327,7 +328,7 @@ class TestReindexFingerprint(unittest.TestCase):
                 "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
                 (
                     FINGERPRINT_META_KEY,
-                    _fingerprint_value("150", fp_dirty, _version_fingerprint()),
+                    _fingerprint_value("150", fp_dirty, _path_set_fingerprint(set()), _version_fingerprint()),
                 ),
             )
             conn.commit()
@@ -350,7 +351,7 @@ class TestReindexFingerprint(unittest.TestCase):
                 "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
                 (
                     FINGERPRINT_META_KEY,
-                    _fingerprint_value("150", fp_dirty_before, _version_fingerprint()),
+                    _fingerprint_value("150", fp_dirty_before, _path_set_fingerprint(set()), _version_fingerprint()),
                 ),
             )
             conn.commit()
@@ -391,7 +392,7 @@ class TestReindexFingerprint(unittest.TestCase):
                 "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
                 (
                     FINGERPRINT_META_KEY,
-                    _fingerprint_value("150", fp_dirty_before, _version_fingerprint()),
+                    _fingerprint_value("150", fp_dirty_before, _path_set_fingerprint(set()), _version_fingerprint()),
                 ),
             )
             conn.commit()
@@ -432,7 +433,7 @@ class TestReindexFingerprint(unittest.TestCase):
                 "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
                 (
                     FINGERPRINT_META_KEY,
-                    _fingerprint_value("150", fp_dirty, _version_fingerprint()),
+                    _fingerprint_value("150", fp_dirty, _path_set_fingerprint(set()), _version_fingerprint()),
                 ),
             )
             conn.commit()

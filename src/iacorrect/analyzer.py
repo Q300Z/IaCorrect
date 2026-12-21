@@ -412,7 +412,7 @@ def analyze_issue(
         backend = WorkspaceRetriever(workspace, project_name, active_embedder)
         repo_map = backend.build_workspace_repo_map()
     else:
-        conn = connect(settings.db_path, read_only=True)
+        conn = connect(settings.db_path, read_only=True, immutable=settings.immutable_reads)
         backend = _SingleProjectBackend(
             conn, HybridRetriever(conn, active_embedder), settings.repo_dir
         )

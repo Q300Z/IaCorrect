@@ -10,6 +10,7 @@ import sqlite3
 import time
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from iacorrect import extractors as _extractors
@@ -146,7 +147,17 @@ def index_repository(
     P0-3: a full rebuild runs against a temporary database that is swapped in
     atomically (``os.replace``) once every phase succeeded. The existing index
     therefore survives any crash, interruption or error mid-rebuild.
+
+    P1.5: a no-op run (tree byte-identical to the last indexed run) is answered
+    by :func:`_fast_path_up_to_date` before the embedder is built — no model
+    load, no write open, no stale-rows scan.
     """
+    # P1.5 : fast-path — l'arbre est-il byte-identique au dernier run indexé ?
+    if not (full or force_reembed or summarize or generate_commit_messages):
+        fast_result = _fast_path_up_to_date(settings)
+        if fast_result is not None:
+            return fast_result
+
     vcs = detect_vcs(settings.repo_dir, expected=settings.expected_vcs)
     head_rev = vcs.head_revision()
     if memory_guard is not None:
@@ -499,10 +510,34 @@ def _dirty_set_fingerprint(settings: Settings, rel_paths: set[str]) -> str:
     return digest.hexdigest()
 
 
-def _fingerprint_value(head_rev: str, dirty_hash: str, version_hash: str) -> str:
-    """Serialize the fingerprint stored in meta (JSON, stable key order)."""
+def _path_set_fingerprint(rel_paths: set[str]) -> str:
+    """SHA-256 over sorted relative paths — deletion set (no content: the
+    files are already gone from the working tree)."""
+    digest = hashlib.sha256()
+    for rel in sorted(rel_paths):
+        digest.update(f"{rel}\n".encode())
+    return digest.hexdigest()
+
+
+def _fingerprint_value(
+    head_rev: str, dirty_hash: str, del_hash: str, version_hash: str
+) -> str:
+    """Serialize the fingerprint stored in meta (JSON, stable key order).
+
+    P1.5 : ``del`` (uncommitted deletion set) joins the fingerprint so that a
+    fingerprint match strictly means « rien à faire » — the fast path
+    (:func:`_fast_path_up_to_date`) relies on this property. Fingerprints
+    persisted before this change lack the ``del`` key and simply never match
+    (one normal run re-persists the new shape).
+    """
     return json.dumps(
-        {"head": head_rev, "dirty": dirty_hash, "ver": version_hash}, sort_keys=True
+        {
+            "head": head_rev,
+            "dirty": dirty_hash,
+            "del": del_hash,
+            "ver": version_hash,
+        },
+        sort_keys=True,
     )
 
 
@@ -520,6 +555,121 @@ def _read_stored_fingerprint(conn: sqlite3.Connection) -> dict | None:
     if not isinstance(data, dict) or not {"head", "dirty", "ver"} <= set(data):
         return None
     return data
+
+
+#: meta key persistant le fingerprint de la config de support (P1.5) :
+#: règles d'exclusion, taille max, repli texte brut — les réglages qui
+#: décident QUELS fichiers sont indexés. Permet au fast-path de détecter un
+#: changement de config qui, sinon, ne serait visible que via le scan
+#: stale-rows d'un run normal.
+SUPPORT_FINGERPRINT_META_KEY = "support_fingerprint"
+
+
+def _support_fingerprint(settings: Settings) -> str:
+    """Hash stable des réglages influant sur le support des fichiers."""
+    payload = json.dumps(
+        {
+            "excluded_dirs": sorted(settings.excluded_dirs),
+            "exclude_patterns": sorted(settings.exclude_patterns),
+            "excluded_extensions": sorted(settings.excluded_extensions),
+            "allow_generic_text": settings.allow_generic_text,
+            "max_file_bytes": settings.max_file_bytes,
+        },
+        sort_keys=True,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _fast_path_up_to_date(settings: Settings) -> dict | None:
+    """P1.5 — réponse « rien à faire » sans aucun coûteux travail.
+
+    Renvoie le dict de résultat (``up_to_date: True``) quand TOUTES les
+    conditions d'un run no-op tiennent, vérifiées en lecture seule AVANT
+    toute construction d'embedder ou ouverture en écriture :
+
+    - fingerprint E2 complet identique (head, set dirty par contenu,
+      suppressions non commitées, versions d'extracteurs) — voir
+      :func:`_compute_change_set` ;
+    - config de support inchangée (:data:`SUPPORT_FINGERPRINT_META_KEY`) —
+      sinon seul le scan stale-rows d'un run normal peut purger les lignes ;
+    - modèle d'embedding inchangé — sinon le run normal lève
+      ``EmbeddingModelMismatchError`` (fail-fast préservé) ;
+    - aucun re-embed de symboles en attente (version de contexte lot H1) ;
+    - identité du dépôt inchangée (``svn switch``, repo échangé).
+
+    Refuse (None) quand un rebuild complet, ``--force-reembed``, la
+    génération de résumés ou de messages de commit est demandée — ceux-ci
+    ont du travail même sur un arbre inchangé. Les dépôts sans VCS ne
+    matchent jamais (le fingerprint n'est persisté que sur le chemin
+    incrémental VCS). Toute erreur inattendue dégrade vers ``None`` : le
+    fast-path ne doit jamais casser l'indexation.
+    """
+    if not settings.db_path.exists():
+        return None
+    try:
+        conn = connect(settings.db_path, read_only=True, immutable=settings.immutable_reads)
+    except sqlite3.Error:
+        return None
+    try:
+        meta = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM meta")}
+        stored_fp = _read_stored_fingerprint(conn)
+        if stored_fp is None:
+            return None
+        if meta.get("embedding_model") != effective_embedding_model(settings):
+            return None
+        stored_ctx = meta.get(EMBED_CONTEXT_META_KEY) or _LEGACY_EMBED_CONTEXT_VERSION
+        if stored_ctx != str(EMBED_CONTEXT_VERSION):
+            return None
+        if meta.get(SUPPORT_FINGERPRINT_META_KEY) != _support_fingerprint(settings):
+            return None
+        vcs = detect_vcs(settings.repo_dir, expected=settings.expected_vcs)
+        head_rev = vcs.head_revision()
+        if stored_fp.get("head") != head_rev:
+            return None
+        prev_identity = meta.get("repo_identity")
+        if prev_identity is not None and prev_identity != vcs.repository_identity():
+            return None
+        # Miroir strict du calcul de :func:`_compute_change_set` (branche VCS,
+        # last_rev == head_rev) : set dirty = upserts non commitées supportés,
+        # set deletions = suppressions + upserts devenus non supportés.
+        wt = vcs.uncommitted_changes()
+        deleted = set(wt.deleted_paths)
+        dirty: set[str] = set()
+        for p in wt.upsert_paths:
+            if _is_supported_file(p, settings):
+                dirty.add(p)
+            else:
+                deleted.add(p)
+        if (
+            stored_fp.get("dirty") != _dirty_set_fingerprint(settings, dirty)
+            or stored_fp.get("del") != _path_set_fingerprint(deleted)
+            or stored_fp.get("ver") != _version_fingerprint()
+        ):
+            return None
+        logger.info(
+            "Fast path: index up to date at %s (embedder not built, no write).",
+            head_rev[:10],
+        )
+        return {
+            "head_commit": head_rev,
+            "upserted_files": 0,
+            "deleted_files": 0,
+            "embedded_symbols": 0,
+            "reused_symbols": 0,
+            "embed_context_reembedded": False,
+            "cochange_pairs_updated": 0,
+            "commits_stored": 0,
+            "commit_vectors_embedded": 0,
+            "commit_messages_generated": 0,
+            "summaries_generated": 0,
+            "summaries_eligible_remaining": 0,
+            "stats": get_stats(conn),
+            "up_to_date": True,
+        }
+    except (sqlite3.Error, OSError, ValueError):
+        return None
+    finally:
+        conn.close()
 
 
 def _compute_change_set(
@@ -593,13 +743,15 @@ def _compute_change_set(
         # re-verification and the stale_rows scan, and drop the dirty
         # candidates (already indexed, content hash would skip them anyway).
         fp_dirty = _dirty_set_fingerprint(settings, current_dirty)
+        fp_del = _path_set_fingerprint(deleted_paths)
         fp_ver = _version_fingerprint()
-        fingerprint = _fingerprint_value(head_rev, fp_dirty, fp_ver)
+        fingerprint = _fingerprint_value(head_rev, fp_dirty, fp_del, fp_ver)
         if (
             last_rev == head_rev
             and stored_fp is not None
             and stored_fp.get("head") == head_rev
             and stored_fp.get("dirty") == fp_dirty
+            and stored_fp.get("del") == fp_del
             and stored_fp.get("ver") == fp_ver
         ):
             candidate_paths.clear()
@@ -1159,6 +1311,19 @@ def _finalize_index(
             """,
             (EMBED_CONTEXT_META_KEY, str(EMBED_CONTEXT_VERSION)),
         )
+
+    # P1.5 : fingerprint de la config de support — mémorise les règles
+    # d'exclusion qui ont produit cet index ; écriture inconditionnelle
+    # (même patron que le fingerprint/contexte) pour que le fast-path
+    # détecte tout changement de config.
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO meta(key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (SUPPORT_FINGERPRINT_META_KEY, _support_fingerprint(settings)),
+        )
     return co_pairs
 
 
@@ -1195,3 +1360,59 @@ def get_stats(conn: sqlite3.Connection) -> dict:
             "SELECT COUNT(*) FROM vec_item_map WHERE item_type = 'commit'"
         ).fetchone()[0],
     }
+
+
+def get_storage_stats(conn: sqlite3.Connection, db_path: Path | None = None) -> dict:
+    """Storage breakdown of the index DB — P1.6, measurement tool for the
+    int8 quantization decision (H5 trigger): how much disk vectors/FTS/text
+    actually occupy, plus reclaimable free pages.
+
+    Per-table bytes are approximations (``SUM(LENGTH(CAST(col AS BLOB)))`` per
+    column): exact for TEXT/BLOB payloads (summaries, vectors, FTS shadows),
+    textual-length for small numeric columns. Virtual tables (fts5/vec0) are
+    skipped in favor of their regular shadow tables, which hold the data.
+    Diagnostic command: scans every table, so expect seconds on a multi-GB DB.
+    """
+    page_size = int(conn.execute("PRAGMA page_size").fetchone()[0])
+    page_count = int(conn.execute("PRAGMA page_count").fetchone()[0])
+    freelist = int(conn.execute("PRAGMA freelist_count").fetchone()[0])
+    tables: dict[str, dict[str, int]] = {}
+    master = conn.execute(
+        "SELECT name, sql FROM sqlite_master "
+        "WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+    ).fetchall()
+    for name, sql in master:
+        if sql is not None and sql.lstrip().upper().startswith("CREATE VIRTUAL TABLE"):
+            continue  # fts5/vec0 : mesurées via leurs shadow tables régulières
+        try:
+            rows = int(conn.execute(f'SELECT COUNT(*) FROM "{name}"').fetchone()[0])
+            columns = [r[1] for r in conn.execute(f'PRAGMA table_info("{name}")')]
+            nbytes = 0
+            for col in columns:
+                nbytes += int(
+                    conn.execute(
+                        f'SELECT COALESCE(SUM(LENGTH(CAST("{col}" AS BLOB))), 0) FROM "{name}"'
+                    ).fetchone()[0]
+                )
+            tables[name] = {"rows": rows, "bytes": nbytes}
+        except sqlite3.Error:
+            continue  # table illisible (schéma étrange) : ignorée
+    out: dict[str, Any] = {
+        "page_size": page_size,
+        "page_count": page_count,
+        "allocated_bytes": page_size * page_count,
+        "freelist_pages": freelist,
+        "freelist_bytes": freelist * page_size,
+        "tables": tables,
+    }
+    if db_path is not None:
+        db_bytes = db_path.stat().st_size if db_path.exists() else 0
+        wal_path = Path(str(db_path) + "-wal")
+        shm_path = Path(str(db_path) + "-shm")
+        wal_bytes = wal_path.stat().st_size if wal_path.exists() else 0
+        shm_bytes = shm_path.stat().st_size if shm_path.exists() else 0
+        out["db_file_bytes"] = db_bytes
+        out["wal_file_bytes"] = wal_bytes
+        out["shm_file_bytes"] = shm_bytes
+        out["total_file_bytes"] = db_bytes + wal_bytes + shm_bytes
+    return out

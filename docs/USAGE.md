@@ -469,6 +469,12 @@ effet pour la cohérence de surface avec `doctor`, `config show`, `search`,
 # Projet spécifique ou tous les projets
 .venv/bin/iacorrect stats --project app-web
 .venv/bin/iacorrect stats --all
+
+# Breakdown du stockage : taille du fichier (.db/-wal/-shm), lignes/octets
+# par table, pages libres — outil de mesure pour la décision de
+# quantification int8 (H5). Scanne toutes les tables : quelques secondes
+# sur une base multi-Go.
+.venv/bin/iacorrect stats --storage
 ```
 
 ### Diagnostic d'installation et d'index (`doctor`)

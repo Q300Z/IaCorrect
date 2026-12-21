@@ -197,11 +197,33 @@ def _sqlite_cache_kb() -> int:
     return max(256, kb)
 
 
-def connect(db_path: Path, read_only: bool = False) -> sqlite3.Connection:
+def _wal_file_active(db_path: Path) -> bool:
+    """True si un WAL non vide traîne à côté de la base (frames committées
+    potentially invisibles pour un lecteur ``immutable=1``)."""
+    try:
+        return Path(str(db_path) + "-wal").stat().st_size > 0
+    except OSError:
+        return False
+
+
+def connect(
+    db_path: Path, read_only: bool = False, immutable: bool = False
+) -> sqlite3.Connection:
     """Open SQLite connection with busy_timeout, WAL mode (rw), foreign keys,
-    page cache tuning, and sqlite-vec."""
+    page cache tuning, and sqlite-vec.
+
+    ``immutable`` (P1.7, lecture seule uniquement) : ajoute ``immutable=1`` à
+    l'URI — SQLite traite alors le fichier comme strictement statique (aucun
+    ``-shm``/``-wal`` à créer, montage 100 % en lecture, pas de contention
+    entre workers parallèles). Comme un lecteur ``immutable=1`` ignore les
+    frames WAL committées mais non checkpointées, le drapeau est rétrogradé
+    vers ``mode=ro`` dès qu'un WAL actif est détecté (:func:`_wal_file_active`).
+    """
     if read_only:
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        uri = f"file:{db_path}?mode=ro"
+        if immutable and not _wal_file_active(db_path):
+            uri += "&immutable=1"
+        conn = sqlite3.connect(uri, uri=True)
     else:
         db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(db_path))

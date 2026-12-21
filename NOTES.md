@@ -34,9 +34,15 @@ tokens ; 3 = plafond 31,5 %, 45-56 k tokens) ; double rédaction LLM
 `application.db` 1,1 Go ; objectif 45 dépôts ; 3 workers parallèles
 (WAL `-shm` force montage `:rw` → motive P1.7).
 
-### P0 — EN COURS
+### P0 — FAIT (commit signé `a542cac`, 2026-12-21)
 
-Implémentation faite (非 commité au moment de la rédaction) :
+Gates : ruff ✓, mypy 0/59 ✓, unittest 752/752 ✓ (1 skip),
+check_integrations ✓, check_benchmark 4/4 ✓. 14 fichiers, +773/−28.
+Incident signé : pinentry-gnome3 inopérant (gnome-keyring inactif) →
+bascule `pinentry-program /usr/bin/pinentry-qt` dans `~/.gnupg/gpg-agent.conf`
++ RELOADAGENT (validé utilisateur).
+
+Implémentation :
 - `analyzer.py` : `_PASS2_TOOLS` + `search_ui_strings` (5e outil) ;
   `_SingleProjectBackend.search_ui_strings` ; handler dans
   `_exec_pass2_tool` (query requise, limit borné 1..100) ;
@@ -59,9 +65,57 @@ Implémentation faite (非 commité au moment de la rédaction) :
 - Tests : `tests/test_analyzer_p0.py` (15 tests : métriques par passe,
   dédup, outil UI, template/no-code, toml, overrides CLI).
 
-**Prochaines étapes P0** : gates TOUT VERTS (ruff ✓, mypy 0/59 ✓,
-unittest 752/752 ✓ (1 skip), check_integrations ✓, check_benchmark 4/4 ✓)
-→ commit signé → puis P1.
+### P1 — FAIT (commit signé, à backfiller)
+
+Gates : ruff ✓, mypy 0/59 ✓, unittest 765/765 ✓ (1 skip),
+check_integrations ✓, check_benchmark 4/4 ✓.
+
+Implémentation :
+- **P1.5 fast-path** (`pipeline.py`) : `_fast_path_up_to_date(settings)`
+  appelé en tout début de `index_repository` (avant `detect_vcs`/
+  `make_embedder`). Lit la DB en `mode=ro` (immutable si configuré), refuse
+  si DB absente, fingerprint stocké ≠ frais, `embedding_model` stocké ≠
+  courant (EmbeddingModelMismatchError préservé), `embed_context_version`
+  en attente, support fingerprint ≠, identité dépôt ≠ ; refuse aussi
+  `full`/`force_reembed`/`summarize`/`generate_commit_messages`. Retourne
+  un dict miroir de `_run_index_pipeline` + `"up_to_date": True`.
+- **Fingerprint étendu** : `_fingerprint_value(head, dirty, del, ver)` —
+  nouvelle composante `del` (`_path_set_fingerprint`, set des suppressions
+  non commitées : fermes les deletions en attente que le fast-path ratifiait
+  sinon) ; anciens fingerprints sans `del` → mismatch automatique (pas de
+  migration). `_support_fingerprint(settings)` (excluded_dirs/patterns/
+  extensions, allow_generic_text, max_file_bytes) persisté par
+  `_finalize_index` sous la clé méta `support_fingerprint` : couvre les
+  changements de config d'exclusion que le fast-path sinon raterait.
+- **P1.6 `stats --storage`** : `get_storage_stats(conn, db_path=None)`
+  (`pipeline.py`, exportée par `indexer/__init__.py`) — page_size/page_count/
+  freelist, tailles db/-wal/-shm, par table régulière rows + bytes approx
+  (`SUM(LENGTH(CAST(col AS BLOB)))`), tables virtuelles exclues mais shadow
+  vec0/fts5 incluses. Flag `--storage` sur `stats` (simple + `--all`),
+  câblé `_handle_stats`. Outil de mesure du déclencheur H5 (int8).
+- **P1.7 immutable** : `connect(db_path, read_only=False, immutable=False)`
+  (`db.py`, helper `_wal_file_active`) — `&immutable=1` seulement si
+  read_only+immutable ET aucun `-wal` non vide (sinon repli `mode=ro` : les
+  frames WAL committées seraient invisibles). Config `[storage].
+  immutable_reads` (bool, défaut False = zéro rupture). Câblé :
+  `_open_readonly` (support.py), analyzer.py, commands.py (check),
+  docs/search.py, workspace.py (via `storage_immutable_reads`).
+  `rebuild.py` laissée en `mode=ro` (volatile par construction).
+- **Config** : `Settings.immutable_reads` + `WorkspaceConfig.
+  storage_immutable_reads` (parsing `[storage]` toml + propagations
+  `settings_for_project` + fallback workspace single-project) ; clés
+  connues + `config show` + template `config init` (config_cmd).
+- Docs : `iacorrect.example.toml`, `docs/CONFIGURATION.md`, `docs/USAGE.md`.
+- Tests : `tests/test_pipeline_p1.py` (13 tests : fast-path au 3e run sans
+  reconstruire l'embedder, refus contenu/config/modèle/summarize, purge
+  deletion non commitée puis fast-path, storage stats, immutable sans WAL,
+  repli WAL actif, toml, flag CLI) ; `tests/test_indexer_phases.py` adapté
+  (signature `_fingerprint_value` + `_path_set_fingerprint`).
+
+**Prochaines étapes** : P2 — ① confiance (`[search].min_score/max_score`
+déjà là — vérifier/câbler l'exposition aux outils MCP) ; ② robustesse
+`chat_json` (réparation JSON tronqué, détection backend) ; ③ outils MCP
+granulaires (6 actuels, `tool-spec.json`).
 
 ## Session 2026-12-21 (quater) — réparation symboles + bug commit_files + benchmark v5 canonique
 

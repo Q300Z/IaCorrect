@@ -64,7 +64,7 @@ class WorkspaceRetriever:
                     raise FileNotFoundError(
                         f"Index database not found for project '{proj.name}': {db_path}"
                     )
-                conn = connect(db_path, read_only=True)
+                conn = connect(db_path, read_only=True, immutable=workspace.storage_immutable_reads)
                 weight = 1.0 if idx == 0 else 0.85
                 handle = _ProjectHandle(
                     config=proj,

@@ -127,7 +127,7 @@ def _require_index(s: Settings) -> None:
 def _open_readonly(s: Settings) -> sqlite3.Connection:
     """Open the index read-only, with a clear error if it does not exist."""
     pkg._require_index(s)
-    return connect(s.db_path, read_only=True)
+    return connect(s.db_path, read_only=True, immutable=s.immutable_reads)
 
 
 def _warn_index_repo_mismatch(s: Settings) -> None:
