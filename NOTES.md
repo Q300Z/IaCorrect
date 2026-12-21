@@ -157,10 +157,68 @@ Implémentation :
   confiance/seuils analyze), `iacorrect.example.toml`, template
   `config init` (config_cmd.py).
 
-**Prochaines étapes** : P3 — ① extracteurs 11 `.css/.scss` (immédiat,
-front_application/front_portailCitoyens) ; ② 12 `.dart/.kt/.swift/.m/.mm`
-(grammars tree-sitter à évaluer) ; ③ champ `unindexed_extensions` dans
-stats/analyze --json.
+### P3 — FAIT (commit signé `<HASH_P3>`, 2026-12-21)
+
+Gates : ruff ✓, mypy 0/64 ✓, unittest 826/826 ✓ (1 skip, +29 tests P3),
+check_integrations 7/7 ✓, check_benchmark 4/4 ✓.
+
+Périmètre strict validé : 11 fichiers `.css/.scss` (front_application/
+front_portailCitoyens) + 12 `.dart/.kt/.swift/.m/.mm` ; **pas de `.kts`**
+(`endswith(".kt")` ne matche pas `.kts` — reste au TextConfigExtractor).
+
+Implémentation :
+- **6 deps tree-sitter** (`pyproject.toml` + `uv.lock`, `uv sync` OK) :
+  tree-sitter-css 0.25.0, tree-sitter-scss 1.0.0, tree-sitter-dart 0.1.0,
+  tree-sitter-kotlin 1.1.0, tree-sitter-swift 0.7.4, tree-sitter-objc 3.0.2.
+- **5 extracteurs nouveaux** (`src/iacorrect/extractors/`) : `css_extractor.py`
+  (css+scss, symboles `css_rule`/`css_variable`, `@import/@use/@forward` →
+  imports), `dart_extractor.py` (`extends`→extends, `with`→uses_type,
+  `implements`→implements, factory/const→constructor), `kotlin_extractor.py`
+  (appel constructeur→extends, type utilisateur nu→implements),
+  `swift_extractor.py` (**tout** `inheritance_specifier`→implements, superclass
+  comprise — `find_implementations` requête les deux labels),
+  `objc_extractor.py` (symbole de classe depuis `@implementation` seulement
+  sans `@interface` du même nom, catégories→`class_interface`, superclass→
+  extends, protocoles→implements, `NS_ENUM`/`NS_OPTIONS` en ERROR tolérés).
+  Pas de relation `calls` dans les 5 (bornes FQN absentes, choix conservateur).
+- **Enregistrement** (`extractors/__init__.py`) : `_EXTRACTORS` +
+  `LANGUAGE_VERSIONS` (css/scss/dart/kotlin/swift/objc = 2, `expected_version_for`
+  = 2) ; `DEFAULT_EXCLUDED_DIRS` ⊇ {Pods, .dart_tool, .build},
+  `DEFAULT_EXCLUDED_EXTENSIONS` ⊇ {.g.dart} ; dispatch vérifié (`.g.dart`
+  → DartExtractor).
+- **`classify_file_role`** (`base.py`) : tests par langage (`_test.dart`,
+  `Test.kt`, `Tests.kt`, `Tests.swift`, `_test.swift`, `Tests.m`, `Tests.mm`).
+- **`unindexed_extensions`** : `_is_supported_file` refactoré en
+  `_rejection_reason` (scan.py) → accumulateur optionnel `_walk_repo(settings,
+  unindexed=…)` (compte les rejets `no_extractor` par extension ; fichiers sans
+  extension non comptés) → kwarg `_compute_change_set` (**arité du tuple 4
+  préservée**) → kwarg `_finalize_index` → méta JSON `unindexed_extensions`
+  (écrite seulement si fourni ET non vide ; le chemin VCS incrémental ne
+  collecte pas → méta précédente conservée) → `get_stats` l'expose (donc CLI
+  + MCP sans changement de tool-spec).
+- Docs : `README.md` (5 entrées extracteurs), `docs/SCHEMA.md` (59 symbol_types
+  — +`css_rule`/`css_variable`, Java `method`/`constructor` ajoutés à sa ligne
+  déjà produits avant P3 ; relations extends/implements/uses_type complétées ;
+  clé méta documentée).
+- Tests : `test_extractors.py` (+5 classes : fixtures, relations, ui_strings,
+  inputs cassés, enregistrement registre) ; `test_extractor_versions.py`
+  (liste verrouillée +6 langages) ; `test_language_exclusions.py` (+3
+  tests de propriété : Dart `.dart_tool`/`.g.dart`, Swift `.build`, ObjC
+  `Pods`) ; `test_indexer_phases.py` (+6 tests `TestUnindexedExtensions`).
+- Pièges corrigés en cours de route (à ne pas réintroduire) : imports Dart
+  imbriqués via `_collect_import_paths` ; wrapper `declaration` Dart saute son
+  propre skeleton champ si `wraps_callable` ; `function_body` Dart = SIBLING
+  (`_body_extent`) ; propriétés Kotlin/Swift au skeleton seulement si parent
+  classe/source_file ; ordre enum (entrées APRÈS la ligne sig) ; ui_strings
+  « literal » = ≥14 car. avec espace (fixtures allongées en conséquence) ;
+  `@use … as t` invalide en CSS pur → mangé par la recovery de la grammaire
+  (fixture déplacée côté SCSS où la grammaire gère `use_statement`).
+
+**Prochaines étapes** : file P0→P3 épuisée. Reste hors lot : backfill du hash
+`<HASH_P3>` (ce fichier), puis au choix du utilisateur — re-indexation des
+dépôts terrain avec les nouveaux langages (`stats` vérifiera
+`unindexed_extensions`), H5 int8 conditionnel (`stats --storage` = mesure),
+ou autre chantier.
 
 ## Session 2026-12-21 (quater) — réparation symboles + bug commit_files + benchmark v5 canonique
 

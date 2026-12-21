@@ -20,6 +20,12 @@ dependencies = [
     "tree-sitter-c-sharp>=0.23.0",
     "tree-sitter-elixir>=0.3.0",
     "tree-sitter-cpp>=0.23.0",
+    "tree-sitter-css>=0.25.0",
+    "tree-sitter-scss>=1.0.0",
+    "tree-sitter-dart>=0.1.0",
+    "tree-sitter-kotlin>=1.0.0",
+    "tree-sitter-swift>=0.7.0",
+    "tree-sitter-objc>=3.0.0",
     # Not published on PyPI: pinned to an exact commit — the v1.6.0 tag is
     # mutable and would let a rebuild pick up different sources. Built from
     # source by uv (needs a C toolchain).

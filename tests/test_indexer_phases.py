@@ -29,6 +29,7 @@ from iacorrect.indexer import (
     _open_index_db,
     _purge_deleted_and_stale,
     _walk_repo,
+    get_stats,
 )
 from iacorrect.indexer.pipeline import (
     FINGERPRINT_META_KEY,
@@ -271,6 +272,114 @@ class TestWalkRepoUnifiedFilter(unittest.TestCase):
             )
             files = _walk_repo(settings)
             self.assertEqual(files, ["src/Main.java"])
+
+
+class TestUnindexedExtensions(unittest.TestCase):
+    """P3 : « ce qui existe mais n'est pas indexé » — compte par extension des
+    fichiers rejetés uniquement parce qu'aucun extracteur ne les couvre."""
+
+    def test_walk_repo_counts_unsupported_extensions(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "src").mkdir()
+            (root / "src" / "Main.java").write_text("class Main {}", encoding="utf-8")
+            (root / "src" / "style.css").write_text("a { color: red; }", encoding="utf-8")
+            (root / "docs").mkdir()
+            (root / "docs" / "guide.rst").write_text("Guide", encoding="utf-8")
+            (root / "docs" / "notes.rst").write_text("Notes", encoding="utf-8")
+            (root / "app.log").write_text("line", encoding="utf-8")
+            (root / "README").write_text("readme", encoding="utf-8")
+            settings = _settings(root)
+            unindexed: dict[str, int] = {}
+            files = _walk_repo(settings, unindexed=unindexed)
+            self.assertEqual(files, ["src/Main.java", "src/style.css"])
+            self.assertEqual(unindexed, {".rst": 2, ".log": 1})
+
+    def test_excluded_files_are_not_counted(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "vendor").mkdir()
+            (root / "vendor" / "lib.rst").write_text("vendored", encoding="utf-8")
+            (root / "src").mkdir()
+            (root / "src" / "Main.java").write_text("class Main {}", encoding="utf-8")
+            settings = _settings(root)
+            unindexed: dict[str, int] = {}
+            _walk_repo(settings, unindexed=unindexed)
+            self.assertEqual(unindexed, {})  # vendor/ is a default-excluded dir
+
+    def test_compute_change_set_full_scan_collects(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "docs").mkdir()
+            (root / "docs" / "guide.rst").write_text("Guide", encoding="utf-8")
+            (root / "Main.java").write_text("class Main {}", encoding="utf-8")
+            settings = _settings(root)
+            conn = connect(settings.db_path)
+            init_schema(conn, 16)
+            unindexed: dict[str, int] = {}
+            _compute_change_set(
+                conn, settings, _FakeVcs(), None, "abc123", set(), unindexed=unindexed
+            )
+            self.assertEqual(unindexed, {".rst": 1})
+            conn.close()
+
+    def test_vcs_incremental_path_does_not_collect(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "docs").mkdir()
+            (root / "docs" / "guide.rst").write_text("Guide", encoding="utf-8")
+            settings = _settings(root)
+            conn = connect(settings.db_path)
+            init_schema(conn, 16)
+            unindexed: dict[str, int] = {}
+            _compute_change_set(
+                conn, settings, _FakeVcs(head="150"), "150", "150", set(), unindexed=unindexed
+            )
+            self.assertEqual(unindexed, {})  # no full walk: previous meta kept
+            conn.close()
+
+    def test_finalize_writes_meta_only_when_non_empty(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            settings = _settings(root)
+            conn = connect(settings.db_path)
+            init_schema(conn, 16)
+            vcs = _FakeVcs()
+
+            # Empty / None: no meta write.
+            _finalize_index(
+                conn, settings, vcs, "150", None, set(), set(), 16,
+                had_changes=True, unindexed_extensions={},
+            )
+            row = conn.execute(
+                "SELECT value FROM meta WHERE key = 'unindexed_extensions'"
+            ).fetchone()
+            self.assertIsNone(row)
+
+            # Non-empty: persisted as JSON, sorted by extension.
+            _finalize_index(
+                conn, settings, vcs, "150", None, set(), set(), 16,
+                had_changes=True, unindexed_extensions={".log": 1, ".rst": 2},
+            )
+            row = conn.execute(
+                "SELECT value FROM meta WHERE key = 'unindexed_extensions'"
+            ).fetchone()
+            self.assertIsNotNone(row)
+            self.assertEqual(json.loads(row["value"]), {".log": 1, ".rst": 2})
+
+            stats = get_stats(conn)
+            self.assertEqual(stats["unindexed_extensions"], {".log": 1, ".rst": 2})
+            conn.close()
+
+    def test_stats_defaults_to_empty_dict(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            settings = _settings(root)
+            conn = connect(settings.db_path)
+            init_schema(conn, 16)
+            stats = get_stats(conn)
+            self.assertEqual(stats["unindexed_extensions"], {})
+            conn.close()
 
 
 class TestReindexFingerprint(unittest.TestCase):

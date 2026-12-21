@@ -108,6 +108,12 @@ class TestLanguageVersionsRegistry(unittest.TestCase):
             "properties",
             "shell",
             "config",
+            "css",
+            "scss",
+            "dart",
+            "kotlin",
+            "swift",
+            "objc",
         }
         self.assertTrue(expected_languages.issubset(LANGUAGE_VERSIONS.keys()))
 

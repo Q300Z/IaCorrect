@@ -19,16 +19,21 @@ from iacorrect.extractors.base import (
 )
 from iacorrect.extractors.cpp_extractor import CppExtractor
 from iacorrect.extractors.csharp_extractor import CSharpExtractor
+from iacorrect.extractors.css_extractor import CssExtractor
+from iacorrect.extractors.dart_extractor import DartExtractor
 from iacorrect.extractors.elixir_extractor import ElixirExtractor
 from iacorrect.extractors.go_extractor import GoExtractor
 from iacorrect.extractors.html_extractor import HtmlExtractor
 from iacorrect.extractors.java_extractor import JavaExtractor
 from iacorrect.extractors.js_extractor import JsExtractor
 from iacorrect.extractors.jsp_extractor import JspExtractor
+from iacorrect.extractors.kotlin_extractor import KotlinExtractor
+from iacorrect.extractors.objc_extractor import ObjCExtractor
 from iacorrect.extractors.prisma_extractor import PrismaExtractor
 from iacorrect.extractors.python_extractor import PythonExtractor
 from iacorrect.extractors.rust_extractor import RustExtractor
 from iacorrect.extractors.sql_extractor import SqlExtractor
+from iacorrect.extractors.swift_extractor import SwiftExtractor
 from iacorrect.extractors.text_extractors import (
     GenericTextExtractor,
     MarkdownExtractor,
@@ -52,6 +57,11 @@ _EXTRACTORS: tuple[FileExtractor, ...] = (
     CSharpExtractor(),
     ElixirExtractor(),
     CppExtractor(),
+    CssExtractor(),
+    DartExtractor(),
+    KotlinExtractor(),
+    SwiftExtractor(),
+    ObjCExtractor(),
     PrismaExtractor(),
     MarkdownExtractor(),
     PropertiesExtractor(),

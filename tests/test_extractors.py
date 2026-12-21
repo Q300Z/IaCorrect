@@ -15,16 +15,21 @@ from iacorrect.extractors import (
 )
 from iacorrect.extractors.cpp_extractor import CppExtractor
 from iacorrect.extractors.csharp_extractor import CSharpExtractor
+from iacorrect.extractors.css_extractor import CssExtractor
+from iacorrect.extractors.dart_extractor import DartExtractor
 from iacorrect.extractors.elixir_extractor import ElixirExtractor
 from iacorrect.extractors.go_extractor import GoExtractor
 from iacorrect.extractors.html_extractor import HtmlExtractor
 from iacorrect.extractors.java_extractor import JavaExtractor
 from iacorrect.extractors.js_extractor import JsExtractor
 from iacorrect.extractors.jsp_extractor import JspExtractor
+from iacorrect.extractors.kotlin_extractor import KotlinExtractor
+from iacorrect.extractors.objc_extractor import ObjCExtractor
 from iacorrect.extractors.prisma_extractor import PrismaExtractor
 from iacorrect.extractors.python_extractor import PythonExtractor
 from iacorrect.extractors.rust_extractor import RustExtractor
 from iacorrect.extractors.sql_extractor import SqlExtractor
+from iacorrect.extractors.swift_extractor import SwiftExtractor
 from iacorrect.extractors.text_extractors import (
     MarkdownExtractor,
     PropertiesExtractor,
@@ -1926,6 +1931,446 @@ generator client {
         from iacorrect.extractors import _EXTRACTORS
 
         self.assertIn("PrismaExtractor", {type(e).__name__ for e in _EXTRACTORS})
+
+
+class TestCssExtractor(unittest.TestCase):
+    CSS_FIXTURE = """@import 'base.css';
+
+/** Main card style. */
+.card {
+  color: #333;
+  padding: 8px;
+}
+
+.card:hover {
+  color: red;
+}
+
+:root {
+  --accent: blue;
+}
+"""
+
+    SCSS_FIXTURE = """@use 'tokens' as t;
+@forward 'vars';
+$accent: #ff0000;
+
+@mixin focus-ring {
+  outline: 2px solid;
+}
+
+.button {
+  color: $accent;
+  @include focus-ring;
+  .icon {
+    margin: 4px;
+  }
+}
+
+@each $item in a, b {
+  .item-#{$item} { color: $accent; }
+}
+"""
+
+    def _extract(self, code: str, path: str) -> CssExtractor:
+        return CssExtractor().extract(path, code, sha256_text(code))
+
+    def test_css_rules_and_declarations(self) -> None:
+        ext = self._extract(self.CSS_FIXTURE, "src/app/card.css")
+        self.assertEqual(ext.language, "css")
+        self.assertEqual(ext.file_role, "code")
+        self.assertEqual(ext.imports, ["base.css"])
+        names = {s.name for s in ext.symbols}
+        self.assertIn(".card", names)  # rule selector symbol (selector text as-is)
+        skeleton = ext.class_skeleton
+        self.assertIn(".card {", skeleton)
+        self.assertIn("color: #333;", skeleton)
+        self.assertIn("--accent: blue;", skeleton)
+
+    def test_scss_variables_and_forward(self) -> None:
+        ext = self._extract(self.SCSS_FIXTURE, "src/app/button.scss")
+        self.assertEqual(ext.language, "scss")
+        self.assertEqual(ext.imports, ["tokens", "vars"])
+        kinds = {s.symbol_type for s in ext.symbols}
+        self.assertIn("css_variable", kinds)
+        var = next(s for s in ext.symbols if s.symbol_type == "css_variable")
+        self.assertEqual(var.name, "$accent")
+        self.assertIn(".button {", ext.class_skeleton)
+        self.assertIn("margin: 4px;", ext.class_skeleton)
+
+    def test_broken_and_empty_files_do_not_raise(self) -> None:
+        for name, code in [
+            ("empty", ""),
+            ("broken", "@@@ }}} {{{"),
+            ("trunc", ".card {"),
+            ("atrule", "@media"),
+        ]:
+            ext = self._extract(code, f"src/{name}.css")
+            self.assertEqual(ext.language, "css")
+        scss = self._extract("@each $i in a, b { }", "src/x.scss")
+        self.assertEqual(scss.language, "scss")
+
+    def test_css_registered_in_registry(self) -> None:
+        extensions = supported_extensions()
+        self.assertIn(".css", extensions)
+        self.assertIn(".scss", extensions)
+        self.assertEqual(classify_file_role("src/app/card.css"), "code")
+        self.assertEqual(classify_file_role("src/app/button.scss"), "code")
+        from iacorrect.extractors import _EXTRACTORS
+
+        self.assertIn("CssExtractor", {type(e).__name__ for e in _EXTRACTORS})
+
+
+class TestDartExtractor(unittest.TestCase):
+    EX_FIXTURE = """import 'dart:async';
+import 'package:foo/bar.dart';
+
+/// A base repository.
+abstract class Base {
+  int _count = 0;
+  Base(this.name);
+  factory Base.make() => Base('x');
+  int get count => _count;
+  void run() {
+    print('loading user profile');
+  }
+}
+
+mixin Movable {
+  void move();
+}
+
+enum Color { red, green }
+
+class Impl extends Base with Movable implements Comparable {
+  @override
+  int compareTo(other) => 0;
+}
+
+void topFn() {
+  throw Exception('boom happened');
+}
+"""
+
+    def _extract(self, code: str, path: str = "lib/repo.dart") -> DartExtractor:
+        return DartExtractor().extract(path, code, sha256_text(code))
+
+    def test_classes_relations_and_symbols(self) -> None:
+        ext = self._extract(self.EX_FIXTURE)
+        self.assertEqual(ext.language, "dart")
+        self.assertEqual(ext.file_role, "code")
+        self.assertEqual(ext.imports, ["dart:async", "package:foo/bar.dart"])
+        by_name = {(s.parent_name, s.name): s for s in ext.symbols}
+        self.assertIn(("", "Base"), by_name)
+        self.assertIn(("", "Impl"), by_name)
+        self.assertIn(("", "Color"), by_name)
+        self.assertIn(("", "Movable"), by_name)
+        self.assertEqual(by_name[("", "Base")].symbol_type, "class")
+        # Constructors typed as constructor, getters/methods as method.
+        ctor_names = {s.name for s in ext.symbols if s.symbol_type == "constructor"}
+        self.assertIn("Base", ctor_names)
+        rels = {(r.source_class, r.relation, r.target_type) for r in ext.relations}
+        self.assertIn(("Impl", "extends", "Base"), rels)
+        self.assertIn(("Impl", "uses_type", "Movable"), rels)
+        self.assertIn(("Impl", "implements", "Comparable"), rels)
+
+    def test_ui_strings_throw_and_literal(self) -> None:
+        ext = self._extract(self.EX_FIXTURE)
+        kinds = {s.kind for s in ext.ui_strings}
+        self.assertIn("error", kinds)  # 'boom happened' inside throw
+        self.assertIn("literal", kinds)  # 'loading user profile'
+
+    def test_broken_and_empty_files_do_not_raise(self) -> None:
+        for name, code in [
+            ("empty", ""),
+            ("broken", "@@@ }}} {{{"),
+            ("trunc", "class { oops"),
+            ("factory", "factory"),
+        ]:
+            ext = self._extract(code, f"lib/{name}.dart")
+            self.assertEqual(ext.language, "dart")
+
+    def test_dart_registered_in_registry(self) -> None:
+        self.assertIn(".dart", supported_extensions())
+        self.assertEqual(classify_file_role("lib/repo.dart"), "code")
+        self.assertEqual(classify_file_role("test/repo_test.dart"), "test")
+        from iacorrect.extractors import _EXTRACTORS
+
+        extractors = {type(e).__name__: e for e in _EXTRACTORS}
+        self.assertIn("DartExtractor", extractors)
+        # Generated sources are filtered by extension, toolchain cache by dir.
+        self.assertIn(".g.dart", extractors["DartExtractor"].EXCLUDED_EXTENSIONS)
+        self.assertIn(".dart_tool", extractors["DartExtractor"].EXCLUDED_DIRS)
+
+
+class TestKotlinExtractor(unittest.TestCase):
+    EX_FIXTURE = """package com.app.repo
+
+import com.app.core.Base
+
+interface Repo {
+  fun find(id: Long): String
+}
+
+data class User(val name: String, var age: Int)
+
+/// Service entry point.
+class Service : Base(), Runnable {
+  val tag: String = "svc"
+  companion object {
+    const val LIMIT = 10
+  }
+  fun run(input: String): String {
+    val url = "http://x.y/z"
+    return url
+  }
+}
+
+object Config {
+  val mode = "prod"
+}
+
+enum class Color {
+  RED,
+  BLUE
+}
+"""
+
+    def _extract(self, code: str, path: str = "src/main.kt") -> KotlinExtractor:
+        return KotlinExtractor().extract(path, code, sha256_text(code))
+
+    def test_classes_interfaces_objects(self) -> None:
+        ext = self._extract(self.EX_FIXTURE)
+        self.assertEqual(ext.language, "kotlin")
+        self.assertEqual(ext.file_role, "code")
+        self.assertEqual(ext.package_name, "com.app.repo")
+        self.assertEqual(ext.imports, ["com.app.core.Base"])
+        names = {s.name for s in ext.symbols if s.symbol_type == "class"}
+        for expected in ("Repo", "User", "Service", "Config", "Color"):
+            self.assertIn(expected, names)
+        rels = {(r.source_class, r.relation, r.target_type) for r in ext.relations}
+        self.assertIn(("Service", "extends", "Base"), rels)
+        self.assertIn(("Service", "implements", "Runnable"), rels)
+        # Enum entries land in the skeleton.
+        self.assertIn("RED, BLUE", ext.class_skeleton)
+
+    def test_ui_strings_route(self) -> None:
+        ext = self._extract(self.EX_FIXTURE)
+        kinds = {s.kind for s in ext.ui_strings}
+        self.assertIn("route", kinds)  # http://x.y/z
+
+    def test_broken_and_empty_files_do_not_raise(self) -> None:
+        for name, code in [
+            ("empty", ""),
+            ("broken", "@@@ }}} {{{ class"),
+            ("trunc", "class { oops"),
+            ("fun", "fun"),
+        ]:
+            ext = self._extract(code, f"src/{name}.kt")
+            self.assertEqual(ext.language, "kotlin")
+
+    def test_kotlin_registered_in_registry(self) -> None:
+        self.assertIn(".kt", supported_extensions())
+        self.assertEqual(classify_file_role("src/main.kt"), "code")
+        self.assertEqual(classify_file_role("src/main_test.kt"), "code")  # .kts not matched
+        self.assertEqual(classify_file_role("src/AppTest.kt"), "test")
+        self.assertEqual(classify_file_role("src/AppTests.kt"), "test")
+        from iacorrect.extractors import _EXTRACTORS
+
+        self.assertIn("KotlinExtractor", {type(e).__name__ for e in _EXTRACTORS})
+
+
+class TestSwiftExtractor(unittest.TestCase):
+    EX_FIXTURE = """import Foundation
+
+/// Data repository.
+protocol Repo {
+  func find(id: Int) -> String
+}
+
+struct User: Identifiable {
+  var name: String
+}
+
+enum Color: String {
+  case red
+  case blue
+}
+
+class Base {
+  var count: Int = 0
+  init() {}
+  func run() {
+    let msg = "loading user profile"
+    print(msg)
+  }
+}
+
+final class Service: Base, Repo {
+  func find(id: Int) -> String {
+    if id < 0 {
+      throw NSError(domain: "x", code: 1)
+    }
+    return "ok"
+  }
+}
+
+extension Base {
+  func extra() {}
+}
+
+class R {
+  func load() throws {
+    throw MyError.bad("bad input here")
+  }
+}
+"""
+
+    def _extract(self, code: str, path: str = "src/app.swift") -> SwiftExtractor:
+        return SwiftExtractor().extract(path, code, sha256_text(code))
+
+    def test_types_relations_and_symbols(self) -> None:
+        ext = self._extract(self.EX_FIXTURE)
+        self.assertEqual(ext.language, "swift")
+        self.assertEqual(ext.file_role, "code")
+        self.assertEqual(ext.imports, ["Foundation"])
+        names = {s.name for s in ext.symbols if s.symbol_type == "class"}
+        for expected in ("Repo", "User", "Color", "Base", "Service"):
+            self.assertIn(expected, names)
+        rels = {(r.source_class, r.relation, r.target_type) for r in ext.relations}
+        # Swift inheritance maps to implements (find_implementations queries both).
+        self.assertIn(("Service", "implements", "Base"), rels)
+        self.assertIn(("Service", "implements", "Repo"), rels)
+        self.assertIn(("User", "implements", "Identifiable"), rels)
+        # init() typed as constructor.
+        ctors = {s.name for s in ext.symbols if s.symbol_type == "constructor"}
+        self.assertIn("init", ctors)
+        # Enum cases in skeleton.
+        self.assertIn("red, blue", ext.class_skeleton)
+
+    def test_ui_strings_throw(self) -> None:
+        ext = self._extract(self.EX_FIXTURE)
+        kinds = {s.kind for s in ext.ui_strings}
+        self.assertIn("error", kinds)  # 'bad input here' inside throw
+        self.assertIn("literal", kinds)  # 'loading user profile'
+
+    def test_broken_and_empty_files_do_not_raise(self) -> None:
+        for name, code in [
+            ("empty", ""),
+            ("broken", "@@@ }}} {{{"),
+            ("trunc", "class { oops"),
+            ("func", "func"),
+        ]:
+            ext = self._extract(code, f"src/{name}.swift")
+            self.assertEqual(ext.language, "swift")
+
+    def test_swift_registered_in_registry(self) -> None:
+        self.assertIn(".swift", supported_extensions())
+        self.assertEqual(classify_file_role("src/app.swift"), "code")
+        self.assertEqual(classify_file_role("src/AppTests.swift"), "test")
+        self.assertEqual(classify_file_role("src/app_test.swift"), "test")
+        from iacorrect.extractors import _EXTRACTORS
+
+        extractors = {type(e).__name__: e for e in _EXTRACTORS}
+        self.assertIn("SwiftExtractor", extractors)
+        self.assertIn(".build", extractors["SwiftExtractor"].EXCLUDED_DIRS)
+
+
+class TestObjCExtractor(unittest.TestCase):
+    EX_FIXTURE = """#import <Foundation/Foundation.h>
+#import "Local.h"
+
+/** Helper protocol. */
+@protocol Helper <NSObject>
+- (void)help;
+@end
+
+@interface Foo : NSObject <Helper>
+@property (nonatomic, copy) NSString *title;
+- (void)configure:(NSString *)name;
+@end
+
+@interface Foo (Category)
+- (void)extra;
+@end
+
+@implementation Foo
+- (void)configure:(NSString *)name {
+  self.title = name;
+  NSLog(@"log message here");
+  if (!name) {
+    @throw [NSException exceptionWithName:@"Bad" reason:@"bad name" userInfo:nil];
+  }
+}
+@end
+
+int main(void) {
+  return 0;
+}
+"""
+
+    def _extract(self, code: str, path: str = "src/foo.m") -> ObjCExtractor:
+        return ObjCExtractor().extract(path, code, sha256_text(code))
+
+    def test_interfaces_protocols_and_methods(self) -> None:
+        ext = self._extract(self.EX_FIXTURE)
+        self.assertEqual(ext.language, "objc")
+        self.assertEqual(ext.file_role, "code")
+        self.assertEqual(ext.imports, ["Foundation/Foundation.h", "Local.h"])
+        names = {s.name for s in ext.symbols if s.symbol_type == "class"}
+        for expected in ("Helper", "Foo"):
+            self.assertIn(expected, names)
+        methods = {(s.parent_name, s.name) for s in ext.symbols if s.symbol_type == "method"}
+        self.assertIn(("Foo", "configure"), methods)
+        self.assertIn(("Foo", "extra"), methods)  # category method
+        self.assertIn(("", "main"), methods)  # top-level C function
+        rels = {(r.source_class, r.relation, r.target_type) for r in ext.relations}
+        self.assertIn(("Foo", "extends", "NSObject"), rels)
+        self.assertIn(("Foo", "implements", "Helper"), rels)
+        self.assertIn(("Helper", "implements", "NSObject"), rels)
+
+    def test_ui_strings_log_and_throw(self) -> None:
+        ext = self._extract(self.EX_FIXTURE)
+        kinds = {s.kind for s in ext.ui_strings}
+        self.assertIn("literal", kinds)  # 'log message here'
+        self.assertIn("error", kinds)  # 'bad name' inside @throw
+
+    def test_nsenum_and_broken_inputs_do_not_raise(self) -> None:
+        # NS_ENUM/NS_OPTIONS produce ERROR nodes in the grammar: skipped safely.
+        code = """typedef NS_ENUM(NSInteger, Mode) {
+  ModeOff,
+  ModeOn
+};
+
+@implementation Bar
+{
+  int _ivar;
+}
+- (void)go { /* body */ }
+@end
+"""
+        ext = self._extract(code, "src/bar.m")
+        self.assertEqual(ext.language, "objc")
+        for name, broken in [
+            ("empty", ""),
+            ("broken", "@@@ }}} {{{"),
+            ("trunc", "@interface { oops"),
+        ]:
+            bad = self._extract(broken, f"src/{name}.m")
+            self.assertEqual(bad.language, "objc")
+
+    def test_objc_registered_in_registry(self) -> None:
+        self.assertIn(".m", supported_extensions())
+        self.assertIn(".mm", supported_extensions())
+        self.assertEqual(classify_file_role("src/foo.m"), "code")
+        self.assertEqual(classify_file_role("src/foo.mm"), "code")
+        self.assertEqual(classify_file_role("src/FooTests.m"), "test")
+        self.assertEqual(classify_file_role("src/FooTests.mm"), "test")
+        from iacorrect.extractors import _EXTRACTORS
+
+        extractors = {type(e).__name__: e for e in _EXTRACTORS}
+        self.assertIn("ObjCExtractor", extractors)
+        self.assertIn("Pods", extractors["ObjCExtractor"].EXCLUDED_DIRS)
 
 
 if __name__ == "__main__":

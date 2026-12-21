@@ -250,8 +250,9 @@ def _run_index_pipeline(
         and stored_ctx_version != str(EMBED_CONTEXT_VERSION)
     )
 
+    unindexed_extensions: dict[str, int] = {}
     candidate_paths, deleted_paths, current_dirty, fingerprint = _compute_change_set(
-        conn, settings, vcs, last_rev, head_rev, prev_dirty
+        conn, settings, vcs, last_rev, head_rev, prev_dirty, unindexed=unindexed_extensions
     )
 
     actually_deleted = _purge_deleted_and_stale(conn, settings, deleted_paths)
@@ -305,6 +306,7 @@ def _run_index_pipeline(
         emb_dim,
         had_changes=bool(deleted_paths) or batch.upserted_files > 0,
         reindex_fingerprint=fingerprint,
+        unindexed_extensions=unindexed_extensions,
     )
 
     commits_stored, commit_vectors, commit_messages_generated = _sync_commit_messages(
@@ -679,6 +681,7 @@ def _compute_change_set(
     last_rev: str | None,
     head_rev: str,
     prev_dirty: set[str],
+    unindexed: dict[str, int] | None = None,
 ) -> tuple[set[str], set[str], set[str], str | None]:
     """Compute upsert candidates, deletions, dirty paths and the E2 fingerprint.
 
@@ -698,11 +701,11 @@ def _compute_change_set(
     current_dirty: set[str] = set()
 
     if last_rev is None:
-        candidate_paths.update(_walk_repo(settings))
+        candidate_paths.update(_walk_repo(settings, unindexed=unindexed))
         logger.info("Full scan: %d supported files found.", len(candidate_paths))
         return candidate_paths, deleted_paths, current_dirty, None
     if head_rev == "no-vcs" and last_rev == "no-vcs":
-        disk_paths = set(_walk_repo(settings))
+        disk_paths = set(_walk_repo(settings, unindexed=unindexed))
         db_paths = {r["path"] for r in conn.execute("SELECT path FROM files")}
         deleted_paths = db_paths - disk_paths
         candidate_paths = disk_paths
@@ -1251,6 +1254,7 @@ def _finalize_index(
     emb_dim: int,
     had_changes: bool,
     reindex_fingerprint: str | None = None,
+    unindexed_extensions: dict[str, int] | None = None,
 ) -> int:
     """Apply co-change pairs (if the revision moved) and persist run metadata."""
     cochange_commits: list[list[str]] = []
@@ -1324,6 +1328,24 @@ def _finalize_index(
             """,
             (SUPPORT_FINGERPRINT_META_KEY, _support_fingerprint(settings)),
         )
+
+    # P3 : extensions présentes dans le dépôt mais sans extracteur enregistré —
+    # visibilité « ce qui n'est pas indexé » via `stats`. Écrit seulement si
+    # fourni ET non vide : le chemin VCS incrémental ne collecte pas (la méta
+    # précédente est conservée), et un scan complet sans extension inconnue ne
+    # l'écrase pas non plus.
+    if unindexed_extensions:
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO meta(key, value) VALUES (?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                """,
+                (
+                    "unindexed_extensions",
+                    json.dumps(dict(sorted(unindexed_extensions.items()))),
+                ),
+            )
     return co_pairs
 
 
@@ -1334,6 +1356,12 @@ def get_stats(conn: sqlite3.Connection) -> dict:
         r["file_role"]: r["cnt"]
         for r in conn.execute("SELECT file_role, COUNT(*) AS cnt FROM files GROUP BY file_role")
     }
+    try:
+        unindexed_extensions = json.loads(meta["unindexed_extensions"])
+        if not isinstance(unindexed_extensions, dict):
+            unindexed_extensions = {}
+    except (KeyError, TypeError, ValueError):
+        unindexed_extensions = {}
     return {
         "repo_root": meta.get("repo_root"),
         "last_indexed_commit": meta.get("last_indexed_commit"),
@@ -1341,6 +1369,7 @@ def get_stats(conn: sqlite3.Connection) -> dict:
         "embedding_dim": meta.get("embedding_dim"),
         "files_total": sum(files_by_role.values()),
         "files_by_role": files_by_role,
+        "unindexed_extensions": unindexed_extensions,
         "files_summarized": conn.execute(
             "SELECT COUNT(*) FROM files WHERE summary IS NOT NULL"
         ).fetchone()[0],

@@ -25,9 +25,12 @@ from iacorrect.extractors import (
     default_excluded_dirs,
     default_excluded_extensions,
 )
+from iacorrect.extractors.dart_extractor import DartExtractor
 from iacorrect.extractors.java_extractor import JavaExtractor
 from iacorrect.extractors.js_extractor import JsExtractor
+from iacorrect.extractors.objc_extractor import ObjCExtractor
 from iacorrect.extractors.python_extractor import PythonExtractor
+from iacorrect.extractors.swift_extractor import SwiftExtractor
 from iacorrect.extractors.vue_extractor import VueExtractor
 
 # Snapshot of the pre-refactor global exclusion lists (regression guard: the
@@ -109,6 +112,16 @@ class TestLanguageExclusionOwnership(unittest.TestCase):
         self.assertLessEqual(
             {"node_modules", "dist", ".output", ".nuxt"}, VueExtractor.EXCLUDED_DIRS
         )
+
+    def test_dart_owns_toolchain_cache_and_generated_sources(self):
+        self.assertLessEqual({".dart_tool"}, DartExtractor.EXCLUDED_DIRS)
+        self.assertLessEqual({".g.dart"}, DartExtractor.EXCLUDED_EXTENSIONS)
+
+    def test_swift_owns_spm_build_dir(self):
+        self.assertLessEqual({".build"}, SwiftExtractor.EXCLUDED_DIRS)
+
+    def test_objc_owns_cocoapods(self):
+        self.assertLessEqual({"Pods"}, ObjCExtractor.EXCLUDED_DIRS)
 
     def test_union_covers_legacy_global_lists(self):
         """Regression guard: refactor must not silently drop any former default."""

@@ -213,42 +213,60 @@ def _looks_binary(path: Path) -> bool:
         return True
 
 
-def _is_supported_file(rel_path: str, settings: Settings, check_gitignore: bool = True) -> bool:
+def _rejection_reason(
+    rel_path: str, settings: Settings, check_gitignore: bool = True
+) -> str | None:
+    """Why ``rel_path`` is not indexable, or ``None`` when it is supported.
+
+    Single source of truth for the support predicate (extensions, exclusions,
+    ignores, size, minification). The reason string lets callers explain a
+    rejection — ``"no_extractor"`` feeds the ``unindexed_extensions`` stat
+    (extensions present in the repo but without a registered extractor).
+    """
     p = Path(rel_path)
     if any(_dir_excluded(part, settings.excluded_dirs) for part in p.parts):
-        return False
+        return "excluded_dir"
     if p.name.upper() == "CACHEDIR.TAG":
-        return False
+        return "cachedir"
     if _matches_exclude_pattern(rel_path, settings):
-        return False
+        return "exclude_pattern"
     name = p.name.lower()
     if any(name.endswith(ext) for ext in settings.excluded_extensions):
-        return False
+        return "excluded_ext"
     extractor = get_extractor(rel_path, allow_generic_text=settings.allow_generic_text)
-    if extractor is not None:
-        full = settings.repo_dir / rel_path
-        if (
-            full.is_file()
-            and full.stat().st_size <= settings.max_file_bytes
-            and not _is_minified_js(full, rel_path)
-        ):
-            # Repli texte brut (corpus « tout format », lot F) : les binaires
-            # (images, archives…) ne sont pas du texte — rejetés par sniff du
-            # premier bloc. Sans repli, get_extractor(rel_path) reste None et
-            # le fichier est simplement ignoré (comportement historique).
-            if (
-                settings.allow_generic_text
-                and get_extractor(rel_path) is None
-                and _looks_binary(full)
-            ):
-                return False
-            if check_gitignore and _is_git_ignored(settings.repo_dir, rel_path):
-                return False
-            return not _is_svn_ignored(rel_path, _ix()._load_svn_ignores(settings.repo_dir))
-    return False
+    if extractor is None:
+        return "no_extractor"
+    full = settings.repo_dir / rel_path
+    if not full.is_file():
+        return "not_a_file"
+    if full.stat().st_size > settings.max_file_bytes:
+        return "oversize"
+    if _is_minified_js(full, rel_path):
+        return "minified"
+    # Repli texte brut (corpus « tout format », lot F) : les binaires
+    # (images, archives…) ne sont pas du texte — rejetés par sniff du
+    # premier bloc. Sans repli, get_extractor(rel_path) reste None et le
+    # fichier est simplement ignoré (comportement historique).
+    if (
+        settings.allow_generic_text
+        and get_extractor(rel_path) is None
+        and _looks_binary(full)
+    ):
+        return "binary"
+    if check_gitignore and _is_git_ignored(settings.repo_dir, rel_path):
+        return "gitignored"
+    if _is_svn_ignored(rel_path, _ix()._load_svn_ignores(settings.repo_dir)):
+        return "svn_ignored"
+    return None
 
 
-def _walk_repo(settings: Settings) -> list[str]:
+def _is_supported_file(rel_path: str, settings: Settings, check_gitignore: bool = True) -> bool:
+    return _rejection_reason(rel_path, settings, check_gitignore) is None
+
+
+def _walk_repo(
+    settings: Settings, unindexed: dict[str, int] | None = None
+) -> list[str]:
     """Full-scan entry point: enumerate candidate files, then filter each one
     through _is_supported_file — the single source of truth for extensions,
     exclusions, ignores, size and minification checks.
@@ -258,6 +276,10 @@ def _walk_repo(settings: Settings) -> list[str]:
     _is_supported_file for gitignore/svn:ignore filtering. Directory pruning
     during the walk is a performance optimization only (the per-file predicate
     re-checks every path component anyway).
+
+    ``unindexed`` (optional accumulator) collects, per file extension, the
+    count of in-scope files rejected solely because no extractor matches them
+    — surfaced by ``stats`` as ``unindexed_extensions``.
     """
     if (settings.repo_dir / ".git").exists():
         out = subprocess.run(
@@ -295,9 +317,13 @@ def _walk_repo(settings: Settings) -> list[str]:
                 for fname in filenames
             )
         check_gitignore = True
-    files = sorted(
-        rel
-        for rel in set(raw_paths)
-        if _is_supported_file(rel, settings, check_gitignore=check_gitignore)
-    )
+    files: list[str] = []
+    for rel in sorted(set(raw_paths)):
+        reason = _rejection_reason(rel, settings, check_gitignore=check_gitignore)
+        if reason is None:
+            files.append(rel)
+        elif unindexed is not None and reason == "no_extractor":
+            ext = Path(rel).suffix.lower()
+            if ext:  # files without extension have no extension to report
+                unindexed[ext] = unindexed.get(ext, 0) + 1
     return files

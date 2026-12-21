@@ -193,6 +193,13 @@ def classify_file_role(rel_path: str) -> str:
                 "_test.cpp",
                 "_test.cc",
                 "_test.cxx",
+                "_test.dart",
+                "Test.kt",
+                "Tests.kt",
+                "Tests.swift",
+                "_test.swift",
+                "Tests.m",
+                "Tests.mm",
             )
         )
     ):
@@ -234,6 +241,13 @@ def classify_file_role(rel_path: str) -> str:
             ".h++",
             ".h",
             ".prisma",
+            ".css",
+            ".scss",
+            ".dart",
+            ".kt",
+            ".swift",
+            ".m",
+            ".mm",
         )
     ):
         return "code"
