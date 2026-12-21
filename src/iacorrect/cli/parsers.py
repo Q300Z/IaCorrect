@@ -377,6 +377,22 @@ def build_parser(*, full_help: bool = False) -> argparse.ArgumentParser:
         default=None,
         help="Max Pass 2 indexed tool-calling turns (default: 3, toml : [analyze].max_tool_turns)",
     )
+    # Retour terrain 2026-12 : template de rapport Pass 2 personnalisable —
+    # produit directement le rapport final (6 rubriques…) et évite un second
+    # appel LLM côté orchestrateur. Défaut absent = sections intégrées.
+    p_analyze.add_argument(
+        "--report-template",
+        default=None,
+        metavar="PATH",
+        help="Markdown file defining the final report structure (replaces the "
+        "built-in sections; toml : [analyze].report_template)",
+    )
+    p_analyze.add_argument(
+        "--no-code",
+        action="store_true",
+        default=None,
+        help="Final report without code blocks (prose only; toml : [analyze].no_code)",
+    )
     # P1 : export machine de l'analyse complète (pass1, candidates, test_files,
     # tool_trace, diagnosis, metrics) — le rapport texte reste le défaut (zéro rupture).
     p_analyze.add_argument(

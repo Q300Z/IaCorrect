@@ -341,6 +341,13 @@ class Settings:
     search_ltr_model: str = ""
     analyze_top: int = 12
     analyze_max_tool_turns: int = 3
+    #: Retour terrain 2026-12 : template de rapport Pass 2 personnalisable
+    #: (`[analyze].report_template` / `--report-template PATH`) ; None =
+    #: sections intégrées (zéro rupture).
+    analyze_report_template: str | None = None
+    #: Rapport final sans blocs de code — prose uniquement
+    #: (`[analyze].no_code` / `--no-code`).
+    analyze_no_code: bool = False
     query_max_rows: int = 100
 
     # --- Documentation externe (toml [docs], lot F) ---
@@ -507,6 +514,8 @@ class Settings:
                 search_ltr_model=ws.search_ltr_model,
                 analyze_top=ws.analyze_top,
                 analyze_max_tool_turns=ws.analyze_max_tool_turns,
+                analyze_report_template=ws.analyze_report_template,
+                analyze_no_code=ws.analyze_no_code,
                 query_max_rows=ws.query_max_rows,
                 docs_enabled=ws.docs_enabled,
                 docs_paths=ws.docs_paths,
@@ -594,6 +603,8 @@ class WorkspaceConfig:
     search_ltr_model: str = ""
     analyze_top: int = 12
     analyze_max_tool_turns: int = 3
+    analyze_report_template: str | None = None
+    analyze_no_code: bool = False
     query_max_rows: int = 100
     #: Documentation externe (section [docs]) — répercuté dans Settings.
     docs_enabled: bool = False
@@ -788,6 +799,11 @@ class WorkspaceConfig:
         analyze_sec = data.get("analyze") or {}
         analyze_top = _toml_int("[analyze]", analyze_sec, "top", 12, 1, 200)
         analyze_max_tool_turns = _toml_int("[analyze]", analyze_sec, "max_tool_turns", 3, 1, 20)
+        raw_report_template = analyze_sec.get("report_template")
+        analyze_report_template = (
+            str(raw_report_template).strip() if raw_report_template else None
+        )
+        analyze_no_code = _toml_bool("[analyze]", analyze_sec, "no_code", False)
 
         query_sec = data.get("query") or {}
         query_max_rows = _toml_int("[query]", query_sec, "max_rows", 100, 0, None)
@@ -897,6 +913,8 @@ class WorkspaceConfig:
             search_ltr_model=search_ltr_model,
             analyze_top=analyze_top,
             analyze_max_tool_turns=analyze_max_tool_turns,
+            analyze_report_template=analyze_report_template,
+            analyze_no_code=analyze_no_code,
             query_max_rows=query_max_rows,
             docs_enabled=docs_enabled,
             docs_paths=tuple(docs_paths),
@@ -1002,6 +1020,8 @@ class WorkspaceConfig:
             search_ltr_model=self.search_ltr_model,
             analyze_top=self.analyze_top,
             analyze_max_tool_turns=self.analyze_max_tool_turns,
+            analyze_report_template=self.analyze_report_template,
+            analyze_no_code=self.analyze_no_code,
             query_max_rows=self.query_max_rows,
             docs_enabled=self.docs_enabled,
             docs_paths=self.docs_paths,

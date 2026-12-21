@@ -530,6 +530,14 @@ def _apply_analyze_overrides(s: Settings, args: argparse.Namespace) -> Settings:
         s.analyze_top = args.top
     if getattr(args, "max_tool_turns", None) is not None:
         s.analyze_max_tool_turns = args.max_tool_turns
+    report_template_arg = getattr(args, "report_template", None)
+    if report_template_arg is not None:
+        tpl_path = Path(report_template_arg)
+        if not tpl_path.is_file():
+            raise CliError(f"Template de rapport introuvable : {report_template_arg}")
+        s.analyze_report_template = tpl_path.read_text(encoding="utf-8")
+    if getattr(args, "no_code", None):
+        s.analyze_no_code = True
     return s
 
 

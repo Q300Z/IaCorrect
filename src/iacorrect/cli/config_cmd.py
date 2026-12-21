@@ -357,6 +357,20 @@ def _cmd_config_show(args: argparse.Namespace, ws: WorkspaceConfig | None) -> No
             origin(None, analyze_sec.get("max_tool_turns") is not None, ()),
         ),
         (
+            "Réglages — analyze : report_template",
+            shown(
+                (s.analyze_report_template[:60] + "…")
+                if s.analyze_report_template and len(s.analyze_report_template) > 60
+                else s.analyze_report_template
+            ),
+            origin(None, analyze_sec.get("report_template") is not None, ()),
+        ),
+        (
+            "Réglages — analyze : no_code",
+            shown(s.analyze_no_code),
+            origin(None, analyze_sec.get("no_code") is not None, ()),
+        ),
+        (
             "Réglages — query : max_rows",
             shown(s.query_max_rows),
             origin(None, query_sec.get("max_rows") is not None, ()),
@@ -498,6 +512,10 @@ no_reindex = true                        # la recherche ne réindexe pas (--rein
 [analyze]
 top = 12                                 # fichiers de contexte
 max_tool_turns = 3                       # tours d'outils indexés (Pass 2)
+# report_template = "rapport.md"         # structure Markdown du rapport final
+                                         # (remplace les sections intégrées ; CLI : --report-template)
+# no_code = false                        # rapport final sans blocs de code
+                                         # (prose uniquement ; CLI : --no-code)
 
 [query]
 max_rows = 100                           # lignes max affichées (0 = illimité)
@@ -591,7 +609,7 @@ def _cmd_config_validate(args: argparse.Namespace, ws: WorkspaceConfig | None) -
         },
         "search": {"mode", "top", "scope", "min_sim", "min_score", "max_score",
                    "include_tests", "include_docs", "no_reindex", "ltr_model"},
-        "analyze": {"top", "max_tool_turns"},
+        "analyze": {"top", "max_tool_turns", "report_template", "no_code"},
         "query": {"max_rows"},
     }
     known_project_keys = {"path", "db_path", "vcs", "depends_on", "description"}

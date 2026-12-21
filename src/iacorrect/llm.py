@@ -87,6 +87,17 @@ class UsageAccumulator:
             "elapsed_s": elapsed_s,
         }
 
+    def snapshot(self) -> dict[str, int]:
+        """Point-in-time copy of the counters (per-phase metrics deltas)."""
+        return {
+            "llm_calls": self.llm_calls,
+            "prompt_tokens": self.prompt_tokens,
+            "cached_tokens": self.cached_tokens,
+            "completion_tokens": self.completion_tokens,
+            "total_tokens": self.total_tokens,
+            "peak_prompt_tokens": self.peak_prompt_tokens,
+        }
+
 
 def _is_transient_400(response: httpx.Response | None) -> bool:
     """True when a 400 response body indicates a transient overload.

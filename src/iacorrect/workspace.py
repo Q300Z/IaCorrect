@@ -176,6 +176,39 @@ class WorkspaceRetriever:
                 return [dict(r) for r in rows]
         return []
 
+    def search_ui_strings(
+        self,
+        query: str,
+        file_path: str | None = None,
+        project: str | None = None,
+        limit: int = 25,
+    ) -> list[dict]:
+        """Keyword search across indexed UI strings in the whole workspace."""
+        targets = (
+            [self._by_name[project]] if project and project in self._by_name else self._handles
+        )
+        sql = (
+            "SELECT file_path, line, kind, key, text FROM ui_strings "
+            "WHERE (text LIKE ? OR key LIKE ?)"
+        )
+        params: list[object] = [f"%{query}%", f"%{query}%"]
+        if file_path:
+            sql += " AND file_path = ?"
+            params.append(file_path)
+        out: list[dict] = []
+        for h in targets:
+            remaining = limit - len(out)
+            if remaining <= 0:
+                break
+            rows = h.conn.execute(sql + " ORDER BY file_path, line LIMIT ?", (*params, remaining)).fetchall()
+            for r in rows:
+                d = dict(r)
+                d["project"] = h.config.name
+                out.append(d)
+                if len(out) >= limit:
+                    return out
+        return out
+
     def _cross_project_matches(
         self,
         seed_files: list[str],

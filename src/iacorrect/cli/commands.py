@@ -691,6 +691,8 @@ def _handle_analyze(
                 workspace=ws,
                 project_name=args.project,
                 memory_guard=guard,
+                report_template=s.analyze_report_template,
+                no_code=s.analyze_no_code,
             )
         else:
             res = pkg.analyze_issue(
@@ -699,6 +701,8 @@ def _handle_analyze(
                 top_k=s.analyze_top,
                 max_tool_turns=s.analyze_max_tool_turns,
                 memory_guard=guard,
+                report_template=s.analyze_report_template,
+                no_code=s.analyze_no_code,
             )
     if args.json:
         # P1 : export machine complet (zéro rupture : le rapport texte reste

@@ -73,6 +73,10 @@ exclude_patterns = []
 [analyze]
 # top = 12                          # context files
 # max_tool_turns = 3                # indexed tool-calling turns (Pass 2)
+# report_template = "rapport.md"    # final report structure (replaces built-in
+#                                   # sections; CLI: --report-template)
+# no_code = false                   # final report without code blocks (prose
+#                                   # only; CLI: --no-code)
 
 [query]
 # max_rows = 100                    # max rows displayed (0 = unlimited)

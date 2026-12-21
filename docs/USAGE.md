@@ -88,7 +88,7 @@ Pour améliorer la recherche sémantique lorsque les tickets utilisent un vocabu
 
 Les résumés déjà stockés en base SQLite (`vec_summaries`) sont conservés tant que le fichier source ne change pas. L'indexation respecte automatiquement les règles `.gitignore` du dépôt (et `svn:ignore` pour SVN), ainsi que les exclusions par défaut possédées par language dans le code (et ignore `.iacorrect/`).
 
-Option avancée d'indexation : `--max-cochange-files <N>` limite le nombre de fichiers par commit pris en compte dans le graphe `co_changes` (toml : `[index].max_cochange_files`). Pour `analyze`, `--max-tool-turns <N>` borne le nombre d'appels d'outils LLM en Pass 2 (toml : `[analyze].max_tool_turns`).
+Option avancée d'indexation : `--max-cochange-files <N>` limite le nombre de fichiers par commit pris en compte dans le graphe `co_changes` (toml : `[index].max_cochange_files`). Pour `analyze`, `--max-tool-turns <N>` borne le nombre d'appels d'outils LLM en Pass 2 (toml : `[analyze].max_tool_turns`) ; `--report-template <fichier>` remplace la structure intégrée du rapport final (toml : `[analyze].report_template`) et `--no-code` produit un rapport en prose sans blocs de code (toml : `[analyze].no_code`).
 
 ### Compléter les messages de commit manquants (`--generate-commit-messages`)
 
@@ -341,7 +341,7 @@ La commande `analyze` orchestre un pipeline en **2 passes** conçu pour limiter 
 
 1. **Pass 1 (Query Plan)** : le LLM reçoit une **Repo Map** multi-modules équilibrée et produit un plan JSON (requête lexicale, requête sémantique, symboles cibles).
 2. **Retrieval hybride + code frais** : IaCorrect exécute la recherche hybride (`--top`, défaut `12`, toml : `[analyze].top`), lit les fichiers frais sur le disque (avec protection contre le *path traversal*) et fournit les squelettes AST (sans accesseurs triviaux).
-3. **Pass 2 (Outils bornés & diagnostic)** : le LLM peut appeler des outils bornés (`read_symbol`, `read_lines`, `find_implementations`, `find_references`) pour vérifier les implémentations et appels exacts avant de rédiger le diagnostic final.
+3. **Pass 2 (Outils bornés & diagnostic)** : le LLM peut appeler des outils bornés (`read_symbol`, `read_lines`, `find_implementations`, `find_references`, `search_ui_strings`) pour vérifier les implémentations et appels exacts avant de rédiger le diagnostic final.
 
 ### Exemples concrets en français
 
@@ -415,7 +415,7 @@ Si `app-web` déclare `depends_on = ["common-lib"]` dans `iacorrect.toml`, ajout
 Avec `--with-deps` :
 - la recherche FTS5/vectorielle interroge les bases de `app-web` et `common-lib` ;
 - la Repo Map inclut les briques clés des deux dépôts ;
-- les outils Pass 2 (`read_symbol`, `read_lines`, `find_implementations`, `find_references`) résolvent les interfaces et appels entre `app-web` et `common-lib`.
+- les outils Pass 2 (`read_symbol`, `read_lines`, `find_implementations`, `find_references`, `search_ui_strings`) résolvent les interfaces et appels entre `app-web` et `common-lib`.
 
 ---
 

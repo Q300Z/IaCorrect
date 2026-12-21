@@ -505,6 +505,10 @@ volontairement CLI-only (action unique, non réglable).
 [analyze]
 # top = 12                          # fichiers de contexte (1..200)
 # max_tool_turns = 3                # tours d'outils indexés, Pass 2 (1..20)
+# report_template = "rapport.md"    # structure Markdown du rapport final (remplace
+#                                   # les sections intégrées ; CLI : --report-template)
+# no_code = false                   # rapport final sans blocs de code (prose
+#                                   # uniquement ; CLI : --no-code)
 
 [query]
 # max_rows = 100                    # lignes max affichées (0 = illimité)
@@ -695,7 +699,7 @@ Lorsque vous interrogez `app-web` (`--project app-web`), le graphe de dépendanc
 1. **Recherche hybride (`search`)** : les résultats FTS5 et vectoriels interrogent la base de `app-web` ainsi que celle de `common-lib` (avec priorité contextuelle sur le projet ciblé).
 2. **Résolution inter-projets d'imports et d'interfaces** : un appel ou `implements`/`extends` dans `app-web` pointant vers une interface ou classe de `common-lib` est résolu à travers les deux bases (`type_relations` et références de symboles).
 3. **Repo Map** : la carte globale fournie au LLM en Pass 1 inclut les modules clés de `app-web` et les briques pertinentes de `common-lib`.
-4. **Outils Pass 2 (`analyze`)** : les outils bornés (`read_symbol`, `read_lines`, `find_implementations`, `find_references`) peuvent traverser de `app-web` vers `common-lib` tout en restant strictement confinés aux racines des projets autorisés (protection contre le *path traversal*).
+4. **Outils Pass 2 (`analyze`)** : les outils bornés (`read_symbol`, `read_lines`, `find_implementations`, `find_references`, `search_ui_strings`) peuvent traverser de `app-web` vers `common-lib` tout en restant strictement confinés aux racines des projets autorisés (protection contre le *path traversal*).
 
 ---
 

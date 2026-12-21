@@ -3,6 +3,66 @@
 > Condensé le 2026-12-19. Historique détaillé : `git log` ; chiffres
 > benchmark : `README.md`.
 
+## Session 2026-12-21 (quinque) — lots d'amélioration retour terrain Agelid/Logipol V5
+
+**Objectif** : implémenter les améliorations validées par l'utilisateur
+(« Vasy fonce ») issues du retour de terrain Agelid/Logipol V5 (285 analyses,
+gemma4:26b, avg 46,6 s/issue), lot par lot avec commit signé
+(`git commit -S3F0D3E0DB3459CD1`), jamais de push sans instruction.
+
+**File validée** :
+- **P0** (1-4) : dédup outils Pass 2 ; métriques par passe
+  (`pass1_s`/`retrieval_s`/`pass2_s` + tokens par passe) ; outil
+  `search_ui_strings` ; template rapport Pass 2 configurable
+  (`[analyze].report_template` + `--report-template`, + `--no-code`).
+- **P1** (5-7) : fast-path index (fingerprint après `make_embedder`) ;
+  `stats --storage` ; `connect(read_only)` en mode `immutable=1` configurable.
+- **P2** (8-10) : confiance (`[search].min_score/max_score` déjà là —
+  à vérifier/câbler) ; robustesse `chat_json` (réparation JSON tronqué,
+  détection backend) ; outils MCP granulaires (6 actuels, `tool-spec.json`).
+- **P3** (11-13) : extracteurs css/scss ; mobile ; `unindexed_extensions`.
+
+**Hors périmètre (noté)** : relais webhook Forgejo, M4 multi-dépôts,
+`if: failure()`, seuil merge_candidate `issue_index.py`, télémétrie M4,
+pièces jointes Bugzilla. H4/LTR : NO-GO confirmé, off par défaut.
+H5 (int8) conditionnel : `stats --storage` (P1.6) = outil de mesure du
+déclencheur ; vérifier le support int8 sqlite-vec avant d'engager.
+
+**Constats terrain clés** : tool_calls bimodaux (0 appel 68,1 % ~16 k
+tokens ; 3 = plafond 31,5 %, 45-56 k tokens) ; double rédaction LLM
+(IaCorrect → script externe ~30-33 s → supprimable via template) ;
+`application.db` 1,1 Go ; objectif 45 dépôts ; 3 workers parallèles
+(WAL `-shm` force montage `:rw` → motive P1.7).
+
+### P0 — EN COURS
+
+Implémentation faite (非 commité au moment de la rédaction) :
+- `analyzer.py` : `_PASS2_TOOLS` + `search_ui_strings` (5e outil) ;
+  `_SingleProjectBackend.search_ui_strings` ; handler dans
+  `_exec_pass2_tool` (query requise, limit borné 1..100) ;
+  `analyze_issue(..., report_template=None, no_code=False)` ; métriques
+  `pass1_s`/`retrieval_s`/`pass2_s`/`pass1_prompt_tokens`/
+  `pass2_prompt_tokens`/`pass1_completion_tokens`/
+  `pass2_completion_tokens`/`tool_dedup_hits` (clés historiques conservées,
+  `UsageAccumulator.snapshot()` dans `llm.py`) ; cache dédup
+  `(tool_name, json args triées)` avec marqueur `[dédupliqué…]` +
+  `trace_entry["deduplicated"]` ; template remplace les sections intégrées.
+- `workspace.py` : `WorkspaceRetriever.search_ui_strings` (multi-projet,
+  tag projet).
+- `config.py` : `analyze_report_template: str | None`, `analyze_no_code:
+  bool` (Settings + WorkspaceConfig + toml `[analyze]` + propagations).
+- CLI : `--report-template PATH` / `--no-code` (parsers), overrides
+  (support, `CliError` si fichier absent), câblage `_handle_analyze`,
+  `config show` + template `config init` + clés connues (config_cmd).
+- Docs : `iacorrect.example.toml`, `docs/CONFIGURATION.md`, `docs/USAGE.md`,
+  `README.md` (liste des 5 outils).
+- Tests : `tests/test_analyzer_p0.py` (15 tests : métriques par passe,
+  dédup, outil UI, template/no-code, toml, overrides CLI).
+
+**Prochaines étapes P0** : gates TOUT VERTS (ruff ✓, mypy 0/59 ✓,
+unittest 752/752 ✓ (1 skip), check_integrations ✓, check_benchmark 4/4 ✓)
+→ commit signé → puis P1.
+
 ## Session 2026-12-21 (quater) — réparation symboles + bug commit_files + benchmark v5 canonique
 
 **① Réparation espace symboles rtl8821ce (FAIT)** : `vec_symbols` était en

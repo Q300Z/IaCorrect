@@ -91,6 +91,40 @@ _PASS2_TOOLS: list[dict] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_ui_strings",
+            "description": (
+                "Search indexed UI strings (labels, buttons, messages, resource keys) by "
+                "keyword across the whole index. Use this to locate where a UI text is "
+                "defined (JSP pages, templates, i18n resources) instead of chasing it "
+                "through find_references."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Keyword or label text to search for (matched in key or text).",
+                    },
+                    "file_path": {
+                        "type": "string",
+                        "description": "Optional: restrict the search to this file.",
+                    },
+                    "project": {
+                        "type": "string",
+                        "description": "Optional project name in multi-project workspaces.",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Max results (default 25, max 100).",
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
 ]
 
 
@@ -142,6 +176,24 @@ class _SingleProjectBackend:
             "SELECT line, kind, key, text FROM ui_strings WHERE file_path = ? LIMIT ?",
             (file_path, limit),
         ).fetchall()
+        return [dict(r) for r in rows]
+
+    def search_ui_strings(
+        self,
+        query: str,
+        file_path: str | None = None,
+        project: str | None = None,
+        limit: int = 25,
+    ) -> list[dict]:
+        """Keyword search across all indexed UI strings (single-project mode)."""
+        sql = "SELECT file_path, line, kind, key, text FROM ui_strings WHERE (text LIKE ? OR key LIKE ?)"
+        params: list[object] = [f"%{query}%", f"%{query}%"]
+        if file_path:
+            sql += " AND file_path = ?"
+            params.append(file_path)
+        sql += " ORDER BY file_path, line LIMIT ?"
+        params.append(limit)
+        rows = self.conn.execute(sql, params).fetchall()
         return [dict(r) for r in rows]
 
     def search_files(self, **kwargs: object) -> list[RetrievalHit]:
@@ -288,6 +340,33 @@ def _exec_pass2_tool(
             for r in refs
         )
 
+    if name == "search_ui_strings":
+        query = str(args.get("query") or "").strip()
+        if not query:
+            return "Error: 'query' is required."
+        fpath_arg = args.get("file_path")
+        project_arg = args.get("project")
+        proj_str = str(project_arg) if project_arg else None
+        try:
+            limit = max(1, min(100, int(args.get("limit") or 25)))
+        except (TypeError, ValueError):
+            limit = 25
+        rows = backend.search_ui_strings(
+            query,
+            file_path=str(fpath_arg) if fpath_arg else None,
+            project=proj_str,
+            limit=limit,
+        )
+        if not rows:
+            return f"No UI strings matching '{query}'."
+        return "\n".join(
+            f"- [{r['project']}] {r['file_path']}:{r['line']} [{r['kind']}] "
+            f"{r['key']} = {r['text']}"
+            if r.get("project")
+            else f"- {r['file_path']}:{r['line']} [{r['kind']}] {r['key']} = {r['text']}"
+            for r in rows
+        )
+
     return f"Unknown tool: {name}"
 
 
@@ -301,6 +380,8 @@ def analyze_issue(
     embedder: EmbedderProtocol | None = None,
     llm: LLMClientProtocol | None = None,
     memory_guard: MemoryGuard | None = None,
+    report_template: str | None = None,
+    no_code: bool = False,
 ) -> dict:
     """Pass 1 (Repo Map -> JSON) -> Hybrid Retrieval -> Fresh Read + Skeletons -> Pass 2 (bounded tools)."""
     t0 = time.perf_counter()
@@ -351,6 +432,7 @@ def analyze_issue(
             "- likely_paths: liste de 1 à 4 sous-dossiers probables"
         )
         pass1_user = f"Ticket:\n{issue_text}\n\nCartographie du dépôt:\n{repo_map}"
+        t_pass1_start = time.perf_counter()
         pass1 = active_llm.chat_json(
             system=pass1_system,
             user=pass1_user,
@@ -358,6 +440,8 @@ def analyze_issue(
             disable_thinking=True,
             usage=usage,
         )
+        t_pass1_end = time.perf_counter()
+        snap_pass1 = usage.snapshot()
 
         exact_terms = pass1.get("exact_terms") or []
         keywords = pass1.get("keywords") or []
@@ -497,20 +581,27 @@ def analyze_issue(
             snippets.append(block)
             used += len(block)
 
+        t_retrieval_end = time.perf_counter()
+
         is_question = str(pass1.get("kind") or "").lower() == "question"
         common_tool_guidance = (
-            f"Tu disposes de 4 outils indexés (`read_symbol`, `read_lines`, `find_implementations`, `find_references`) "
+            f"Tu disposes de 5 outils indexés (`read_symbol`, `read_lines`, `find_implementations`, "
+            f"`find_references`, `search_ui_strings`) "
             f"sur un budget de {max_tool_turns} tours max : utilise-les dès qu'une méthode appelée, une surcharge exacte, "
-            "un appelant ou une implémentation concrète d'interface manque dans les extraits fournis.\n"
+            "un appelant ou une implémentation concrète d'interface manque dans les extraits fournis, ou pour "
+            "localiser un libellé/message UI (`search_ui_strings`).\n"
             "RÈGLE STRICTE : Ne devine JAMAIS le corps d'une méthode ou d'une classe que tu n'as pas lue. "
             "Si une méthode n'est visible que dans un squelette ou un appel, lis-la avec `read_symbol` ou `read_lines` "
             "avant d'en décrire le comportement."
         )
-        if is_question:
-            pass2_system = (
-                "Tu es un ingénieur logiciel senior. Réponds à la question technique ci-dessous en te basant "
-                "EXCLUSIVEMENT sur les extraits de code fournis ou lus via tes outils (sans rien inventer).\n"
-                f"{common_tool_guidance}\n"
+        if report_template:
+            final_structure = (
+                "Structure ta réponse finale en Markdown EXACTEMENT selon le template suivant "
+                "(conserve ses titres et son ordre, remplace son contenu par ton analyse) :\n\n"
+                f"{report_template.strip()}\n"
+            )
+        elif is_question:
+            final_structure = (
                 "Structure ta réponse finale en Markdown avec :\n"
                 "1. **Flux et classes/fichiers concernés** (cite exactement `chemin/fichier:Lxx-Lyy` et les méthodes)\n"
                 "2. **Mécanisme détaillé** (étapes, vérifications, constantes/claims réels)\n"
@@ -518,16 +609,33 @@ def analyze_issue(
                 "4. **Tests associés**"
             )
         else:
-            pass2_system = (
-                "Tu es un ingénieur logiciel senior. Analyse le ticket ci-dessous en te basant EXCLUSIVEMENT "
-                "sur les extraits de code fournis ou lus via tes outils. Vérifie toujours les modificateurs de champs, "
-                "les types concrets, les sous-classes et les surcharges exactes avant de proposer un correctif.\n"
-                f"{common_tool_guidance}\n"
+            final_structure = (
                 "Structure ta réponse finale en Markdown avec :\n"
                 "1. **Cause racine / flux concerné** (cite exactement `chemin/fichier:Lxx-Lyy` et les méthodes)\n"
                 "2. **Fichiers et méthodes à modifier** (avec une logique de correction qui compile)\n"
                 "3. **Risques / effets de bord**\n"
                 "4. **Tests à ajouter ou mettre à jour**"
+            )
+        if no_code:
+            final_structure += (
+                "\nCONTRAINTE FORMAT : aucun bloc de code dans la réponse finale — analyse "
+                "en prose uniquement ; cite les fichiers sous la forme `chemin/fichier:Lxx-Lyy` "
+                "sans coller de code."
+            )
+        if is_question:
+            pass2_system = (
+                "Tu es un ingénieur logiciel senior. Réponds à la question technique ci-dessous en te basant "
+                "EXCLUSIVEMENT sur les extraits de code fournis ou lus via tes outils (sans rien inventer).\n"
+                f"{common_tool_guidance}\n"
+                f"{final_structure}"
+            )
+        else:
+            pass2_system = (
+                "Tu es un ingénieur logiciel senior. Analyse le ticket ci-dessous en te basant EXCLUSIVEMENT "
+                "sur les extraits de code fournis ou lus via tes outils. Vérifie toujours les modificateurs de champs, "
+                "les types concrets, les sous-classes et les surcharges exactes avant de proposer un correctif.\n"
+                f"{common_tool_guidance}\n"
+                f"{final_structure}"
             )
 
         pass2_user = (
@@ -547,9 +655,14 @@ def analyze_issue(
         ]
 
         tool_calls_count = 0
+        tool_dedup_hits = 0
         tool_trace: list[dict] = []
         diagnosis = ""
         total_turns = max_tool_turns + 1
+        # Cache des appels d'outils identiques (même nom + mêmes arguments) :
+        # le LLM redemande parfois la même lecture — on exécute une seule fois
+        # et on renvoie le résultat en mémoire (marqueur pour le décoller).
+        tool_cache: dict[tuple[str, str], str] = {}
 
         for turn in range(total_turns):
             is_last = turn == total_turns - 1
@@ -579,19 +692,31 @@ def analyze_issue(
                 tname = fn.get("name") or ""
                 raw_args = fn.get("arguments") or "{}"
                 args: dict = {}
+                was_dedup = False
                 try:
                     args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
-                    result_str = _exec_pass2_tool(tname, args, backend)
+                    cache_key = (tname, json.dumps(args, sort_keys=True, default=str))
+                    if cache_key in tool_cache:
+                        tool_dedup_hits += 1
+                        was_dedup = True
+                        result_str = (
+                            "[dédupliqué — résultat identique à un appel précédent]\n"
+                            f"{tool_cache[cache_key]}"
+                        )
+                    else:
+                        result_str = _exec_pass2_tool(tname, args, backend)
+                        tool_cache[cache_key] = result_str
                 except Exception as exc:
                     result_str = f"Error executing tool: {exc}"
-                tool_trace.append(
-                    {
-                        "turn": turn + 1,
-                        "tool": tname,
-                        "args": args,
-                        "result_chars": len(result_str),
-                    }
-                )
+                trace_entry: dict = {
+                    "turn": turn + 1,
+                    "tool": tname,
+                    "args": args,
+                    "result_chars": len(result_str),
+                }
+                if was_dedup:
+                    trace_entry["deduplicated"] = True
+                tool_trace.append(trace_entry)
                 messages.append(
                     {
                         "role": "tool",
@@ -612,6 +737,23 @@ def analyze_issue(
                 )
 
         elapsed_s = round(time.perf_counter() - t0, 2)
+        snap_end = usage.snapshot()
+        metrics = usage.to_metrics(tool_calls=tool_calls_count, elapsed_s=elapsed_s)
+        # Décomposition par passe (additif : les clés existantes sont inchangées).
+        metrics.update(
+            {
+                "pass1_s": round(t_pass1_end - t_pass1_start, 2),
+                "retrieval_s": round(t_retrieval_end - t_pass1_end, 2),
+                "pass2_s": round(elapsed_s - (t_retrieval_end - t0), 2),
+                "pass1_prompt_tokens": snap_pass1["prompt_tokens"],
+                "pass1_completion_tokens": snap_pass1["completion_tokens"],
+                "pass2_prompt_tokens": snap_end["prompt_tokens"] - snap_pass1["prompt_tokens"],
+                "pass2_completion_tokens": (
+                    snap_end["completion_tokens"] - snap_pass1["completion_tokens"]
+                ),
+                "tool_dedup_hits": tool_dedup_hits,
+            }
+        )
         return {
             "pass1": pass1,
             "candidates": [
@@ -629,7 +771,7 @@ def analyze_issue(
             "test_files": test_files,
             "tool_trace": tool_trace,
             "diagnosis": diagnosis,
-            "metrics": usage.to_metrics(tool_calls=tool_calls_count, elapsed_s=elapsed_s),
+            "metrics": metrics,
         }
     finally:
         backend.close()
