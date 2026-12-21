@@ -1,4 +1,5 @@
-"""Jetons Bearer pour les LLM (``[llm].api_key``, profils, indirecte ``env:NOM``).
+"""Jetons Bearer pour les LLM et les embeddings (``[llm].api_key``,
+``[embeddings].api_key``, profils, indirecte ``env:NOM``).
 
 Comportements verrouillés :
 - :func:`iacorrect.config.resolve_secret` : passe brute, résolution ``env:NOM``,
@@ -123,6 +124,55 @@ class TestSettingsApiKeys(unittest.TestCase):
         )
         self.assertEqual(s.summary_llm_api_key, "sum")
 
+    def test_embedding_key_resolved_in_post_init(self) -> None:
+        with mock.patch.dict(os.environ, {"EMB_TOK": "et"}):
+            s = _base_settings(embedding_api_key="env:EMB_TOK")
+        self.assertEqual(s.embedding_api_key, "et")
+
+    def test_embedding_inherits_llm_key_when_same_server(self) -> None:
+        s = _base_settings(
+            llm_base_url="https://srv.example/v1",
+            embedding_url="https://srv.example/v1",
+            llm_api_key="tok",
+        )
+        self.assertEqual(s.embedding_api_key, "tok")
+
+    def test_embedding_key_not_inherited_for_different_server(self) -> None:
+        s = _base_settings(
+            llm_base_url="https://srv.example/v1",
+            embedding_url="http://localhost:11434/v1",
+            llm_api_key="tok",
+        )
+        self.assertIsNone(s.embedding_api_key)
+
+    def test_explicit_embedding_key_wins_over_inheritance(self) -> None:
+        s = _base_settings(
+            llm_base_url="https://srv.example/v1",
+            embedding_url="https://srv.example/v1",
+            llm_api_key="llm",
+            embedding_api_key="emb",
+        )
+        self.assertEqual(s.embedding_api_key, "emb")
+
+    def test_from_toml_embedding_api_key_flows_to_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            toml_path = Path(td) / "iacorrect.toml"
+            toml_path.write_text(
+                '[embeddings]\n'
+                'base_url = "https://emb.example/v1"\n'
+                'model = "m"\n'
+                'api_key = "env:EMB_TOML_TOK"\n'
+                '[projects.p]\n'
+                'path = "."\n',
+                encoding="utf-8",
+            )
+            with mock.patch.dict(os.environ, {"EMB_TOML_TOK": "emb-tok"}):
+                ws = WorkspaceConfig.from_toml(toml_path)
+                # WorkspaceConfig conserve la valeur brute (indirecte).
+                self.assertEqual(ws.embedding_api_key, "env:EMB_TOML_TOK")
+                s = ws.settings_for_project("p")
+            self.assertEqual(s.embedding_api_key, "emb-tok")
+
     def test_from_toml_api_key_flows_to_settings(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             toml_path = Path(td) / "iacorrect.toml"
@@ -157,6 +207,12 @@ class TestProfileApiKeys(unittest.TestCase):
             apply_profile_values(s, {"api_key": "env:PROF_TOK"})
         self.assertEqual(s.llm_api_key, "pt")
         self.assertEqual(s.summary_llm_api_key, "pt")
+
+    def test_profile_embedding_api_key(self) -> None:
+        s = _base_settings()
+        with mock.patch.dict(os.environ, {"EMB_PROF": "ep"}):
+            apply_profile_values(s, {"embedding_api_key": "env:EMB_PROF"})
+        self.assertEqual(s.embedding_api_key, "ep")
 
     def test_profile_summary_api_key_overrides(self) -> None:
         s = _base_settings()

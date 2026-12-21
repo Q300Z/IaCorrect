@@ -21,6 +21,7 @@ dans des répertoires temporaires.
 from __future__ import annotations
 
 import io
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -160,9 +161,29 @@ class TestURL2SameEmbeddings(_UrlTestBase):
                 ["config", "show", "--config", str(self._same_toml())]
             )
         self.assertEqual(code, 0, err)
-        probe.assert_called_once_with("http://llm:9000/v1")
+        probe.assert_called_once_with("http://llm:9000/v1", api_key=None)
         emb_line = next(ln for ln in out.splitlines() if "Embeddings — serveur URL" in ln)
         self.assertIn("http://llm:9000/v1", emb_line)
+
+    def test_same_probe_carries_llm_token(self) -> None:
+        # Serveur LLM protégé : la sonde d'existence de /v1/embeddings doit
+        # embarquer le jeton LLM résolu, sinon 401 et repli à tort.
+        toml = self.repo / "same_tok.toml"
+        toml.write_text(
+            '[llm]\nbase_url = "http://llm:9000/v1"\napi_key = "env:SAME_TOK"\n\n'
+            '[embeddings]\nbase_url = "same"\n\n'
+            '[projects.demo]\npath = "."\n',
+            encoding="utf-8",
+        )
+        with (
+            mock.patch(
+                "iacorrect.embeddings.probe_embeddings_endpoint", return_value=True
+            ) as probe,
+            mock.patch.dict(os.environ, {"SAME_TOK": "samt"}),
+        ):
+            code, _out, err = _run_cli(["config", "show", "--config", str(toml)])
+        self.assertEqual(code, 0, err)
+        probe.assert_called_once_with("http://llm:9000/v1", api_key="samt")
 
     def test_same_failure_warns_and_falls_back(self) -> None:
         with mock.patch(

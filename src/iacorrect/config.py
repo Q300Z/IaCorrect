@@ -285,6 +285,13 @@ class Settings:
     # OpenAI-compatible embeddings server (e.g. llama.cpp Vulkan GPU). When set,
     # embeddings run remotely instead of fastembed on CPU.
     embedding_url: str | None = field(default_factory=lambda: _env_opt("EMBEDDING_URL") or None)
+    # Jeton Bearer pour le serveur d'embeddings distant (valeur brute ou
+    # indirecte ``env:NOM`` — résolue dans __post_init__) : endpoints protégés
+    # par JWT (reverse proxy). Hérité de ``llm_api_key`` si le serveur
+    # coïncide avec le serveur LLM (``base_url = "same"`` ou URL identique).
+    embedding_api_key: str | None = field(
+        default_factory=lambda: _env_opt("EMBEDDING_API_KEY") or None
+    )
     embedding_dim: int = 768
 
     # --- Indexing limits & memory guard ---
@@ -413,7 +420,8 @@ class Settings:
         # Jetons Bearer : résolution des indirectes ``env:NOM`` (les valeurs
         # brutes passent inchangées), puis le rôle résumés hérite du jeton
         # principal si les deux pointent sur le même serveur (miroir de la
-        # résolution de ``summary_llm_base_url``).
+        # résolution de ``summary_llm_base_url``), et le rôle embeddings
+        # hérite de même si son URL coïncide avec le serveur LLM.
         self.llm_api_key = resolve_secret(self.llm_api_key)
         self.summary_llm_api_key = resolve_secret(self.summary_llm_api_key)
         if (
@@ -421,6 +429,15 @@ class Settings:
             and self.summary_llm_base_url.rstrip("/") == self.llm_base_url.rstrip("/")
         ):
             self.summary_llm_api_key = self.llm_api_key
+        self.embedding_api_key = resolve_secret(self.embedding_api_key)
+        if (
+            self.embedding_api_key is None
+            and self.embedding_url
+            and self.embedding_url.rstrip("/") == self.llm_base_url.rstrip("/")
+        ):
+            # Embeddings sur le serveur du LLM (``base_url = "same"`` ou URL
+            # identique) : le même jeton s'applique, sinon les requêtes 401.
+            self.embedding_api_key = self.llm_api_key
 
     @classmethod
     def from_toml(cls, toml_path: Path | None = None, repo_hint: Path | None = None) -> Settings:
@@ -464,6 +481,7 @@ class Settings:
                 summary_llm_api_key=ws.summary_llm_api_key,
                 embedding_model=ws.embedding_model,
                 embedding_url=ws.embedding_url,
+                embedding_api_key=ws.embedding_api_key,
                 max_ram_mb=ws.max_ram_mb,
                 max_ram_percent=ws.max_ram_percent,
                 min_free_ram_mb=ws.min_free_ram_mb,
@@ -590,6 +608,8 @@ class WorkspaceConfig:
     #: résolution ``env:`` a lieu dans ``Settings.__post_init__``.
     llm_api_key: str | None = None
     summary_llm_api_key: str | None = None
+    #: Jeton Bearer pour le serveur d'embeddings (même format que ci-dessus).
+    embedding_api_key: str | None = None
 
     @classmethod
     def from_toml(cls, toml_path: Path) -> WorkspaceConfig:
@@ -664,9 +684,12 @@ class WorkspaceConfig:
             # URL-2 : « même serveur d'inférence » — on sonde /v1/embeddings
             # sur le serveur LLM résolu ; si supporté, l'embedding URL se
             # remplit automatiquement, sinon warning + repli auto-détection/CPU.
+            # Le jeton LLM (le cas échéant) est joint : un serveur protégé
+            # par JWT rejeterait sinon la sonde.
             from iacorrect.embeddings import probe_embeddings_endpoint
 
-            if probe_embeddings_endpoint(llm_base_url):
+            llm_token = resolve_secret(str(raw_llm_api_key)) if raw_llm_api_key else None
+            if probe_embeddings_endpoint(llm_base_url, api_key=llm_token):
                 embedding_url = llm_base_url
             else:
                 print(
@@ -678,6 +701,8 @@ class WorkspaceConfig:
                 embedding_url = None
         else:
             embedding_url = raw_emb_url or None
+        raw_emb_api_key = emb_sec.get("api_key") or _env_opt("EMBEDDING_API_KEY")
+        embedding_api_key = str(raw_emb_api_key) if raw_emb_api_key else None
         raw_max_ram = mem_sec.get("max_ram_mb")
         max_ram_mb = (
             int(raw_max_ram) if raw_max_ram is not None else _env_int("IACORRECT_MAX_RAM_MB", None)
@@ -846,6 +871,7 @@ class WorkspaceConfig:
             summary_llm_api_key=summary_llm_api_key,
             embedding_model=embedding_model,
             embedding_url=embedding_url,
+            embedding_api_key=embedding_api_key,
             max_ram_mb=max_ram_mb,
             max_ram_percent=max_ram_percent,
             min_free_ram_mb=min_free_ram_mb,
@@ -949,6 +975,7 @@ class WorkspaceConfig:
             summary_llm_api_key=self.summary_llm_api_key,
             embedding_model=self.embedding_model,
             embedding_url=self.embedding_url,
+            embedding_api_key=self.embedding_api_key,
             max_ram_mb=self.max_ram_mb,
             max_ram_percent=self.max_ram_percent,
             min_free_ram_mb=self.min_free_ram_mb,

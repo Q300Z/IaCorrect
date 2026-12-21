@@ -148,7 +148,7 @@ class TestApplyProfileValues(HermeticEmbeddingsMixin, unittest.TestCase):
         self.assertEqual(
             set(PROFILE_KEYS),
             {"url", "model", "embedding", "embedding_url", "summary_url", "summary_model",
-             "api_key", "summary_api_key"},
+             "api_key", "summary_api_key", "embedding_api_key"},
         )
 
     def test_url_sets_llm_and_summary(self) -> None:

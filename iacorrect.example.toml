@@ -25,6 +25,9 @@ model = "jinaai/jina-embeddings-v2-base-code"
 # (Ollama answers 404 otherwise; llama.cpp ignores the field).
 # base_url = "http://localhost:11434/v1"
 # model = "ordis/jina-embeddings-v2-base-code"
+# Optional Bearer token for a JWT-protected server (raw value or
+# env:NAME indirection, same mechanism as [llm] api_key).
+# api_key = "env:IACORRECT_EMBEDDING_API_KEY"
 
 [storage]
 # Each project gets an isolated SQLite database: <data_dir>/<project>.db.

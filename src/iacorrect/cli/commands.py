@@ -122,7 +122,7 @@ def _handle_index(
         if ws is None:
             parser.error("--all requires --config or iacorrect.toml in current directory")
         results = {}
-        embedders: dict[tuple[str, Path, str | None], EmbedderProtocol] = {}
+        embedders: dict[tuple[str, Path, str | None, str | None], EmbedderProtocol] = {}
         profile_name = getattr(args, "profile", None)
 
         def _all_project_settings(pname: str) -> Settings:
@@ -151,11 +151,14 @@ def _handle_index(
                     f"[IaCorrect] Embeddings [{pname}] : {_embeddings_backend_status(s)}",
                     file=sys.stderr,
                 )
-                key = (s.embedding_model, s.cache_dir, s.embedding_url)
+                key = (
+                    s.embedding_model, s.cache_dir, s.embedding_url, s.embedding_api_key
+                )
                 shared_embedder = embedders.get(key)
                 if shared_embedder is None:
                     shared_embedder = pkg.make_embedder(
-                        s.embedding_model, s.cache_dir, s.embedding_url
+                        s.embedding_model, s.cache_dir, s.embedding_url,
+                        api_key=s.embedding_api_key,
                     )
                     embedders[key] = shared_embedder
                 results[pname] = index_repository(
@@ -238,7 +241,9 @@ def _handle_docs(
         )
 
     _maybe_start_gpu_sidecar(s)
-    embedder = pkg.make_embedder(s.embedding_model, s.cache_dir, s.embedding_url)
+    embedder = pkg.make_embedder(
+        s.embedding_model, s.cache_dir, s.embedding_url, api_key=s.embedding_api_key
+    )
     for corpus in corpus_paths:
         corpus_path = Path(corpus).expanduser().resolve()
         print(f"[IaCorrect] Corpus : {corpus_path}", file=sys.stderr)
@@ -399,7 +404,9 @@ def _handle_search(
         # jamais sonder ni démarrer de serveur. Le backend est résolu par
         # ``make_embedder`` (sonde détection unique mémoïsée par processus,
         # puis repli CPU) — même identité que ``index``.
-        embedder = pkg.make_embedder(s.embedding_model, s.cache_dir, s.embedding_url)
+        embedder = pkg.make_embedder(
+        s.embedding_model, s.cache_dir, s.embedding_url, api_key=s.embedding_api_key
+    )
         # Freshness gate: re-index changed files before searching so returned
         # line spans match the current on-disk state (skip on --no-reindex and
         # for multi-project workspace search, which spans several DBs).

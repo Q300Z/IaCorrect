@@ -202,6 +202,47 @@ famille que le modèle CPU par défaut, 768 dims, spécialisé code) ou
 changer de modèle sur la même URL ne déclenche pas le garde (rebuild manuel).
 
 Gates : ruff ✓, mypy 0/59 ✓, unittest 726/726 ✓, benchmark 4/4 ✓,
+intégration ✓.
+
+### Auth JWT/Bearer sur le serveur d'embeddings (FAIT 2026-12-21)
+
+Question utilisateur : « et si on configure le JWT sur le serveur ? »
+Constat : Ollama local n'a **aucune authentification native** (confirmé —
+`OLLAMA_API_KEY` ne concerne que les modèles cloud ollama.com) ; un JWT
+impose un reverse proxy devant (Traefik `forwardAuth`, Caddy
+caddy-security, nginx `auth_request`). Côté IaCorrect, `RemoteEmbedder`
+n'envoyait **aucun** en-tête `Authorization` — seul `probe_embedding_server`
+acceptait `api_key`. Gap comblé, en miroir du mécanisme LLM :
+
+- `RemoteEmbedder.__init__(api_key=...)` → en-tête `Authorization: Bearer`
+  posé sur le `httpx.Client` (couvre batch, query, dim) ; `make_embedder`
+  propage `api_key` ; `probe_embeddings_endpoint(api_key=...)` l'attache.
+- `Settings.embedding_api_key` : champ + résolution `env:NOM` dans
+  `__post_init__` (`resolve_secret`) ; **héritage** de `llm_api_key` si
+  l'URL embeddings coïncide avec le serveur LLM (`base_url = "same"`).
+- Sources : `[embeddings].api_key` (toml, brut ou `env:NOM`),
+  `IACORRECT_EMBEDDING_API_KEY`, profil `[profiles.<nom>].embedding_api_key`
+  (résolu à l'application, `PROFILE_KEYS` étendu).
+- Sonde « same » : `probe_embeddings_endpoint(llm_base_url, api_key=<jeton
+  LLM résolu>)` — un serveur LLM protégé ne rejette plus la sonde.
+- Propagation `api_key=settings.embedding_api_key` partout : commands.py
+  (cache `embedders` : clé élargie), analyzer.py, indexer/pipeline.py,
+  benchmark.py, ltr_train.py ×2 ; doctor (`probe_embedding_server`).
+- llama.cpp (sidecar :8090) ignore les en-têtes inconnus → inchangé.
+
+**Tests** : `test_remote_embedder.py` (header client, propagation bout-en-bout
+via MockTransport, `make_embedder(api_key=...)`) ; `test_llm_auth.py`
+(résolution `env:`, héritage même serveur / pas d'héritage serveur
+différent, priorité clé explicite, flux toml complet, profil) ;
+`test_inference_urls.py` (sonde même serveur porte le jeton LLM).
+Fakes `make_embedder` des tests CLI complétés (`api_key` paramètre) :
+freshness_gate, e2e_pipeline, index_lock, relevance, repo_identity
+(×2 : `_fake_` et `_ctl_`).
+
+**Docs** : `docs/CONFIGURATION.md` section « Serveur protégé (JWT/Bearer) »
++ variable d'environnement ; `iacorrect.example.toml` (`api_key` commenté).
+
+Gates : ruff ✓, mypy 0/59 ✓, unittest 737/737 ✓, benchmark 4/4 ✓,
 intégrations ✓.
 
 ## Session 2026-12-21 (ter) — benchmark toml-first + espace nomic résiduel rtl8821ce

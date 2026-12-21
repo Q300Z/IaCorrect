@@ -155,6 +155,33 @@ class TestRemoteEmbedder(unittest.TestCase):
         self.assertEqual(emb.embed_passages([]), [])
 
 
+class TestRemoteEmbedderAuth(unittest.TestCase):
+    """En-tête Bearer sur les requêtes d'embeddings distantes (serveur protégé par JWT)."""
+
+    def test_init_sets_header_when_key_given(self) -> None:
+        emb = RemoteEmbedder("http://mock.local/v1", api_key="jwt-tok")
+        self.assertEqual(emb._client.headers.get("Authorization"), "Bearer jwt-tok")
+
+    def test_init_no_header_without_key(self) -> None:
+        emb = RemoteEmbedder("http://mock.local/v1")
+        self.assertIsNone(emb._client.headers.get("Authorization"))
+
+    def test_post_carries_header_end_to_end(self) -> None:
+        seen: dict[str, str | None] = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen["auth"] = request.headers.get("Authorization")
+            return httpx.Response(200, json={"data": [{"index": 0, "embedding": [0.5, 0.25]}]})
+
+        emb = RemoteEmbedder("http://mock.local/v1", api_key="jwt-tok")
+        # Remplace le transport mocké en conservant les en-têtes posés par __init__.
+        emb._client = httpx.Client(
+            transport=httpx.MockTransport(handler), headers=emb._client.headers
+        )
+        emb.embed_query("q")
+        self.assertEqual(seen["auth"], "Bearer jwt-tok")
+
+
 class TestMakeEmbedder(unittest.TestCase):
     def test_returns_remote_when_url_set(self) -> None:
         emb = make_embedder("jinaai/jina-embeddings-v2-base-code", Path("/tmp/x"), "http://h/v1")
@@ -162,6 +189,13 @@ class TestMakeEmbedder(unittest.TestCase):
         # Le modèle configuré est propagé au payload (Ollama exige le tag réel ;
         # llama.cpp ignore ce champ).
         self.assertEqual(emb.model, "jinaai/jina-embeddings-v2-base-code")
+
+    def test_api_key_set_bearer_header(self) -> None:
+        emb = make_embedder(
+            "jinaai/jina-embeddings-v2-base-code", Path("/tmp/x"), "http://h/v1", api_key="tok"
+        )
+        assert isinstance(emb, RemoteEmbedder)
+        self.assertEqual(emb._client.headers.get("Authorization"), "Bearer tok")
 
     def test_returns_local_fastembed_by_default(self) -> None:
         # Embedder is lazy: construction must not download or load any model.

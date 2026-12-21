@@ -248,7 +248,7 @@ def _cmd_doctor(args: argparse.Namespace, ws: WorkspaceConfig | None) -> None:
     if backend_url and probe:
         # Sonde générique OpenAI-compatible (même protocole GET /v1/models que
         # les embeddings — probe_embedding_server ne fait pas d'appel d'embedding).
-        if probe_embedding_server(backend_url):
+        if probe_embedding_server(backend_url, api_key=settings.embedding_api_key):
             add("Backends", "OK", "Embeddings", f"{backend_desc} — joignable")
         else:
             if db.is_file():

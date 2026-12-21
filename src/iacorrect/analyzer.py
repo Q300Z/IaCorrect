@@ -311,7 +311,10 @@ def analyze_issue(
     active_embedder: EmbedderProtocol = (
         embedder
         if embedder is not None
-        else make_embedder(settings.embedding_model, settings.cache_dir, settings.embedding_url)
+        else make_embedder(
+            settings.embedding_model, settings.cache_dir, settings.embedding_url,
+            api_key=settings.embedding_api_key,
+        )
     )
     own_llm: LLMClient | None = None
     active_llm: LLMClientProtocol

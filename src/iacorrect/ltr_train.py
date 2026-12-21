@@ -87,7 +87,8 @@ def mine_samples(
 
     conn = connect(settings.db_path)
     embedder = make_embedder(
-        settings.embedding_model, settings.cache_dir, settings.embedding_url
+        settings.embedding_model, settings.cache_dir, settings.embedding_url,
+        api_key=settings.embedding_api_key,
     )
     retriever = HybridRetriever(conn, embedder)
     ctx = build_feature_context(conn)
@@ -197,7 +198,8 @@ def train_and_evaluate(
     # Évaluation holdout : avant (fusion) vs après (re-classement LTR).
     conn = connect(settings.db_path)
     embedder = make_embedder(
-        settings.embedding_model, settings.cache_dir, settings.embedding_url
+        settings.embedding_model, settings.cache_dir, settings.embedding_url,
+        api_key=settings.embedding_api_key,
     )
     ret_before = HybridRetriever(conn, embedder)
     ret_after = HybridRetriever(conn, embedder, ltr_model=model, ltr_pool=pool)

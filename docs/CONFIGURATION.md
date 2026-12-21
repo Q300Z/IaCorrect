@@ -115,6 +115,7 @@ Variables principales dans `.env` (centralisables aussi dans `iacorrect.toml` vi
 - `IACORRECT_EMBEDDING_MODEL=jinaai/jina-embeddings-v2-base-code`
 - `IACORRECT_EMBEDDING_URL=http://localhost:8090/v1` : **optionnel** — active un serveur d'embeddings OpenAI-compatible (GPU) à la place de `fastembed` CPU. surchargeable par `--embedding-url` (CLI) ; équivalent toml : `[embeddings].base_url` (priorité toml > env, comme pour `IACORRECT_LLM_BASE_URL`). **S'il n'est pas défini, le serveur GPU est désormais détecté automatiquement** (sonde de `http://localhost:8090/v1` ; repli CPU sinon — voir « Serveur d'embeddings GPU » ci-dessous).
 - `IACORRECT_EMBEDDING_AUTO_URL` : cible de la détection automatique du serveur d'embeddings GPU (défaut `http://localhost:8090/v1`). Définie à une chaîne vide (`""`) elle **désactive** la détection (repli CPU garanti).
+- `IACORRECT_EMBEDDING_API_KEY` : jeton **Bearer** pour le serveur d'embeddings distant (valeur brute ou indirecte `env:NOM`) — endpoints protégés par JWT (reverse proxy). Équivalent toml : `[embeddings].api_key`. Hérité de `IACORRECT_LLM_API_KEY` si le serveur d'embeddings coïncide avec le serveur LLM. Voir « Serveur protégé (JWT/Bearer) » ci-dessous.
 - `IACORRECT_SUMMARY_LLM_BASE_URL` / `IACORRECT_SUMMARY_LLM_MODEL` / `IACORRECT_SUMMARY_WORKERS` : modèle léger et nombre de workers parallèles pour `index --summarize`
 - `IACORRECT_LLM_API_KEY` / `IACORRECT_SUMMARY_LLM_API_KEY` : jetons **Bearer** pour les endpoints LLM protégés (Strata, OpenRouter…). Équivalents toml : `[llm].api_key` / `[llm].summary_api_key`, qui acceptent une valeur brute **ou** une indirecte `env:NOM` (recommandée quand le toml est suivi par git — la valeur vit alors dans `.env`). Si `summary_api_key` est absent et que les deux rôles pointent sur le même serveur, les résumés héritent du jeton principal. Ces valeurs sont **masquées** par `config show`.
 - `IACORRECT_CONFIG=./iacorrect.toml` (pour le mode multi-projets)
@@ -258,6 +259,39 @@ Notes :
   confiance via `OLLAMA_HOST`).
 - Vitesse (RTX 5090, 32 Go) : le modèle d'embedding (~0,5 Go) tient entier en
   VRAM ; les leviers sont `embed_batch_size` (64–128) et `OLLAMA_KEEP_ALIVE=-1`.
+
+### Serveur protégé (JWT/Bearer)
+
+Si le serveur d'embeddings exige un jeton (reverse proxy vérifiant un JWT),
+définissez-le — IaCorrect l'attache en `Authorization: Bearer <jeton>` à
+**toutes** les requêtes (batch, query, sondes) :
+
+```toml
+[embeddings]
+base_url = "http://proxy:11435/v1"
+model = "ordis/jina-embeddings-v2-base-code"
+api_key = "eyJhbGciOi..."        # valeur brute, ou indirecte :
+# api_key = "env:IACORRECT_EMBEDDING_API_KEY"
+```
+
+Équivalents : `IACORRECT_EMBEDDING_API_KEY` (même mécanique `env:NOM` que les
+clés LLM — résolution dans `Settings.__post_init__`) ; profil
+`[profiles.<nom>].embedding_api_key` (indirecte résolue à l'application du
+profil).
+
+- **Héritage « même serveur »** : si `base_url` coïncide avec le serveur LLM
+  (`base_url = "same"` ou URL identique) et qu'`[embeddings].api_key` n'est
+  pas défini, il hérite de `[llm].api_key` — sinon les requêtes 401.
+- **Sonde « same »** : la vérification d'existence de `/v1/embeddings`
+  embarque le jeton LLM résolu ; un serveur LLM protégé ne rejette plus la sonde.
+- **Ollama brut n'authentifie pas** : le serveur local Ollama ignore l'en-tête
+  `Authorization` (pas d'authentification native — `OLLAMA_API_KEY` ne concerne
+  que les modèles *cloud* ollama.com). Pour exiger un JWT sur un serveur
+  Ollama, placez un reverse proxy devant lui (Traefik `forwardAuth`, Caddy
+  caddy-security, nginx `auth_request`, …) qui valide le jeton puis transmet
+  la requête ; IaCorrect présente le même jeton via `api_key`. Sans proxy, la
+  protection passe par le réseau : binder Ollama sur `localhost` (ou un
+  Tailnet/VLAN de confiance).
 
 ### Sidecar GPU lancé automatiquement (P1-7, E2)
 

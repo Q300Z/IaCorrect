@@ -61,6 +61,7 @@ def _fake_make_embedder(
     cache_dir: Path,
     embedding_url: str | None = None,
     threads: int | None = None,
+    api_key: str | None = None,
 ) -> _DeterministicEmbedder:
     """Drop-in replacement for iacorrect.embeddings.make_embedder in tests."""
     return _DeterministicEmbedder(model_name, cache_dir)

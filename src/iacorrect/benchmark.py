@@ -390,7 +390,10 @@ def run_benchmark(
         raise RuntimeError("No usable historical commits found for benchmark.")
 
     conn = connect(settings.db_path)
-    embedder = make_embedder(settings.embedding_model, settings.cache_dir, settings.embedding_url)
+    embedder = make_embedder(
+        settings.embedding_model, settings.cache_dir, settings.embedding_url,
+        api_key=settings.embedding_api_key,
+    )
     retriever = HybridRetriever(conn, embedder, ltr_model=ltr_model)
 
     modes: tuple[str, ...] = ("fts", "vector", "hybrid_rrf", "hybrid_graph", "intent", "sym_hybrid")

@@ -153,7 +153,8 @@ def index_repository(
         memory_guard.check_now("index start")
 
     active_embedder: EmbedderProtocol = embedder if embedder is not None else _ix().make_embedder(
-        settings.embedding_model, settings.cache_dir, settings.embedding_url
+        settings.embedding_model, settings.cache_dir, settings.embedding_url,
+        api_key=settings.embedding_api_key,
     )
     emb_dim = active_embedder.dim
 

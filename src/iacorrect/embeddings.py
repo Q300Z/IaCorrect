@@ -143,6 +143,7 @@ class RemoteEmbedder:
         model: str = "text-embedding",
         timeout: float = 120.0,
         max_retries: int = 3,
+        api_key: str | None = None,
     ) -> None:
         url = base_url.rstrip("/")
         # Identity stored in index metadata: matches config.effective_embedding_model
@@ -152,7 +153,12 @@ class RemoteEmbedder:
             url = f"{url}/embeddings"
         self.endpoint = url
         self.model = model
-        self._client = httpx.Client(timeout=timeout)
+        # Jeton Bearer optionnel (serveur protégé par JWT, reverse proxy…) —
+        # posé sur toutes les requêtes via le client (batch, query, dim).
+        self._client = httpx.Client(
+            timeout=timeout,
+            headers={"Authorization": f"Bearer {api_key}"} if api_key else None,
+        )
         self._max_retries = max_retries
         self._query_cache: dict[str, list[float]] = {}
         # The heartbeat logger below is the single progress signal for remote
@@ -277,7 +283,9 @@ def probe_embedding_server(
 _embeddings_support_cache: dict[str, bool] = {}
 
 
-def probe_embeddings_endpoint(base_url: str, timeout: float = 3.0) -> bool:
+def probe_embeddings_endpoint(
+    base_url: str, timeout: float = 3.0, api_key: str | None = None
+) -> bool:
     """URL-2 : True si ``{base_url}/embeddings`` existe et accepte un POST.
 
     Sonde de ``[embeddings] base_url = "same"`` (même serveur d'inférence
@@ -291,7 +299,8 @@ def probe_embeddings_endpoint(base_url: str, timeout: float = 3.0) -> bool:
     if url in _embeddings_support_cache:
         return _embeddings_support_cache[url]
     try:
-        resp = httpx.post(url, json={"input": "ping"}, timeout=timeout)
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else None
+        resp = httpx.post(url, json={"input": "ping"}, timeout=timeout, headers=headers)
         supported = resp.status_code == 200
     except Exception:  # la sonde ne doit jamais casser le chargement de config
         supported = False
@@ -366,6 +375,7 @@ def make_embedder(
     cache_dir: Path,
     embedding_url: str | None = None,
     threads: int | None = None,
+    api_key: str | None = None,
 ) -> Embedder | RemoteEmbedder:
     """Build the embedder for a settings pair.
 
@@ -381,5 +391,7 @@ def make_embedder(
         # valident (Ollama — tag réel exigé, sinon 404) l'utilisent ; llama.cpp
         # (sidecar GPU) ignore ce champ. Sans propagation, Ollama serait
         # injoignable avec le placeholder "text-embedding" par défaut.
-        return RemoteEmbedder(url, model=model_name)
+        # ``api_key`` : en-tête ``Authorization: Bearer`` sur toutes les requêtes
+        # (serveurs protégés par JWT / reverse proxy) — ignoré par llama.cpp.
+        return RemoteEmbedder(url, model=model_name, api_key=api_key)
     return Embedder(model_name, cache_dir, threads=threads)
