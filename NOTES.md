@@ -112,7 +112,7 @@ Implémentation :
   repli WAL actif, toml, flag CLI) ; `tests/test_indexer_phases.py` adapté
   (signature `_fingerprint_value` + `_path_set_fingerprint`).
 
-### P2 — FAIT (commit signé, 2026-12-21)
+### P2 — FAIT (commit signé `cb48277`, 2026-12-21)
 
 Gates : ruff ✓, mypy 0/59 ✓, unittest 797/797 ✓ (1 skip, +32 tests P2),
 check_integrations ✓, check_benchmark 4/4 ✓.
