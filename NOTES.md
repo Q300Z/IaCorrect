@@ -157,7 +157,7 @@ Implémentation :
   confiance/seuils analyze), `iacorrect.example.toml`, template
   `config init` (config_cmd.py).
 
-### P3 — FAIT (commit signé `<HASH_P3>`, 2026-12-21)
+### P3 — FAIT (commit signé `a391e92`, 2026-12-21)
 
 Gates : ruff ✓, mypy 0/64 ✓, unittest 826/826 ✓ (1 skip, +29 tests P3),
 check_integrations 7/7 ✓, check_benchmark 4/4 ✓.
@@ -214,11 +214,12 @@ Implémentation :
   `@use … as t` invalide en CSS pur → mangé par la recovery de la grammaire
   (fixture déplacée côté SCSS où la grammaire gère `use_statement`).
 
-**Prochaines étapes** : file P0→P3 épuisée. Reste hors lot : backfill du hash
-`<HASH_P3>` (ce fichier), puis au choix du utilisateur — re-indexation des
-dépôts terrain avec les nouveaux langages (`stats` vérifiera
+**Prochaines étapes** : file P0→P3 épuisée (backfill `a391e92` fait dans
+ce fichier). Reste au choix de l'utilisateur — re-indexation des dépôts
+terrain avec les nouveaux langages (`stats` vérifiera
 `unindexed_extensions`), H5 int8 conditionnel (`stats --storage` = mesure),
-ou autre chantier.
+ou autre chantier. Les 7 commits signés (P0→P3 + backfills) ne sont **pas
+poussés** (jamais de push sans instruction explicite).
 
 ## Session 2026-12-21 (quater) — réparation symboles + bug commit_files + benchmark v5 canonique
 
