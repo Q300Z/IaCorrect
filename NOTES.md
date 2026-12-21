@@ -214,7 +214,7 @@ Implémentation :
   `@use … as t` invalide en CSS pur → mangé par la recovery de la grammaire
   (fixture déplacée côté SCSS où la grammaire gère `use_statement`).
 
-### Revue pertinence tests P3 — FAIT (commit signé `<HASH_REVIEW>`, 2026-12-21)
+### Revue pertinence tests P3 — FAIT (commit signé `8291a30`, 2026-12-21)
 
 Revue croisée : sous-agent relecteur (lecture seule) + vérifications ciblées.
 Verdict : **aucun bug d'assertion** ; 5 corrections de verrouillage appliquées.
@@ -255,7 +255,7 @@ Gates : unittest **828/828** (1 skip, +2 méthodes de test), ruff ✓, mypy 0/64
 check_integrations ✓, check_benchmark 4/4 ✓.
 
 **Prochaines étapes** : file P0→P3 épuisée + revue tests P3 (backfill
-`<HASH_REVIEW>` dans ce fichier). Reste au choix de l'utilisateur —
+`8291a30` dans ce fichier). Reste au choix de l'utilisateur —
 re-indexation des dépôts terrain avec les nouveaux langages (`stats` vérifiera
 `unindexed_extensions`), H5 int8 conditionnel (`stats --storage` = mesure),
 ou autre chantier. Les 9 commits signés (P0→P3 + backfills + revue tests) ne
