@@ -28,6 +28,7 @@ from iacorrect.memory_guard import MemoryGuard, MemoryLimitExceeded
 from iacorrect.protocols import EmbedderProtocol
 from iacorrect.retriever import RetrievalHit
 
+from ._stdio import _force_utf8_stdio  # noqa: F401  (réexport : surface publique inchangée)
 from .errors import CliError, IndexMissingError, ShutdownRequested
 
 
@@ -44,19 +45,6 @@ def _install_signal_handlers() -> None:
 
     with contextlib.suppress(ValueError, OSError):  # platform without SIGTERM
         signal.signal(signal.SIGTERM, _on_term)
-
-
-def _force_utf8_stdio() -> None:
-    """Force UTF-8 on stdout/stderr so every consumer decodes accents correctly.
-
-    On Windows, piped output (agents, redirections) falls back to the legacy
-    code page (cp1252 on French Windows), mangling accented characters; PEP 528
-    ``reconfigure`` forces UTF-8 regardless of the console.
-    """
-    for stream in (sys.stdout, sys.stderr):
-        with contextlib.suppress(AttributeError, ValueError, OSError):
-            # already detached or non-text stream
-            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
 
 
 def _suggest_existing_indexes(s: Settings) -> str:
@@ -273,7 +261,7 @@ def _validate_target_paths(args: argparse.Namespace) -> None:
         if not parent.is_dir():
             raise CliError(
                 f"Répertoire du fichier index introuvable : {parent}\n"
-                "  Créez-le ou vérifiez --db (ex. : --db .iacorrect/index.db)."
+                "  Créez-le ou vérifiez --db (ex. : --db .iacorrect/mon-projet.db)."
             )
 
 
@@ -329,6 +317,9 @@ def _resolve_settings(
         settings.repo_dir = repo.expanduser().resolve()
     if db is not None:
         settings.db_path = db.expanduser().resolve()
+        # Source explicite (--db) : la convention de nommage (migration
+        # index.db → <projet>.db) ne s'y applique pas.
+        settings.db_path_explicit = True
     return settings
 
 
@@ -375,8 +366,6 @@ def _ensure_default_toml(settings: Settings) -> Path | None:
         f'model = "{settings.embedding_model}"\n'
         f"{emb_url_line}"
         f"\n"
-        f"[storage]\n"
-        f'data_dir = "./.iacorrect"\n\n'
         f"[memory]\n"
         f"max_ram_percent = {settings.max_ram_percent}\n"
         f"min_free_ram_mb = {settings.min_free_ram_mb}\n"
@@ -407,8 +396,8 @@ def _ensure_default_toml(settings: Settings) -> Path | None:
         f"[query]\n"
         f"# max_rows = 100\n\n"
         f"[projects.{proj_name}]\n"
-        f'path = "."\n'
-        f'db_path = ".iacorrect/index.db"\n'
+        f"# db_path omis → convention : .iacorrect/{proj_name}.db\n"
+        f"# path omis → défaut : le répertoire du toml (ici « . »)\n"
         f'vcs = "auto"\n'
     )
     toml_path.write_text(content, encoding="utf-8")
@@ -470,11 +459,21 @@ def _apply_cli_overrides(s: Settings, args: argparse.Namespace) -> Settings:
         s.summary_workers = max(1, args.workers)
     if getattr(args, "max_cochange_files", None) is not None:
         s.max_cochange_files = max(2, args.max_cochange_files)
+    # H4 : modèle LTR optionnel (`--ltr` / `[search].ltr_model`) ; vide = off.
+    if getattr(args, "ltr", None):
+        s.search_ltr_model = args.ltr
     # --- Réglages persistants : les drapeaux CLI priment sur le toml
     # (sections [index]/[search]/[analyze]/[query]) ; les valeurs non posées
     # valent None côté parser, donc les valeurs toml/Settings sont préservées.
     if getattr(args, "summarize", None) is not None:
         s.index_summarize = args.summarize
+        if args.summarize:
+            # Ombrelle « --summarize couvre tout » : le drapeau active toutes
+            # les phases LLM optionnelles de l'index (résumés de fichiers +
+            # messages de commit LLM). Le contrôle fin reste dans le toml
+            # ([index].summarize / [index].generate_commit_messages), qui
+            # conserve leur sens unitaire.
+            s.index_generate_commit_messages = True
     if getattr(args, "max_summaries", None) is not None:
         s.index_max_summaries = args.max_summaries
     if getattr(args, "generate_commit_messages", None) is not None:
@@ -559,9 +558,10 @@ def _maybe_start_gpu_sidecar(s: Settings) -> None:
 
 
 def _confirm_summarize_parallel(model: str, base_url: str, workers: int) -> bool:
-    """Prompt user to confirm Ollama parallelization setup before running --summarize."""
+    """Prompt user to confirm LLM setup before running the --summarize umbrella."""
     print(
-        "\n[IaCorrect] Phase d'optimisation par résumés (--summarize) :\n"
+        "\n[IaCorrect] Phases LLM (--summarize, ombrelle) : résumés de fichiers "
+        "+ messages de commit\n"
         f"  • Modèle cible : {model}\n"
         f"  • Endpoint     : {base_url}\n"
         f"  • Parallélisme : {workers} worker(s)\n"
@@ -573,7 +573,7 @@ def _confirm_summarize_parallel(model: str, base_url: str, workers: int) -> bool
         file=sys.stderr,
     )
     try:
-        answer = input("Confirmer et lancer la génération des résumés ? [y/N] ").strip().lower()
+        answer = input("Confirmer et lancer les phases LLM (résumés + commits) ? [y/N] ").strip().lower()
     except EOFError:
         return False
     return answer in ("y", "yes", "o", "oui")

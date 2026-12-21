@@ -75,7 +75,7 @@ step "2/4 Indexation (iacorrect index)"
   unset IACORRECT_ROOT IACORRECT_DB_PATH &&
   "${IACORRECT}" index >/dev/null 2>&1
 )
-if [[ -f "${FIXTURE}/.iacorrect/index.db" ]]; then
+if [[ -f "${FIXTURE}/.iacorrect/${FIXTURE##*/}.db" ]]; then
   ok "index construit"
 else
   ko "indexation du fixture"

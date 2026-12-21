@@ -19,7 +19,7 @@
 | D | `--json` benchmark/compare + `CHANGELOG.md` + `ARCHITECTURE.md` | ✅ commité `6a67670` |
 | E | Défauts recherche/index + flags + `config init` complet (demande utilisateur 2026-12-19) | ✅ commité `1931464` |
 | F | Documentation externe : frontmatter, index de corpus, recherche multi-corpus (analyse utilisateur 2026-12-19) | ✅ commité `8cd7920` (F1–F4 ; F5 différé) — détails ci-dessous |
-| H | Programme algorithmique : contextualisation H1, reranker H2, gate H0, modèle H3, LTR H4, quantification H5 (détail complet ci-dessous, planifié 2026-12-19) | 🔶 **H0 ✅, H1 ✅** (gate benchmark + contextualisation structurelle) — H2–H5 planifiés |
+| H | Programme algorithmique : contextualisation H1, reranker H2, gate H0, modèle H3, LTR H4, quantification H5 (détail complet ci-dessous, planifié 2026-12-19) | 🔶 **H0 ✅, H1 ✅** (gate benchmark + contextualisation structurelle) ; H2 ❌ (benchmark négatif) ; H4 mesuré **NO-GO 2026-12-21**, reste off — H3/H5 planifiés |
 
 **Ordre d'attaque : E ✅ → C ✅ → D ✅ → F ✅ → H** (H0 = prerequis de H1/H2/H4 ;
 détail par étape dans « Lot H » ci-dessous).
@@ -696,6 +696,33 @@ silencieusement ignoré.
     design ; pas de dépendance lourde).
   - **GO** si G1 **et** G2 atteints ; sinon H4 reste off par défaut et
     le résultat négatif est consigné (précédent H2).
+- **Résultat de mesure go/no-go (2026-12-21) — NO-GO, H4 reste OFF** :
+  implémentation complète (features v1 : 8 features dont « définition vs
+  usage » en deux binaires ; `train_logistic` pondération équilibrée
+  sklearn `n/(2·n_c)` ; rerank post-fusion top-50 ; modèle défaut off ;
+  14 tests). Corpus rtl8821ce : 3 233 échantillons minés (2 536 train /
+  77 positifs), split temporel 52/14 cas, entraînement 6,9 s CPU pur
+  Python. Modèle : `rtl8821ce_new/.iacorrect/ltr.json`.
+  | Gate | Mesure | Verdict |
+  |---|---|---|
+  | G1 fixture agent (15 req.) | r@10 0,4944 → **0,5389** (gate ≥ 0,54, manque 0,0011) ; mrr 0,5603 → **0,5539** (gate ≥ 0,61, **sous la baseline**) | ❌ |
+  | G2 cas minés (40) | r@10 0,5467 → **0,5862** (gate ≥ 0,497) ; mais mrr 0,4799 → 0,3776 | ⚠️ passe (r@10) mais MRR dégradé |
+  | G3 honnêteté | 0,5862 < 0,924 = `oracle_any@100` | ✅ pas de fuite de labels |
+  | G4 latence | `predict` × 50 = **43 µs** ; `extract_features` ≈ 954 µs/recherche ; `build_feature_context` 38 ms une fois par instance ; bout-en-bout +1,8 ms/requête | ✅ inférence µs |
+  - **Lecture** : G1 échoue des deux côtés — le rerank gagne sur le recall
+    top-10 (+0,045) mais perd le rang du premier résultat pertinent
+    (mrr −0,006 fixture ; −0,102 cas minés). Signs de poids
+    contres-intuitifs (cosinus −0,88, `defines_match` −0,21) : le modèle
+    apprend surtout à remonter la récence/proximité, pas la pertinence
+    sémantique — cohérent avec la dégradation du holdout temporel
+    (r@10 0,729 → 0,693). La marge oracle (+0,34) existe toujours mais
+    une logistique 8 features sur ce corpus ne la capte pas.
+  - **Décision** : **H4 reste off par défaut** (code présent dans
+    l'arbre de travail, non commité, non activé — défaut inchangé).
+    Résultat négatif consigné ici (précédent H2). Pistes si reprise :
+    étages 2/3 de l'usine à labels (requêtes LLM depuis diffs,
+    synthétiques) pour enrichir les 77 positifs actuels ; features
+    sémantiques plus directes ; mesure sur dépôt fixture distinct.
 - **Budget des étapes LLM (correction E)** : borne sur le nombre de
   requêtes générées par dépôt (N derniers commits + échantillon stratifié
   de l'historique), pas de déversement intégral de l'historique.
@@ -711,12 +738,12 @@ silencieusement ignoré.
   un harness stable et des baselines mesurées — prérequis remplis ; éviter
   les dépendances lourdes ; risque principal = sur-ajustement → mesurer
   sur dépôt fixture distinct ; défaut off jusqu'à mesure positive.
-- **Statut** : **design figé + pré-travail terminé (2026-12-20)** — H0 fait
-  (gate vert), ménage H2 terminé ; plafond oracle mesuré (66 cas), fixture
-  agent construite + baseline mesurée, set features v1 figé (7 features,
-  inventaire code fait : toutes calculables), go/no-go chiffré (G1–G4) ;
-  reste avant code : décision corpus doc sans git + format du prompt de
-  génération (étape Git). **En attente du go utilisateur.**
+- **Statut** : **implémenté + mesuré — NO-GO (2026-12-21)** : gates G1 ❌
+  (r@10 0,539 < 0,54 ; mrr 0,554 < 0,61, sous baseline), G2 ⚠️ (r@10
+  0,586 ≥ 0,497 mais mrr dégradé), G3 ✅, G4 ✅ (43 µs). **H4 reste off
+  par défaut** (précédent H2) ; détail des mesures dans la section
+  ci-dessus. Code laissé dans l'arbre de travail non commité, sur demande
+  utilisateur.
 
 ### H5 — Quantification et ANN (P3.6, conditionnel)
 

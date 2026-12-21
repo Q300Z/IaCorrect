@@ -105,6 +105,12 @@ def _cmd_config_show(args: argparse.Namespace, ws: WorkspaceConfig | None) -> No
     def shown(value: object) -> str:
         return "—" if value is None else str(value)
 
+    def mask_secret(value: str | None) -> str:
+        """Ne jamais rejouer un jeton : préfixe + longueur seulement."""
+        if not value:
+            return "—"
+        return f"{value[:6]}… ({len(value)} caractères, masqué)"
+
     # URL-3 : profil d'inférence résolu (ou disponible) affiché en tête.
     profile_name = getattr(args, "profile", None)
     available_profiles = sorted(ws.profiles) if ws is not None else []
@@ -121,6 +127,8 @@ def _cmd_config_show(args: argparse.Namespace, ws: WorkspaceConfig | None) -> No
         "embedding_model": _prof.get("embedding", ""),
         "embedding_url": _prof.get("embedding_url", ""),
         "summary_llm_model": _prof.get("summary_model", ""),
+        "llm_api_key": _prof.get("api_key", ""),
+        "summary_llm_api_key": _prof.get("summary_api_key") or _prof.get("api_key", ""),
     }
 
     rows: list[tuple[str, str, str]] = [
@@ -168,6 +176,31 @@ def _cmd_config_show(args: argparse.Namespace, ws: WorkspaceConfig | None) -> No
                 llm_sec.get("summary_model") is not None,
                 ("IACORRECT_SUMMARY_LLM_MODEL", "SUMMARY_LLM_MODEL"),
                 prof_attr="summary_llm_model",
+            ),
+        ),
+        (
+            "LLM — jeton (api_key)",
+            mask_secret(s.llm_api_key),
+            origin(
+                None,
+                llm_sec.get("api_key") is not None,
+                ("IACORRECT_LLM_API_KEY", "LLM_API_KEY"),
+                prof_attr="llm_api_key",
+            ),
+        ),
+        (
+            "Résumés LLM — jeton (api_key)",
+            mask_secret(s.summary_llm_api_key),
+            origin(
+                None,
+                llm_sec.get("summary_api_key") is not None,
+                (
+                    "IACORRECT_SUMMARY_LLM_API_KEY",
+                    "SUMMARY_LLM_API_KEY",
+                    "IACORRECT_LLM_API_KEY",
+                    "LLM_API_KEY",
+                ),
+                prof_attr="summary_llm_api_key",
             ),
         ),
         (
@@ -309,6 +342,11 @@ def _cmd_config_show(args: argparse.Namespace, ws: WorkspaceConfig | None) -> No
             origin(None, search_sec.get("no_reindex") is not None, ()),
         ),
         (
+            "Réglages — search : modèle LTR (H4)",
+            shown(s.search_ltr_model),
+            origin(None, search_sec.get("ltr_model") is not None, ()),
+        ),
+        (
             "Réglages — analyze : top",
             shown(s.analyze_top),
             origin(None, analyze_sec.get("top") is not None, ()),
@@ -403,6 +441,10 @@ model = "qwen4:32b"                      # modèle d'inférence principal
 summary_model = "qwen2.5-coder:7b"       # modèle dédié aux résumés métier
 summary_workers = 4                      # parallélisme des résumés
 # summary_base_url = "http://localhost:11434/v1"  # serveur résumé (défaut : base_url)
+# api_key = "env:IACORRECT_LLM_API_KEY"  # jeton Bearer (endpoints protégés type
+# summary_api_key = "env:IACORRECT_SUMMARY_LLM_API_KEY"  # Strata) — indirecte
+# env:NOM (lue dans l'environnement / .env) ou valeur brute (non recommandée
+# si ce fichier est suivi par git). Masqué par `config show`.
 
 [embeddings]
 model = "jinaai/jina-embeddings-v2-base-code"  # modèle d'embeddings code
@@ -417,8 +459,10 @@ model = "jinaai/jina-embeddings-v2-base-code"  # modèle d'embeddings code
 # summary_url = "http://localhost:11434/v1"
 
 [storage]
-data_dir = "./data"                      # base des index SQLite (.iacorrect/ à la racine
-                                         # du projet si non redéfini)
+# data_dir est facultatif : par défaut, l'index de chaque projet vit dans
+# <projet>/.iacorrect/<nom-du-projet>.db. Un data_dir explicite regroupe
+# les index dans un répertoire centralisé (<data_dir>/<nom-du-projet>.db).
+# data_dir = "./data"
 # cache_dir = "~/.cache/iacorrect"        # cache temporaire (défaut : cache système)
 
 [memory]
@@ -439,11 +483,13 @@ max_cochange_files = 15                  # ignore les commits touchant plus de N
 # exclude_patterns = ["*.min.js"]        # motifs glob exclus
 
 [search]
-mode = "hybrid_graph"                    # fts | vector | hybrid_rrf | hybrid_graph | intent
+mode = "hybrid_graph"                    # fts | vector | hybrid_rrf | hybrid_graph | intent | hybrid_graph_ltr
 top = 10                                 # nombre de résultats
 include_tests = false                    # inclure les tests (rôle « test »)
 include_docs = false                     # inclure la documentation (rôle « doc »)
 no_reindex = true                        # la recherche ne réindexe pas (--reindex force)
+# ltr_model = ".iacorrect/ltr.json"      # H4 : modèle LTR (off par défaut ;
+                                         # produit par `iacorrect ltr-train`)
 # scope = "src/main/java"                # préfixes de dossiers (séparés par virgules)
 # min_sim = 0.45                         # seuil de similarité vectorielle minimal (0..1)
 # min_score = 0.02                       # score final minimal accepté (échelle selon le mode)
@@ -462,8 +508,10 @@ max_rows = 100                           # lignes max affichées (0 = illimité)
 
 [projects.{name}]
 vcs = "auto"                             # auto | git | svn | none
-path = "."                               # racine du projet indexé
-# db_path = "./data/{name}.db"           # index SQLite (défaut : <data_dir>/{name}.db)
+# path = "."                             # racine du projet indexé (facultatif —
+                                         # défaut : le répertoire du toml)
+# db_path = "./data/{name}.db"           # index SQLite (défaut : <data_dir>/{name}.db,
+                                         # sinon <projet>/.iacorrect/{name}.db)
 # depends_on = []                        # projets dépendants (résolution graphe)
 # description = ""                       # description libre du projet
 """
@@ -494,7 +542,7 @@ def _cmd_config_init(args: argparse.Namespace) -> None:
         project_name = f"projet_{project_name}"
     toml_path.write_text(_INIT_TOML_TEMPLATE.format(name=project_name), encoding="utf-8")
     print(f"[IaCorrect] Configuration écrite : {toml_path}")
-    print(f'  projet : {project_name} (path = ".")')
+    print(f'  projet : {project_name} (racine : répertoire du toml — clé « path » facultative)')
     print(f"  Prochaine étape : iacorrect index --repo {target}")
 
 
@@ -520,7 +568,8 @@ def _cmd_config_validate(args: argparse.Namespace, ws: WorkspaceConfig | None) -
     known_sections = {"llm", "embeddings", "storage", "memory", "index", "projects", "profiles",
                       "search", "analyze", "query"}
     known_section_keys: dict[str, set[str]] = {
-        "llm": {"base_url", "model", "summary_base_url", "summary_model", "summary_workers"},
+        "llm": {"base_url", "model", "summary_base_url", "summary_model", "summary_workers",
+                "api_key", "summary_api_key"},
         "embeddings": {"model", "base_url"},
         "storage": {"data_dir", "cache_dir"},
         "memory": {
@@ -541,7 +590,7 @@ def _cmd_config_validate(args: argparse.Namespace, ws: WorkspaceConfig | None) -
             "max_cochange_files",
         },
         "search": {"mode", "top", "scope", "min_sim", "min_score", "max_score",
-                   "include_tests", "include_docs", "no_reindex"},
+                   "include_tests", "include_docs", "no_reindex", "ltr_model"},
         "analyze": {"top", "max_tool_turns"},
         "query": {"max_rows"},
     }
@@ -602,22 +651,26 @@ def _cmd_config_validate(args: argparse.Namespace, ws: WorkspaceConfig | None) -
                         add("Projets", "WARN", f"Clé inconnue [projects.{pname}].{key}",
                             "Elle sera ignorée.",
                             f"Clés connues : {', '.join(sorted(known_project_keys))}")
-                if "path" not in pdata:
-                    add("Projets", "FAIL", f"Projet '{pname}'", "Clé 'path' manquante.",
-                        f"Exemple : [projects.{pname}]\n  path = \"./mon-repo\"")
-                    continue
-                raw_path = Path(str(pdata["path"])).expanduser()
                 base_dir = toml_path.parent if toml_path is not None else Path.cwd()
-                proj_path = (
-                    raw_path.resolve()
-                    if raw_path.is_absolute()
-                    else (base_dir / raw_path).resolve()
-                )
-                if not proj_path.is_dir():
-                    add("Projets", "FAIL", f"Projet '{pname}'",
-                        f"Chemin introuvable : {proj_path}")
+                raw_path = pdata.get("path")
+                if raw_path is None:
+                    # Convention v3 (2026-12-21) : « path » facultatif —
+                    # défaut : le répertoire du toml.
+                    proj_path = base_dir.resolve()
+                    add("Projets", "OK", f"Projet '{pname}'",
+                        f"{proj_path} (path implicite — répertoire du toml)")
                 else:
-                    add("Projets", "OK", f"Projet '{pname}'", str(proj_path))
+                    raw_p = Path(str(raw_path)).expanduser()
+                    proj_path = (
+                        raw_p.resolve()
+                        if raw_p.is_absolute()
+                        else (base_dir / raw_p).resolve()
+                    )
+                    if not proj_path.is_dir():
+                        add("Projets", "FAIL", f"Projet '{pname}'",
+                            f"Chemin introuvable : {proj_path}")
+                    else:
+                        add("Projets", "OK", f"Projet '{pname}'", str(proj_path))
                 vcs = str(pdata.get("vcs") or "auto")
                 if vcs not in valid_vcs:
                     add("Projets", "FAIL", f"Projet '{pname}'", f"vcs invalide : {vcs!r}",

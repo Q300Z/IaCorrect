@@ -116,6 +116,7 @@ Variables principales dans `.env` (centralisables aussi dans `iacorrect.toml` vi
 - `IACORRECT_EMBEDDING_URL=http://localhost:8090/v1` : **optionnel** — active un serveur d'embeddings OpenAI-compatible (GPU) à la place de `fastembed` CPU. surchargeable par `--embedding-url` (CLI) ; équivalent toml : `[embeddings].base_url` (priorité toml > env, comme pour `IACORRECT_LLM_BASE_URL`). **S'il n'est pas défini, le serveur GPU est désormais détecté automatiquement** (sonde de `http://localhost:8090/v1` ; repli CPU sinon — voir « Serveur d'embeddings GPU » ci-dessous).
 - `IACORRECT_EMBEDDING_AUTO_URL` : cible de la détection automatique du serveur d'embeddings GPU (défaut `http://localhost:8090/v1`). Définie à une chaîne vide (`""`) elle **désactive** la détection (repli CPU garanti).
 - `IACORRECT_SUMMARY_LLM_BASE_URL` / `IACORRECT_SUMMARY_LLM_MODEL` / `IACORRECT_SUMMARY_WORKERS` : modèle léger et nombre de workers parallèles pour `index --summarize`
+- `IACORRECT_LLM_API_KEY` / `IACORRECT_SUMMARY_LLM_API_KEY` : jetons **Bearer** pour les endpoints LLM protégés (Strata, OpenRouter…). Équivalents toml : `[llm].api_key` / `[llm].summary_api_key`, qui acceptent une valeur brute **ou** une indirecte `env:NOM` (recommandée quand le toml est suivi par git — la valeur vit alors dans `.env`). Si `summary_api_key` est absent et que les deux rôles pointent sur le même serveur, les résumés héritent du jeton principal. Ces valeurs sont **masquées** par `config show`.
 - `IACORRECT_CONFIG=./iacorrect.toml` (pour le mode multi-projets)
 - **Priorité d'inférence** (`--inference-url`, `--profile`, `--llm-url`, `--llm-model`, `--embedding-url`, `--embedding-model`) :
   flags CLI > **profil `--profile <nom>`** > `iacorrect.toml` (`[llm]`, `[embeddings]`, `[profiles.*]`) > variables d'environnement > défauts.
@@ -136,7 +137,7 @@ Variables principales dans `.env` (centralisables aussi dans `iacorrect.toml` vi
   GPU, projets…). C'est le comportement attendu quand un outil externe
   (plugin OpenCode, CI) lance la CLI hors du dépôt analysé.
 - `IACORRECT_ROOT` : racine du projet pour la recherche automatique de `.env` et `iacorrect.toml` (par défaut le répertoire courant `.`). Le plugin OpenCode (`iacorrect_*`) l'honore aussi comme racine explicite de secours lorsque le contexte de session est absent (usage headless / Code Mode)
-- `IACORRECT_REPO_DIR` et `IACORRECT_DB_PATH` (surcharges utiles en projet unique ; par défaut le répertoire courant `.` et `.iacorrect/index.db`). **Priorité pour `IACORRECT_DB_PATH`** : option `--db` (CLI) > variable d'environnement > `db_path` des `[projects.*]` dans `iacorrect.toml` > défaut `.iacorrect/index.db`. La variable d'environnement **écrase** donc `db_path` du toml (pratique pour CI/automatisation) ; en mode multi-projet (`--all` / `--with-deps`) elle est ignorée avec un avertissement explicite, une seule variable ne pouvant pas désigner plusieurs index.
+- `IACORRECT_REPO_DIR` et `IACORRECT_DB_PATH` (surcharges utiles en projet unique ; par défaut le répertoire courant `.` et `.iacorrect/<nom-du-projet>.db` — repli : l'ancien `.iacorrect/index.db` s'il existe déjà et que la base nommée n'est pas encore créée). **Priorité pour `IACORRECT_DB_PATH`** : option `--db` (CLI) > variable d'environnement > `db_path` des `[projects.*]` dans `iacorrect.toml` > défaut `.iacorrect/<nom-du-projet>.db`. La variable d'environnement **écrase** donc `db_path` du toml (pratique pour CI/automatisation) ; en mode multi-projet (`--all` / `--with-deps`) elle est ignorée avec un avertissement explicite, une seule variable ne pouvant pas désigner plusieurs index.
 - `IACORRECT_CACHE_DIR` (par défaut `~/.cache/iacorrect/fastembed` afin de ne pas polluer le dépôt analysé)
 - `IACORRECT_INDEX_LOCK` (par défaut `<cache utilisateur>/iacorrect/index.lock`, ex. `~/.cache/iacorrect/index.lock`) : verrou « une seule indexation à la fois par machine ». Deux runs `iacorrect index` simultanés se disputent le GPU et la RAM ; le second refuse avec les détails du détenteur (PID, hôte, heure de début, repo). Un verrou dont le processus détenteur est mort — ou qui a plus de 24 h — est récupéré automatiquement. Le rafraîchissement automatique de l'index par `search` saute proprement son passage si le verrou est tenu. Utile en CI : donner un chemin dédié par job.
 - `IACORRECT_MAX_RAM_MB`, `IACORRECT_MAX_RAM_PERCENT` (défaut `70`), `IACORRECT_MIN_FREE_RAM_MB` (défaut `1024`), `IACORRECT_EMBED_BATCH_SIZE` (défaut `16`), `IACORRECT_INDEX_BATCH_FILES` (défaut `100`) : protection anti-OOM (`MemoryGuard`) et indexation en streaming par lots (également configurables via `[memory]` dans `iacorrect.toml`).
@@ -352,6 +353,12 @@ Structure de base :
 [llm]
 base_url = "http://localhost:11434/v1"
 model = "qwen4:32b"
+# Jeton Bearer pour endpoints protégés (Strata, OpenRouter…) — valeur brute
+# ou indirecte env:NOM (recommandée si le toml est suivi par git : la valeur
+# vit dans .env). Masqué par `config show`. Les résumés héritent du jeton
+# principal quand les deux rôles partagent le même serveur.
+# api_key = "env:IACORRECT_LLM_API_KEY"
+# summary_api_key = "env:IACORRECT_SUMMARY_LLM_API_KEY"
 
 [embeddings]
 model = "jinaai/jina-embeddings-v2-base-code"
@@ -362,14 +369,20 @@ model = "jinaai/jina-embeddings-v2-base-code"
 
 # URL-3 : profils d'inférence nommés, sélectionnables via --profile <nom>
 # (toutes les sous-commandes qui consomment l'inférence + config show).
-# Clés reconnues : url, model, embedding, embedding_url, summary_url, summary_model.
+# Clés reconnues : url, model, embedding, embedding_url, summary_url, summary_model,
+# api_key (pose les deux rôles LLM) et summary_api_key (prime pour les résumés) —
+# les clés de jeton acceptent l'indirecte env:NOM.
 # [profiles.gpu]
 # url = "http://localhost:8090/v1"    # LLM principal + résumés (sauf summary_url explicite)
 # model = "qwen4:32b"
 # embedding = "jinaai/jina-embeddings-v2-base-code"
 
 [storage]
-data_dir = "./data"
+# data_dir est facultatif : sans lui, l'index de chaque projet vit dans
+# <projet>/.iacorrect/<nom-du-projet>.db. Un data_dir explicite regroupe
+# les index dans un répertoire centralisé (<data_dir>/<nom-du-projet>.db) —
+# utile pour les workspaces multi-projets hors des dépôts.
+# data_dir = "./data"
 
 [index]
 # Dossiers et motifs supplémentaires à exclure lors de l'indexation
@@ -472,9 +485,9 @@ l'auto-détection GPU / CPU fastembed. La sonde est mémoïsée par URL (une foi
 par processus). Équivalent pratique : un seul serveur fait tourner LLM et
 embeddings.
 
-> **Résolution sans `--project` ni `--all`** : si un `iacorrect.toml` est présent dans le répertoire courant, `Settings.from_toml()` ne charge que la configuration globale (`[llm]`, `[embeddings]`, `[storage]`, `[memory]`, `[index]`) et cible le répertoire courant (`.` et `.iacorrect/index.db`). Un projet du fichier n'est utilisé automatiquement que s'il est **unique** et pointe déjà sur le répertoire courant (chemin absolu ou `.`). Avec **plusieurs projets** déclarés, indicatez `--project <nom>` (ou `--all` pour tout indexer) afin d'éviter toute ambiguïté.
+> **Résolution sans `--project` ni `--all`** : si un `iacorrect.toml` est présent dans le répertoire courant, `Settings.from_toml()` ne charge que la configuration globale (`[llm]`, `[embeddings]`, `[storage]`, `[memory]`, `[index]`) et cible le répertoire courant (`.` et `.iacorrect/<nom-du-projet>.db`, repli `index.db` hérité). Un projet du fichier n'est utilisé automatiquement que s'il est **unique** et pointe déjà sur le répertoire courant (chemin absolu ou `.`). Avec **plusieurs projets** déclarés, indicatez `--project <nom>` (ou `--all` pour tout indexer) afin d'éviter toute ambiguïté.
 
-> **`iacorrect.toml` auto-généré** : lors d'un premier `iacorrect index` exécuté **depuis le répertoire du dépôt** (`CWD == repo_dir`), IaCorrect crée un `iacorrect.toml` de démarrage à cet endroit (avec chemins relatifs portables : `path = "."`, `db_path = ".iacorrect/index.db"`). Rien n'est écrit depuis un autre répertoire, pour ne pas polluer votre CWD.
+> **`iacorrect.toml` auto-généré** : lors d'un premier `iacorrect index` exécuté **depuis le répertoire du dépôt** (`CWD == repo_dir`), IaCorrect crée un `iacorrect.toml` de démarrage à cet endroit (clé `path` facultative — défaut : le répertoire du toml ; `db_path` omis → convention `.iacorrect/<nom-du-projet>.db`). Rien n'est écrit depuis un autre répertoire, pour ne pas polluer votre CWD.
 
 ### Afficher la configuration résolue (`config show`)
 
@@ -515,9 +528,10 @@ iacorrect config init --force      # écraser un fichier existant (refusé sinon
 ```
 
 Le fichier généré contient les sections commentées usuelles (`[llm]`,
-`[embeddings]`, `[storage]`) et une entrée `[projects.NOM]` avec
-`path = "."`. Le nom de projet est sanitisé en clé TOML ASCII (accents et
-espaces remplacés par `_`). Aucune sonde réseau, aucun sidecar.
+`[embeddings]`, `[storage]`) et une entrée `[projects.NOM]` (clé `path`
+facultative — défaut : le répertoire du toml). Le nom de projet est
+sanitisé en clé TOML ASCII (accents et espaces remplacés par `_`). Aucune
+sonde réseau, aucun sidecar.
 
 ### Valider la configuration (`config validate`)
 
@@ -531,8 +545,8 @@ sonde réseau, aucun sidecar — hermeticité doctor/config) :
 
 - **Fichier** : `iacorrect.toml` trouvé, syntaxe TOML, fichier vide signalé ;
 - **Structure** : sections et clés inconnues → WARN (ignorées au chargement) ;
-- **Projets** : clé `path` présente et chemin existant, `vcs` ∈
-  {auto, git, svn} → FAIL sinon ;
+- **Projets** : clé `path` facultative (défaut : le répertoire du toml) —
+  chemin existant si fournie, `vcs` ∈ {auto, git, svn} → FAIL sinon ;
 - **Environnement** : anciens noms sans préfixe → WARN (migration E1), URLs
   malformées et `IACORRECT_SUMMARY_WORKERS` non entier ≥ 1 → FAIL ;
 - **Toml** : `[llm].summary_workers`, URLs `base_url` → FAIL si invalides ;
@@ -544,7 +558,13 @@ Un `iacorrect.toml` syntaxiquement invalide est rejeté en amont par `main()`
 
 ### A. Projets indépendants
 
-Chaque projet possède sa propre base SQLite isolée dans `data/<projet>.db` (par exemple `data/legacy-erp.db`, `data/billing-api.db`). Aucune donnée n'est mélangée entre des projets qui n'ont pas de dépendance déclarée.
+Chaque projet possède sa propre base SQLite isolée dans son répertoire
+(`./repos/<projet>/.iacorrect/<projet>.db` par défaut — convention v3 :
+l'index vit dans le répertoire du projet). Aucune donnée n'est mélangée
+entre des projets qui n'ont pas de dépendance déclarée. Pour regrouper
+tous les index dans un répertoire centralisé (par exemple `data/`),
+déclarez `[storage] data_dir = "./data"` — les bases sont alors posées
+dans `<data_dir>/<projet>.db`.
 
 ```toml
 [projects.legacy-erp]

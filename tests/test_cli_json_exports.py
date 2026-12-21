@@ -11,9 +11,12 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import os
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stdout
+from pathlib import Path
 from unittest import mock
 
 from iacorrect.cli import build_parser, main
@@ -153,6 +156,62 @@ class TestCompareJson(unittest.TestCase):
             json.loads(out)
         self.assertIn("Ticket", out)
         self.assertIn("TOTAL", out)
+
+
+class TestBenchmarkCompareTomlFirst(unittest.TestCase):
+    """Toml-first : ``benchmark``/``compare`` doivent respecter
+    ``iacorrect.toml`` (nom de base porté par ``[projects.*]``) au lieu de
+    résoudre la base uniquement depuis le CWD (qui créait un index fantôme
+    ``<dossier>.db`` à côté de l'index réel)."""
+
+    _ENV_KEYS = (
+        "IACORRECT_CONFIG",
+        "IACORRECT_ROOT",
+        "IACORRECT_DB_PATH",
+        "IACORRECT_CACHE_DIR",
+        "IACORRECT_REPO_DIR",
+    )
+
+    def setUp(self) -> None:
+        env = mock.patch.dict(os.environ, {}, clear=False)
+        env.start()
+        self.addCleanup(env.stop)
+        for key in self._ENV_KEYS:
+            os.environ.pop(key, None)
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        (self.root / "iacorrect.toml").write_text(
+            '[projects.epingle]\npath = "."\nvcs = "auto"\n',
+            encoding="utf-8",
+        )
+        os.environ["IACORRECT_ROOT"] = str(self.root)
+
+    def test_benchmark_resolves_db_from_toml(self) -> None:
+        fake = mock.Mock(return_value=_FAKE_BENCH)
+        with mock.patch.object(cli_commands, "run_benchmark", fake):
+            code, _ = _run(["benchmark", "--json"])
+        self.assertEqual(code, 0)
+        settings = fake.call_args.args[0]
+        self.assertEqual(settings.db_path, self.root / ".iacorrect" / "epingle.db")
+
+    def test_benchmark_env_db_path_still_wins(self) -> None:
+        env_db = self.root / "override.db"
+        os.environ["IACORRECT_DB_PATH"] = str(env_db)
+        fake = mock.Mock(return_value=_FAKE_BENCH)
+        with mock.patch.object(cli_commands, "run_benchmark", fake):
+            code, _ = _run(["benchmark", "--json"])
+        self.assertEqual(code, 0)
+        settings = fake.call_args.args[0]
+        self.assertEqual(settings.db_path, env_db.resolve())
+
+    def test_compare_resolves_db_from_toml(self) -> None:
+        fake = mock.Mock(return_value=_FAKE_COMPARE)
+        with mock.patch.object(cli_commands, "run_comparison", fake):
+            code, _ = _run(["compare", "--json"])
+        self.assertEqual(code, 0)
+        settings = fake.call_args.args[0]
+        self.assertEqual(settings.db_path, self.root / ".iacorrect" / "epingle.db")
 
 
 if __name__ == "__main__":

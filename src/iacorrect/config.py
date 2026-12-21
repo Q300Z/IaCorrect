@@ -53,6 +53,66 @@ def _default_cache_dir() -> Path:
     return (base_cache / "iacorrect" / "fastembed").expanduser().resolve()
 
 
+def _resolve_default_db(directory: Path, name: str) -> Path:
+    """Chemin par défaut de l'index d'un projet : ``<directory>/<name>.db``.
+
+    Convention de nommage (révisée 2026-12-21, v3) : l'index porte le nom
+    du projet (``<name>.db``) et vit dans le répertoire du projet lui-même
+    (``<projet>/.iacorrect/``), ou dans ``<data_dir>/`` si le toml épingle
+    explicitement un ``data_dir`` (workspace centralisé).
+    Repli hérité : si ``<name>.db`` n'existe pas encore et que ``index.db``
+    (ancien nom figé) existe, c'est ce dernier qui est utilisé. Résolution
+    **pure** (aucun renommage ici — les commandes en lecture seule ne
+    doivent pas muter le dépôt) ; l'alignement sur la convention est
+    effectué par ``iacorrect index`` via ``migrate_legacy_db_name``. Un
+    chemin explicite (``--db``, ``IACORRECT_DB_PATH``,
+    ``[projects.*].db_path``) prime toujours sur cette convention.
+    """
+    preferred = directory / f"{name}.db"
+    if not preferred.exists() and (directory / "index.db").exists():
+        return directory / "index.db"
+    return preferred
+
+
+def migrate_legacy_db_name(db_path: Path, name: str) -> Path:
+    """Renomme l'index hérité ``index.db`` en ``<name>.db`` (atomique).
+
+    Utilisé par ``iacorrect index`` (seule commande écrivant dans l'index)
+    pour appliquer la convention « la base porte le nom du projet » aux
+    dépôts hérités, sans side effect dans la simple résolution de
+    configuration. Le contracteur est ``Settings.db_path_explicit`` : un
+    chemin explicite (``--db``, ``IACORRECT_DB_PATH``,
+    ``[projects.*].db_path``) ne doit **jamais** être renommé (c'est un
+    contrat utilisateur).
+
+    Retourne ``db_path`` inchangé si le nom est déjà correct, si
+    ``<name>.db`` existe déjà (pas de bascule silencieuse entre deux
+    bases) ou si ``index.db`` est absent ; dégradation gracieuse (ancien
+    nom conservé) si le renommage échoue.
+    """
+    if db_path.name != "index.db":
+        return db_path
+    preferred = db_path.parent / f"{name or 'index'}.db"
+    if preferred.exists():
+        return db_path
+    try:
+        db_path.replace(preferred)
+    except FileNotFoundError:
+        # Soit renommé entre-temps par un autre processus (preferred existe
+        # désormais : on le suit), soit index.db n'a jamais existé (rien à
+        # migrer : on ne fabrique pas un chemin fictif).
+        return preferred if preferred.exists() else db_path
+    except OSError as exc:
+        print(
+            f"[IaCorrect] Avertissement : impossible de renommer {db_path} en "
+            f"{preferred.name} ({exc}) — l'index garde l'ancien nom.",
+            file=sys.stderr,
+        )
+        return db_path
+    print(f"[IaCorrect] Migration de l'index : {db_path} → {preferred}", file=sys.stderr)
+    return preferred
+
+
 def _env_int(name: str, default: int | None) -> int | None:
     raw = os.getenv(name)
     if raw is None or not raw.strip():
@@ -99,6 +159,33 @@ def _env(name: str, default: str) -> str:
 def _env_opt(name: str) -> str | None:
     """``_env_raw`` conservant ``None`` quand aucune des deux formes n'est définie."""
     return _env_raw(name)
+
+
+def resolve_secret(value: str | None) -> str | None:
+    """Résout une indirecte ``env:NOM`` en valeur de la variable d'environnement.
+
+    Une valeur brute (tout ce qui ne commence pas par ``env:``) est retournée
+    telle quelle — acceptable pour une config locale non suivie par git. Une
+    ``env:NOM`` inconnue retourne ``None`` (avec un warning stderr) : le LLM
+    tournera alors sans authentification plutôt que d'envoyer le littéral
+    ``"env:NOM"`` comme jeton. Une valeur vide est normalisée à ``None``.
+    """
+    if value is None:
+        return None
+    if not value.strip():
+        return None
+    if value.startswith("env:"):
+        name = value[4:].strip()
+        resolved = os.environ.get(name)
+        if resolved is None:
+            print(
+                f"[IaCorrect] ⚠ Secret « {value} » : variable {name} absente de "
+                "l'environnement — appel LLM sans authentification.",
+                file=sys.stderr,
+            )
+            return None
+        return resolved
+    return value
 
 
 def _toml_bool(ctx: str, sec: dict, key: str, default: bool) -> bool:
@@ -243,6 +330,8 @@ class Settings:
     #: Défaut : la recherche ne réindexe PAS (E1) — ``--reindex`` force une
     #: ponctuelle ; ``[search].no_reindex = false`` rétablit l'auto-réindexation.
     search_no_reindex: bool = True
+    #: H4 : chemin du modèle LTR (`[search].ltr_model` / ``--ltr``) ; vide = off.
+    search_ltr_model: str = ""
     analyze_top: int = 12
     analyze_max_tool_turns: int = 3
     query_max_rows: int = 100
@@ -274,6 +363,25 @@ class Settings:
     # Detection always wins, but a mismatch is logged as a warning (consistency check).
     expected_vcs: str = "auto"
 
+    # --- Provenance du chemin de la base ---
+    #: True dès que ``db_path`` vient d'une source explicite (drapeau ``--db``,
+    #: ``IACORRECT_DB_PATH``, ``[projects.*].db_path`` du toml). La convention
+    #: de nommage (``index.db`` ↔ ``<projet>.db``, alignement déclenché par
+    #: ``iacorrect index``) ne s'applique qu'aux chemins issus du défaut :
+    #: un chemin explicite est un contrat qui ne doit pas être renommé.
+    db_path_explicit: bool = field(default=False, repr=False, compare=False)
+
+    # --- Jetons Bearer (LLM) ---
+    #: Valeur brute ou indirecte ``env:NOM`` (résolue par ``resolve_secret``
+    #: dans ``__post_init__``). Jamais journalisée : masquée par ``config show``.
+    llm_api_key: str | None = field(default_factory=lambda: _env_opt("LLM_API_KEY"))
+    #: Jeton dédié au LLM de résumé ; hérite de ``llm_api_key`` quand il vaut
+    #: ``None`` et que les deux rôles pointent sur le même serveur (même
+    #: sémantique que ``summary_llm_base_url``).
+    summary_llm_api_key: str | None = field(
+        default_factory=lambda: _env_opt("SUMMARY_LLM_API_KEY")
+    )
+
     def __post_init__(self) -> None:
         self.project_root = Path(self.project_root).expanduser().resolve()
         load_dotenv(self.project_root / ".env")
@@ -285,12 +393,34 @@ class Settings:
 
         if self.db_path is None:
             env_db = os.getenv("IACORRECT_DB_PATH")
-            self.db_path = Path(env_db) if env_db else self.project_root / ".iacorrect" / "index.db"
+            if env_db:
+                self.db_path = Path(env_db)
+                self.db_path_explicit = True
+            else:
+                # Mono-projet : .iacorrect/<nom-du-projet>.db (convention
+                # v3 2026-12-21 — toml dans le projet ou absent). Repli
+                # hérité index.db si le dépôt n'a pas encore de base nommée.
+                self.db_path = _resolve_default_db(
+                    self.project_root / ".iacorrect",
+                    self.project_root.name or "index",
+                )
         self.db_path = Path(self.db_path).expanduser().resolve()
 
         if self.cache_dir is None:
             self.cache_dir = _default_cache_dir()
         self.cache_dir = Path(self.cache_dir).expanduser().resolve()
+
+        # Jetons Bearer : résolution des indirectes ``env:NOM`` (les valeurs
+        # brutes passent inchangées), puis le rôle résumés hérite du jeton
+        # principal si les deux pointent sur le même serveur (miroir de la
+        # résolution de ``summary_llm_base_url``).
+        self.llm_api_key = resolve_secret(self.llm_api_key)
+        self.summary_llm_api_key = resolve_secret(self.summary_llm_api_key)
+        if (
+            self.summary_llm_api_key is None
+            and self.summary_llm_base_url.rstrip("/") == self.llm_base_url.rstrip("/")
+        ):
+            self.summary_llm_api_key = self.llm_api_key
 
     @classmethod
     def from_toml(cls, toml_path: Path | None = None, repo_hint: Path | None = None) -> Settings:
@@ -330,6 +460,8 @@ class Settings:
                 summary_llm_base_url=ws.summary_llm_base_url,
                 summary_llm_model=ws.summary_llm_model,
                 summary_workers=ws.summary_workers,
+                llm_api_key=ws.llm_api_key,
+                summary_llm_api_key=ws.summary_llm_api_key,
                 embedding_model=ws.embedding_model,
                 embedding_url=ws.embedding_url,
                 max_ram_mb=ws.max_ram_mb,
@@ -354,6 +486,7 @@ class Settings:
                 search_include_tests=ws.search_include_tests,
                 search_include_docs=ws.search_include_docs,
                 search_no_reindex=ws.search_no_reindex,
+                search_ltr_model=ws.search_ltr_model,
                 analyze_top=ws.analyze_top,
                 analyze_max_tool_turns=ws.analyze_max_tool_turns,
                 query_max_rows=ws.query_max_rows,
@@ -403,7 +536,10 @@ class WorkspaceConfig:
     """Multi-project workspace configuration loaded from iacorrect.toml."""
 
     root_dir: Path
-    data_dir: Path
+    #: ``None`` (défaut, convention v3 2026-12-21) : l'index de chaque
+    #: projet vit dans son propre répertoire (``<proj.path>/.iacorrect/``).
+    #: Un ``data_dir`` explicite (workspace centralisé) prime alors.
+    data_dir: Path | None
     cache_dir: Path
     llm_base_url: str
     llm_model: str
@@ -436,6 +572,8 @@ class WorkspaceConfig:
     search_include_tests: bool = False
     search_include_docs: bool = False
     search_no_reindex: bool = True
+    #: H4 : chemin du modèle LTR (`[search].ltr_model` / ``--ltr``) ; vide = off.
+    search_ltr_model: str = ""
     analyze_top: int = 12
     analyze_max_tool_turns: int = 3
     query_max_rows: int = 100
@@ -447,6 +585,11 @@ class WorkspaceConfig:
     #: model, embedding, embedding_url, summary_url, summary_model).
     #: Appliqués par ``cli.support._apply_profile`` sous les drapeaux CLI.
     profiles: dict[str, dict[str, str]] = field(default_factory=dict)
+    #: Jetons Bearer (valeur brute ou indirecte ``env:NOM``) — répercutés dans
+    #: Settings par ``settings_for_project`` / ``Settings.from_toml`` ; la
+    #: résolution ``env:`` a lieu dans ``Settings.__post_init__``.
+    llm_api_key: str | None = None
+    summary_llm_api_key: str | None = None
 
     @classmethod
     def from_toml(cls, toml_path: Path) -> WorkspaceConfig:
@@ -473,12 +616,18 @@ class WorkspaceConfig:
         mem_sec = data.get("memory") or {}
         index_sec = data.get("index") or {}
 
-        raw_data_dir = storage_sec.get("data_dir") or "./data"
-        data_dir = Path(raw_data_dir).expanduser()
-        if not data_dir.is_absolute():
-            data_dir = (root_dir / data_dir).resolve()
+        raw_data_dir = storage_sec.get("data_dir")
+        if raw_data_dir:
+            data_dir = Path(str(raw_data_dir)).expanduser()
+            if not data_dir.is_absolute():
+                data_dir = (root_dir / data_dir).resolve()
+            else:
+                data_dir = data_dir.resolve()
         else:
-            data_dir = data_dir.resolve()
+            # Convention v3 (2026-12-21) : data_dir facultatif — chaque
+            # index vit par défaut dans <projet>/.iacorrect/<nom>.db
+            # (voir WorkspaceConfig.project_db_dir).
+            data_dir = None
 
         raw_cache = storage_sec.get("cache_dir") or os.getenv("IACORRECT_CACHE_DIR")
         if raw_cache:
@@ -501,6 +650,12 @@ class WorkspaceConfig:
             llm_sec.get("summary_model") or _env("SUMMARY_LLM_MODEL", "qwen2.5-coder:7b")
         )
         summary_workers = int(llm_sec.get("summary_workers") or _env("SUMMARY_WORKERS", "4"))
+        # Jetons Bearer optionnels (toml > env) — la résolution ``env:NOM``
+        # a lieu dans Settings.__post_init__, pas ici.
+        raw_llm_api_key = llm_sec.get("api_key") or _env_opt("LLM_API_KEY")
+        llm_api_key = str(raw_llm_api_key) if raw_llm_api_key else None
+        raw_summary_api_key = llm_sec.get("summary_api_key") or _env_opt("SUMMARY_LLM_API_KEY")
+        summary_llm_api_key = str(raw_summary_api_key) if raw_summary_api_key else None
         embedding_model = str(
             emb_sec.get("model") or _env("EMBEDDING_MODEL", "jinaai/jina-embeddings-v2-base-code")
         )
@@ -603,6 +758,7 @@ class WorkspaceConfig:
         search_include_tests = _toml_bool("[search]", search_sec, "include_tests", False)
         search_include_docs = _toml_bool("[search]", search_sec, "include_docs", False)
         search_no_reindex = _toml_bool("[search]", search_sec, "no_reindex", True)
+        search_ltr_model = str(search_sec.get("ltr_model") or "")
 
         analyze_sec = data.get("analyze") or {}
         analyze_top = _toml_int("[analyze]", analyze_sec, "top", 12, 1, 200)
@@ -625,24 +781,32 @@ class WorkspaceConfig:
             )
         projects: dict[str, ProjectConfig] = {}
         for name, pdata in (data.get("projects") or {}).items():
-            if "path" not in pdata:
-                # KeyError brut会变成 traceback utilisateur : ValueError claire,
-                # message d'aide cohérent avec `config validate` (E4).
-                raise ValueError(
-                    f"Project '{name}': missing required key 'path' "
-                    f'(example: [projects.{name}]\n  path = "./mon-repo")'
+            raw_path = pdata.get("path")
+            if raw_path is None:
+                # Convention v3 (2026-12-21) : « path » est facultatif — un
+                # projet sans « path » vit dans le répertoire du toml (cas du
+                # dépôt auto-configuré : [projects.mon-projet] vcs = "git").
+                proj_path = root_dir
+            else:
+                raw_p = Path(str(raw_path)).expanduser()
+                proj_path = (
+                    raw_p.resolve() if raw_p.is_absolute() else (root_dir / raw_p).resolve()
                 )
-            raw_path = Path(str(pdata["path"])).expanduser()
-            proj_path = (
-                raw_path.resolve() if raw_path.is_absolute() else (root_dir / raw_path).resolve()
-            )
 
             raw_db = pdata.get("db_path")
+            proj_db: Path | None
             if raw_db:
                 p_db = Path(str(raw_db)).expanduser()
                 proj_db = p_db.resolve() if p_db.is_absolute() else (root_dir / p_db).resolve()
             else:
-                proj_db = (data_dir / f"{name}.db").resolve()
+                # db_path non épinglé : None — la convention
+                # <data_dir>/<name>.db ou <projet>/.iacorrect/<name>.db
+                # (+ repli index.db hérité) est appliquée à la résolution
+                # (settings_for_project, workspace.MultiProjectSearcher)
+                # via _resolve_default_db. Cette distinction « épinglé vs
+                # défaut » est exigée par la migration index.db →
+                # <projet>.db (Settings.db_path_explicit).
+                proj_db = None
 
             raw_vcs = str(pdata.get("vcs") or "auto")
             if raw_vcs not in {"auto", *BACKENDS}:
@@ -678,6 +842,8 @@ class WorkspaceConfig:
             summary_llm_base_url=summary_llm_base_url,
             summary_llm_model=summary_llm_model,
             summary_workers=summary_workers,
+            llm_api_key=llm_api_key,
+            summary_llm_api_key=summary_llm_api_key,
             embedding_model=embedding_model,
             embedding_url=embedding_url,
             max_ram_mb=max_ram_mb,
@@ -702,6 +868,7 @@ class WorkspaceConfig:
             search_include_tests=search_include_tests,
             search_include_docs=search_include_docs,
             search_no_reindex=search_no_reindex,
+            search_ltr_model=search_ltr_model,
             analyze_top=analyze_top,
             analyze_max_tool_turns=analyze_max_tool_turns,
             query_max_rows=query_max_rows,
@@ -738,18 +905,32 @@ class WorkspaceConfig:
         dfs(project_name)
         return ordered
 
+    def project_db_dir(self, proj: ProjectConfig) -> Path:
+        """Répertoire de l'index par défaut d'un projet (convention v3).
+
+        ``data_dir`` explicite (workspace centralisé, ``[storage]`` du toml)
+        prime ; sinon l'index vit dans le répertoire du projet lui-même :
+        ``<proj.path>/.iacorrect/``.
+        """
+        return self.data_dir if self.data_dir is not None else proj.path / ".iacorrect"
+
     def settings_for_project(self, project_name: str, respect_db_env: bool = True) -> Settings:
         """Create a Settings instance configured for a specific project.
 
         Priority for the database path: IACORRECT_DB_PATH env var (when
-        respect_db_env) > [projects.*].db_path in toml > <data_dir>/<name>.db.
-        Multi-project callers (--all, --with-deps) pass respect_db_env=False
-        since a single env var cannot address several indexes.
+        respect_db_env) > [projects.*].db_path in toml >
+        <data_dir>/<name>.db ou <proj.path>/.iacorrect/<name>.db si
+        data_dir n'est pas défini. Multi-project callers (--all,
+        --with-deps) pass respect_db_env=False since a single env var
+        cannot address several indexes.
         """
         if project_name not in self.projects:
             raise ValueError(f"Unknown project: '{project_name}'")
         proj = self.projects[project_name]
-        db = proj.db_path or (self.data_dir / f"{proj.name}.db")
+        # Convention v3 (2026-12-21) : <data_dir>/<name>.db si data_dir
+        # explicite, sinon <projet>/.iacorrect/<name>.db (repli hérité
+        # index.db).
+        db = proj.db_path or _resolve_default_db(self.project_db_dir(proj), proj.name)
         env_db = os.getenv("IACORRECT_DB_PATH") if respect_db_env else None
         if env_db:
             db = Path(env_db).expanduser()
@@ -757,12 +938,15 @@ class WorkspaceConfig:
             project_root=self.root_dir,
             repo_dir=proj.path,
             db_path=db,
+            db_path_explicit=bool(proj.db_path or env_db),
             cache_dir=self.cache_dir,
             llm_base_url=self.llm_base_url,
             llm_model=self.llm_model,
             summary_llm_base_url=self.summary_llm_base_url,
             summary_llm_model=self.summary_llm_model,
             summary_workers=self.summary_workers,
+            llm_api_key=self.llm_api_key,
+            summary_llm_api_key=self.summary_llm_api_key,
             embedding_model=self.embedding_model,
             embedding_url=self.embedding_url,
             max_ram_mb=self.max_ram_mb,
@@ -788,6 +972,7 @@ class WorkspaceConfig:
             search_include_tests=self.search_include_tests,
             search_include_docs=self.search_include_docs,
             search_no_reindex=self.search_no_reindex,
+            search_ltr_model=self.search_ltr_model,
             analyze_top=self.analyze_top,
             analyze_max_tool_turns=self.analyze_max_tool_turns,
             query_max_rows=self.query_max_rows,

@@ -49,7 +49,10 @@ def _ix():
 logger = logging.getLogger(__name__)
 
 def _delete_file_data(
-    conn: sqlite3.Connection, file_path: str, purge_cochanges: bool = False
+    conn: sqlite3.Connection,
+    file_path: str,
+    purge_cochanges: bool = False,
+    purge_commit_refs: bool = True,
 ) -> None:
     sym_ids = [
         r["id"] for r in conn.execute("SELECT id FROM symbols WHERE file_path = ?", (file_path,))
@@ -86,7 +89,12 @@ def _delete_file_data(
 
     # Commit history rows are kept (immutable), but file references to the
     # deleted path must go so the intent channel never surfaces dead files.
-    conn.execute("DELETE FROM commit_files WHERE file_path = ?", (file_path,))
+    # ``purge_commit_refs=False`` (ré-extraction d'un fichier toujours présent
+    # : le remplace-ahead du lot d'écriture) préserve les refs — sinon chaque
+    # ré-extraction détruit silencieusement le mapping commit→fichiers du
+    # canal intent, qui n'est jamais reconstruit (sync additif par hash).
+    if purge_commit_refs:
+        conn.execute("DELETE FROM commit_files WHERE file_path = ?", (file_path,))
 
 
 def _apply_co_changes(
@@ -842,7 +850,10 @@ def _index_candidate_batches(
         t0 = time.perf_counter()
         with conn:
             for ext_idx, ext in enumerate(extractions):
-                _delete_file_data(conn, ext.path, purge_cochanges=False)
+                # Le fichier est ré-écrit, pas supprimé : ses refs commit→fichier
+                # du canal intent doivent survivre (sync additif par hash, donc
+                # jamais reconstruites une fois purgées).
+                _delete_file_data(conn, ext.path, purge_cochanges=False, purge_commit_refs=False)
                 conn.execute(
                     """
                     INSERT INTO files(

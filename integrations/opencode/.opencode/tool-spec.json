@@ -41,9 +41,9 @@
           "type": "string",
           "flag": "--mode",
           "enum": ["fts", "vector", "hybrid_rrf", "hybrid_graph", "intent"],
-          "description": "Search mode: fts | vector | hybrid_rrf | hybrid_graph | intent (default hybrid_graph)"
+          "description": "Search mode: fts | vector | hybrid_rrf | hybrid_graph | intent (omitted: iacorrect.toml [search].mode, default hybrid_graph)"
         },
-        "top": { "type": "integer", "minimum": 1, "maximum": 50, "flag": "--top", "description": "Number of results (plugin default 10)" },
+        "top": { "type": "integer", "minimum": 1, "maximum": 50, "flag": "--top", "description": "Number of results (omitted: iacorrect.toml [search].top, default 10)" },
         "with_deps": { "type": "boolean", "flag": "--with-deps", "description": "Include depends_on projects (ignored unless project is set)" },
         "include_tests": { "type": "boolean", "flag": "--include-tests", "description": "Include test files" },
         "min_sim": {
@@ -70,7 +70,7 @@
       "params": {
         "issue": { "type": "string", "minLength": 1, "required": true, "positional": true, "description": "Bug ticket or architecture question" },
         "project": { "type": "string", "flag": "--project", "description": "Project name from iacorrect.toml" },
-        "top": { "type": "integer", "minimum": 1, "maximum": 30, "flag": "--top", "description": "Number of context files (plugin default 12)" },
+        "top": { "type": "integer", "minimum": 1, "maximum": 30, "flag": "--top", "description": "Number of context files (omitted: iacorrect.toml [analyze].top, default 12)" },
         "with_deps": { "type": "boolean", "flag": "--with-deps", "description": "Include depends_on projects (ignored unless project is set)" },
         "repo": { "type": "string", "flag": "--repo", "description": "Repository path override (--repo; relative paths resolve against the project root)" },
         "db": { "type": "string", "flag": "--db", "description": "SQLite index path override (--db; relative paths resolve against the project root)" }
@@ -86,7 +86,7 @@
         "with_deps": { "type": "boolean", "flag": "--with-deps", "description": "Include transitive depends_on projects" },
         "full": { "type": "boolean", "flag": "--full", "description": "Rebuild the index from scratch" },
         "summarize": { "type": "boolean", "flag": "--summarize", "description": "Generate business summaries via LLM" },
-        "max_summaries": { "type": "integer", "minimum": 1, "maximum": 500, "flag": "--max-summaries", "description": "Max classes to summarize (plugin default 20)" },
+        "max_summaries": { "type": "integer", "minimum": 1, "maximum": 500, "flag": "--max-summaries", "description": "Max classes to summarize (omitted: iacorrect.toml [index].max_summaries, default 60)" },
         "generate_commit_messages": {
           "type": "boolean",
           "flag": "--generate-commit-messages",
@@ -97,7 +97,7 @@
           "minimum": 0,
           "maximum": 100000,
           "flag": "--max-commit-messages",
-          "description": "Cap on drafted empty-message commits (0 = all; plugin default 100)"
+          "description": "Cap on drafted empty-message commits (0 = all; omitted: iacorrect.toml [index].max_commit_messages, default 100)"
         },
         "repo": { "type": "string", "flag": "--repo", "description": "Repository path override (--repo; relative paths resolve against the project root)" },
         "db": { "type": "string", "flag": "--db", "description": "SQLite index path override (--db; relative paths resolve against the project root)" }

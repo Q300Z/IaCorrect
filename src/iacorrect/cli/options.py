@@ -111,7 +111,10 @@ def make_common_options(*, full_help: bool) -> argparse.ArgumentParser:
         "--repo", type=Path, default=None, help="Override repository path (ex. : ~/mon-projet)"
     )
     grp_common.add_argument(
-        "--db", type=Path, default=None, help="Override SQLite DB path (ex. : .iacorrect/index.db)"
+        "--db",
+        type=Path,
+        default=None,
+        help="Override SQLite DB path (défaut : .iacorrect/<nom-du-projet>.db)",
     )
     grp_adv = common.add_argument_group("Advanced options (LLM, embeddings, memory)")
     grp_adv.add_argument(

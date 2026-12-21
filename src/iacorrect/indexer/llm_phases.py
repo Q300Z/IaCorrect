@@ -165,7 +165,11 @@ def _generate_missing_commit_messages(
     """
     own_llm: LLMClient | None = None
     if llm is None:
-        own_llm = _ix().LLMClient(settings.summary_llm_base_url, settings.summary_llm_model)
+        own_llm = _ix().LLMClient(
+            settings.summary_llm_base_url,
+            settings.summary_llm_model,
+            api_key=settings.summary_llm_api_key,
+        )
         active_llm: LLMClientProtocol = own_llm
     else:
         active_llm = llm
@@ -567,7 +571,11 @@ def _generate_class_summaries(
     own_llm: LLMClient | None = None
     active_llm: LLMClientProtocol
     if llm is None:
-        own_llm = _ix().LLMClient(settings.summary_llm_base_url, settings.summary_llm_model)
+        own_llm = _ix().LLMClient(
+            settings.summary_llm_base_url,
+            settings.summary_llm_model,
+            api_key=settings.summary_llm_api_key,
+        )
         active_llm = own_llm
     else:
         active_llm = llm

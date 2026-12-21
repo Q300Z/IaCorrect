@@ -103,7 +103,7 @@ indexed repo, then were manually cleaned and had to be regenerated). Expected
 behavior since the P0-1 / P1-6 / P2-9 hardening:
 
 - **Per-repo indexes**: `iacorrect_bootstrap` (no `deps`) creates the index at
-  `<repo_path>/.iacorrect/index.db` — next to the indexed repo, never at the
+  `<repo_path>/.iacorrect/<repo-name>.db` — next to the indexed repo, never at the
   workspace root when `repo_path` points elsewhere. `.gitignore` is patched
   line-by-line (exact `.iacorrect` / `.iacorrect/` entry) and the change is logged.
 - **`deps` workspaces**: the generated `iacorrect.toml` is written next to the

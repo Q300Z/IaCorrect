@@ -7,9 +7,21 @@ import os
 import struct
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import httpx
-from fastembed import TextEmbedding
+
+if TYPE_CHECKING:
+    from fastembed import TextEmbedding
+
+#: Bornes du cache de requêtes par instance (embed_query) : les canaux
+#: d'un même ``search_files``/``search_symbols`` ré-embedent la même query
+#: 2-3 fois (symboles, résumés, commits) — le cache réduit cela à un seul
+#: appel HTTP. Les vecteurs sont courts (768 floats) ; on vide simplement
+#: le cache en cas de dépassement (les queries d'une session sont peu nom-
+#: breuses). Les valeurs retournées sont des COPIES : l'appelant peut les
+#: muter sans corrompre le cache.
+_QUERY_CACHE_MAX = 256
 
 logger = logging.getLogger(__name__)
 
@@ -34,9 +46,15 @@ class Embedder:
         self._is_e5 = "e5" in model_name.lower()
         self._model: TextEmbedding | None = None
         self._dim: int | None = None
+        self._query_cache: dict[str, list[float]] = {}
 
     def _get_model(self) -> TextEmbedding:
         if self._model is None:
+            # Import différé : fastembed (~230 ms d'imports) n'est chargé que
+            # quand le repli CPU est réellement utilisé (jamais en mode sidecar
+            # distant — goulot de démarrage de la CLI, mesuré 2026-12-21).
+            from fastembed import TextEmbedding
+
             self._model = TextEmbedding(
                 model_name=self.model_name,
                 cache_dir=str(self.cache_dir),
@@ -47,6 +65,8 @@ class Embedder:
     @property
     def dim(self) -> int:
         if self._dim is None:
+            from fastembed import TextEmbedding
+
             for info in TextEmbedding.list_supported_models():
                 if info["model"].lower() == self.model_name.lower():
                     self._dim = int(info["dim"])
@@ -87,11 +107,17 @@ class Embedder:
         return out
 
     def embed_query(self, text: str) -> list[float]:
-        """Embed a single search query."""
+        """Embed a single search query (memoized per instance)."""
+        cached = self._query_cache.get(text)
+        if cached is not None:
+            return list(cached)
         prepared = f"query: {text}" if self._is_e5 else text
         model = self._get_model()
-        vec = next(iter(model.embed([prepared])))
-        return vec.tolist()
+        vec = next(iter(model.embed([prepared]))).tolist()
+        if len(self._query_cache) >= _QUERY_CACHE_MAX:
+            self._query_cache.clear()
+        self._query_cache[text] = vec
+        return list(vec)
 
 
 class RemoteEmbedderError(RuntimeError):
@@ -128,6 +154,7 @@ class RemoteEmbedder:
         self.model = model
         self._client = httpx.Client(timeout=timeout)
         self._max_retries = max_retries
+        self._query_cache: dict[str, list[float]] = {}
         # The heartbeat logger below is the single progress signal for remote
         # embedding: per-request httpx INFO lines would otherwise flood stderr
         # during long indexing runs.
@@ -202,8 +229,20 @@ class RemoteEmbedder:
         return out
 
     def embed_query(self, text: str) -> list[float]:
-        """Embed a single search query over HTTP."""
-        return self._post([text])[0]
+        """Embed a single search query over HTTP (memoized per instance).
+
+        Memoization : les canaux d'un même recherche (symboles, résumés,
+        commits) ré-embedent la même query — le cache ramène cela à un seul
+        POST. Valeurs retournées copiées (l'appelant peut les muter).
+        """
+        cached = self._query_cache.get(text)
+        if cached is not None:
+            return list(cached)
+        vec = self._post([text])[0]
+        if len(self._query_cache) >= _QUERY_CACHE_MAX:
+            self._query_cache.clear()
+        self._query_cache[text] = vec
+        return list(vec)
 
 
 # --- P1-4 : détection automatique du serveur d'embeddings GPU ---
@@ -216,15 +255,20 @@ _gpu_url_cache: str | None = None
 _gpu_url_probed = False
 
 
-def probe_embedding_server(base_url: str, timeout: float = 2.0) -> bool:
+def probe_embedding_server(
+    base_url: str, timeout: float = 2.0, api_key: str | None = None
+) -> bool:
     """True si un serveur OpenAI-compatible répond sur ``{base_url}/models``.
 
     Sonde légère (GET, timeout court) utilisée pour décider si les embeddings
     GPU sont disponibles sans tenter un premier appel d'embeddings complet.
+    ``api_key`` (optionnel) ajoute l'en-tête Bearer — endpoints LLM protégés
+    par jeton (doctor).
     """
     url = base_url.rstrip("/") + "/models"
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else None
     try:
-        resp = httpx.get(url, timeout=timeout)
+        resp = httpx.get(url, timeout=timeout, headers=headers)
     except httpx.HTTPError:
         return False
     return resp.status_code == 200

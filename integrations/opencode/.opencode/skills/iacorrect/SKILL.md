@@ -81,7 +81,8 @@ Key traps:
 - `iacorrect_bootstrap` (with `deps`) **refuses to overwrite** an existing
   `iacorrect.toml`; edit it manually or rename it first.
 - `iacorrect_bootstrap` keeps every artifact next to the indexed repo: the index
-  goes to `<repo_path>/.iacorrect/index.db`, and the `deps` toml to
+  goes to `<repo_path>/.iacorrect/<repo-name>.db` (2026-12-21 naming convention),
+  and the `deps` toml to
   `<repo_path>/iacorrect.toml` (all paths inside it absolute) — never polluting a
   workspace root when `repo_path` points elsewhere (GoodFood incident, fixed).
 - When no index can exist for the resolved root, `search`/`analyze`/`query`/`stats`

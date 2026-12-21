@@ -14,6 +14,7 @@ from pathlib import Path
 from iacorrect.config import Settings
 from iacorrect.db import connect
 from iacorrect.embeddings import make_embedder
+from iacorrect.ltr import LtrModel
 from iacorrect.retriever import HybridRetriever
 
 _IGNORE_MSG_RE = re.compile(
@@ -365,13 +366,20 @@ def baseline_violations(result: dict, baseline: dict) -> list[str]:
 
 
 def run_benchmark(
-    settings: Settings, limit: int = 40, queries_file: Path | None = None
+    settings: Settings,
+    limit: int = 40,
+    queries_file: Path | None = None,
+    ltr_model: LtrModel | None = None,
 ) -> dict:
     """Evaluate fts, vector, hybrid_rrf, hybrid_graph, intent (all leak-free), and sym_hybrid.
 
     H0 : quand ``queries_file`` est fourni, le jeu curé de requêtes naturelles
     est évalué dans les mêmes modes et rapporté sous la clé ``nl_queries``
     (absente sinon — zéro rupture sur la sortie existante).
+
+    H4 : quand ``ltr_model`` est fourni, un mode supplémentaire
+    ``hybrid_graph_ltr`` (hybrid_graph + re-classement LTR post-fusion) est
+    évalué en parallèle, dans ``modes`` et ``nl_queries``.
     """
     assert settings.db_path is not None
     assert settings.cache_dir is not None
@@ -383,9 +391,11 @@ def run_benchmark(
 
     conn = connect(settings.db_path)
     embedder = make_embedder(settings.embedding_model, settings.cache_dir, settings.embedding_url)
-    retriever = HybridRetriever(conn, embedder)
+    retriever = HybridRetriever(conn, embedder, ltr_model=ltr_model)
 
-    modes = ("fts", "vector", "hybrid_rrf", "hybrid_graph", "intent", "sym_hybrid")
+    modes: tuple[str, ...] = ("fts", "vector", "hybrid_rrf", "hybrid_graph", "intent", "sym_hybrid")
+    if ltr_model is not None:
+        modes = (*modes, "hybrid_graph_ltr")
     summary: dict[str, dict] = {}
 
     for mode in modes:

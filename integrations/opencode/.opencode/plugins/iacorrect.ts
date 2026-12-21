@@ -73,7 +73,7 @@ function acceptedKeys(spec: ToolSpec): string[] {
 
 const IACORRECT_RULES = [
   "# IaCorrect Workspace Rules",
-  "- Auto-Bootstrap: On your first codebase exploration, call `iacorrect_stats`. If no index exists yet (`iacorrect.toml`, `.iacorrect/index.db`, or `data/*.db`), call `iacorrect_bootstrap` immediately (pass `deps` for linked/cross-disk projects) without asking the user to run setup manually.",
+  "- Auto-Bootstrap: On your first codebase exploration, call `iacorrect_stats`. If no index exists yet (`iacorrect.toml`, `.iacorrect/*.db`, or `data/*.db`), call `iacorrect_bootstrap` immediately (pass `deps` for linked/cross-disk projects) without asking the user to run setup manually.",
   "- Search First: Whenever an IaCorrect index is present, prefer `iacorrect_search` (`hybrid_graph`) or `iacorrect_analyze` before broad recursive grep or directory scans.",
   "- Relevance Check: Search returns ranked candidates, not verified answers. Hits with FTS evidence or high `vector_similarity` are trustworthy; if results look weak (low similarity, warning about low relevance), rephrase the query or raise `min_sim` before citing files. Always confirm the exact lines you cite (sed/read) before stating them as fact.",
   "- Maintenance: After substantial file edits or commits, run `iacorrect_index` to keep the SQLite/FTS5/vector index up to date.",
@@ -244,7 +244,9 @@ export default Plugin.define({
             // configuration résout alors de façon identique où qu'elle vive (le
             // CLI résout sinon les chemins de projets relativement au dossier
             // du toml).
-            const lines = ["[storage]", 'data_dir = "./.iacorrect"', ""];
+            // Convention v3 (2026-12-21) : data_dir facultatif — l'index de
+            // chaque projet vit dans <projet>/.iacorrect/<nom>.db par défaut.
+            const lines = [""];
             for (const dep of deps) {
               lines.push(
                 `[projects.${dep.name}]`,
@@ -294,7 +296,7 @@ export default Plugin.define({
             "--repo",
             targetRepo,
             "--db",
-            path.join(targetRepo, ".iacorrect", "index.db"),
+            path.join(targetRepo, ".iacorrect", `${path.basename(targetRepo)}.db`),
           ]);
           return { content: gitignoreNote ? `${gitignoreNote}\n${output}` : output };
         },
@@ -314,14 +316,13 @@ export default Plugin.define({
             const missing = missingIndexHint(root);
             if (missing) return { content: missing };
           }
-          const cmd = [
-            "search",
-            args.query as string,
-            "--mode",
-            (args.mode as string | undefined) ?? "hybrid_graph",
-            "--top",
-            String(args.top ?? 10),
-          ];
+          const cmd = ["search", args.query as string];
+          // Toml-first : --mode/--top ne sont émis que sur demande explicite
+          // de l'agent ; sinon iacorrect.toml ([search].mode / [search].top)
+          // gouverne (les défauts CLI du produit sont identiques aux anciens
+          // défauts du plugin : aucun changement de comportement sans toml).
+          if (args.mode) cmd.push("--mode", String(args.mode));
+          if (args.top !== undefined) cmd.push("--top", String(args.top));
           const scope = args.repo || args.db ? [] : defaultScopeArgs(root, args.project as string | undefined);
           cmd.push(...scope);
           if (args.project && args.with_deps !== false) cmd.push("--with-deps");
@@ -348,7 +349,11 @@ export default Plugin.define({
             const missing = missingIndexHint(root);
             if (missing) return { content: missing };
           }
-          const cmd = ["analyze", args.issue as string, "--top", String(args.top ?? 12)];
+          // Toml-first : --top ne sont émis que sur demande explicite de
+          // l'agent ; sinon iacorrect.toml ([analyze].top) gouverne (défaut
+          // CLI identique à l'ancien défaut du plugin : inchangé sans toml).
+          const cmd = ["analyze", args.issue as string];
+          if (args.top !== undefined) cmd.push("--top", String(args.top));
           const scope = args.repo || args.db ? [] : defaultScopeArgs(root, args.project as string | undefined);
           cmd.push(...scope);
           if (args.project && args.with_deps !== false) cmd.push("--with-deps");
@@ -372,14 +377,19 @@ export default Plugin.define({
           if (args.with_deps) cmd.push("--with-deps");
           if (args.full) cmd.push("--full");
           if (args.summarize) {
-            cmd.push("--summarize", "--max-summaries", String(args.max_summaries ?? 20), "-y");
+            cmd.push("--summarize", "-y");
+            // Toml-first : --max-summaries sur demande explicite seulement ;
+            // sinon toml ([index].max_summaries) puis défaut CLI (60 —
+            // l'ancien défaut plugin 20 est aligné sur le produit).
+            if (args.max_summaries !== undefined) {
+              cmd.push("--max-summaries", String(args.max_summaries));
+            }
           }
           if (args.generate_commit_messages) {
-            cmd.push(
-              "--generate-commit-messages",
-              "--max-commit-messages",
-              String(args.max_commit_messages ?? 100),
-            );
+            cmd.push("--generate-commit-messages");
+            if (args.max_commit_messages !== undefined) {
+              cmd.push("--max-commit-messages", String(args.max_commit_messages));
+            }
           }
           pushOverrides(cmd, root, args);
           return { content: await runIaCorrect(root, cmd) };

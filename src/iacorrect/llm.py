@@ -113,11 +113,15 @@ class LLMClient:
         model: str,
         timeout: float = 180.0,
         max_retries: int = 3,
+        api_key: str | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.max_retries = max(0, max_retries)
-        self._client = httpx.Client(base_url=self.base_url, timeout=timeout)
+        # Jeton Bearer optionnel (endpoints protégés type Strata/OpenRouter) :
+        # posé via les en-têtes par défaut du client, jamais journalisé.
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else None
+        self._client = httpx.Client(base_url=self.base_url, timeout=timeout, headers=headers)
 
     def close(self) -> None:
         self._client.close()

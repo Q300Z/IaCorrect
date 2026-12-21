@@ -10,9 +10,11 @@ Use this skill to locate relevant files, classes, and symbols in a workspace ind
 ## Steps
 
 1. Resolve the CLI binary: prefer `.venv/bin/iacorrect` if present, otherwise `iacorrect`.
-2. Run hybrid search with a concise natural-language or symbol query:
+2. Run search with a concise natural-language or symbol query (retrieval
+   mode and result counts come from `iacorrect.toml` — `[search].mode` /
+   `[search].top`):
    ```bash
-   .venv/bin/iacorrect search "<query>" --top 10
+   .venv/bin/iacorrect search "<query>"
    ```
 3. Useful options:
    - `--mode {fts,vector,hybrid_rrf,hybrid_graph,intent}` to select a specific retrieval mode (`intent` = files touched by commits with a similar message).

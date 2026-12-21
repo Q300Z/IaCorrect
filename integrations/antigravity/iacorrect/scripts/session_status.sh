@@ -20,9 +20,15 @@ HAS_INDEX=0
 DB_ARG=""
 if [ -f "$CWD/iacorrect.toml" ]; then
   HAS_INDEX=1
-elif [ -f "$CWD/.iacorrect/index.db" ]; then
+elif compgen -G "$CWD/.iacorrect/*.db" >/dev/null 2>&1; then
+  # Convention : .iacorrect/<nom-du-dépôt>.db ; repli : ancien index.db.
   HAS_INDEX=1
-  DB_ARG="$CWD/.iacorrect/index.db"
+  NAMED_DB="$CWD/.iacorrect/$(basename "$CWD").db"
+  if [ -f "$NAMED_DB" ]; then
+    DB_ARG="$NAMED_DB"
+  else
+    DB_ARG="$(compgen -G "$CWD/.iacorrect/*.db" | head -1)"
+  fi
 elif compgen -G "$CWD/data/*.db" >/dev/null 2>&1; then
   HAS_INDEX=1
 fi

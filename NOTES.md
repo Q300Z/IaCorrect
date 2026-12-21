@@ -3,6 +3,429 @@
 > Condensé le 2026-12-19. Historique détaillé : `git log` ; chiffres
 > benchmark : `README.md`.
 
+## Session 2026-12-21 (quater) — réparation symboles + bug commit_files + benchmark v5 canonique
+
+**① Réparation espace symboles rtl8821ce (FAIT)** : `vec_symbols` était en
+espace nomic (résidu de la fenêtre sidecar). Méthode validée : supprimer la
+clé meta `embed_context_version` → `reembed_all=True` (chemin H1) → 4306
+symboles re-embedés jina, **résumés préservés** (137 maintenus, 0 régénéré
+LLM). `--force-reembed` NE SERT PAS ici : il ne contourne que le garde
+mismatch modèle, et la meta ne stocke que `remote:<url>`+dim (jamais le nom
+GGUF) → aucun mismatch détecté. **Lacune code (à décider, reportée)** :
+étendre `reembed_all` aux commits ou fingerprinter le GGUF en meta.
+
+**② Décision canal `vec_summary` (vector/hybrid)** : A/B complet 40 cas —
+résumés neutres à utiles (vector r@10 0.168 sans vs 0.168 avec ; mrr 0.231
+avec vs 0.106 sans ; hybrid_rrf mrr 0.378 avec vs 0.330 sans) → **KEEP**,
+aucune modification.
+
+**③ BUG commit_files (root cause + fix + réparation, FAIT)** : après le
+reembed_all des symboles, `commit_files` était passé de 1423 à 54 refs
+(toutes mortes, fichiers jamais indexés) → benchmark intent = 0.000.
+- **Cause** : le batch write de ré-extraction (`_index_candidate_batches`,
+  `pipeline.py`) appelle `_delete_file_data` pour CHAQUE fichier ré-écrit ;
+  celle-ci purgeait `commit_files` inconditionnellement. Le sync commits
+  (`_sync_commit_messages`) étant additif par hash, les refs purgées
+  n'étaient jamais reconstruites. Bug présent depuis l'origine
+  (`git blame` : antérieur au refactor a3fad0d).
+- **Fix code** : nouveau paramètre `_delete_file_data(...,
+  purge_commit_refs=True)` ; le batch write passe `purge_commit_refs=False`
+  (le fichier est ré-écrit, pas supprimé). Les purges réelles (fichier
+  supprimé/stale) conservent le comportement de purge.
+- **Réparation données** : rebuild depuis git (`git log --no-merges
+  --name-only`) → 1425 refs, 156/156 commits couverts.
+- **Test régression** : `test_e2e_pipeline.py::
+  test_reextraction_preserves_commit_file_refs` (ré-extraction préserve les
+  refs ; suppression réelle ne purge que le fichier supprimé — la ref du
+  commit de suppression subsiste légitimement, git la liste dans
+  --name-only).
+- **Note** : un `git checkout` accidentel sur `pipeline.py` +
+  `test_e2e_pipeline.py` avait perdu 2 changements non commités
+  (`_ScriptedLLM(api_key=...)` + assertion nommage v3 `<projet>.db`) —
+  restaurés, suite 726/726 verte.
+
+**④ Benchmark v5 CANONIQUE rtl8821ce** (`/tmp/opencode/rtl_bench_v5.json`,
+40 cas, espace 100 % jina, commit_files réparés) :
+
+| mode | r@10 | mrr | avg_ms |
+|---|---|---|---|
+| fts | 0.446 | 0.341 | 4.8 |
+| vector | 0.346 | 0.327 | 47.3 |
+| sym_hybrid | 0.482 | 0.367 | 56.1 |
+| hybrid_rrf | 0.438 | 0.369 | 53.8 |
+| hybrid_graph | 0.555 | 0.420 | 77.2 |
+| intent | 0.683 | 0.536 | 22.4 |
+
+v3 (intent 0.683, symboles nomic) et v4 (intent cassé) invalidés → c'est v5
+la set pour la table README (tâche ④).
+
+**Gates après fix** : ruff ✓, mypy 0/58 ✓, unittest 726/726 ✓,
+check_benchmark.sh 4/4 ✓.
+
+**② Intégrations toml-first (FAIT)** : plugin opencode (defs codés en dur
+retirés — `--mode/--top/--max-summaries/--max-commit-messages` émis
+seulement si fournis) ; docs Antigravity (`rules/AGENTS.md`,
+`skills/iacorrect-{search,analyze}/SKILL.md` : exemples sans défauts codés,
+renvoi vers `[search].mode`/`[search].top`/`[analyze].top`) ; resync
+`tool-spec.json` + `references/parameters.md` (descriptions « omitted:
+toml »). Clés toml confirmées : `[search].mode` (déf. hybrid_graph),
+`[search].top` (10), `[analyze].top` (12), `[index].max_summaries` (60),
+`[index].max_commit_messages` (100). Gates : `check_integrations.sh` 7/7,
+`setup_integrations.sh --opencode-only` OK, `test_tool_spec` 10/10.
+
+**④ README (FAIT)** : section « Benchmark second dépôt : rtl8821ce »
+(insérée avant le `---` final, après la section agent scribejava) avec la
+table v5 complète (8 colonnes × 6 modes, chiffres vérifiés contre
+`rtl_bench_v5.json`) + sous-section « Rerank LTR (H4) — NO-GO » alignée
+mot à mot sur ROADMAP L699-746 (gates G1 ❌ / G2 ⚠️ / G3 ✅ / G4 ✅, 43 µs,
+77 positifs, décision off par défaut). Pas de TOC dans le README.
+
+**Reste** : ③ goulots benchmark ; ⑤ dead code.
+
+### Tâche ③ — goulots benchmark/CLI (FAIT 2026-12-21, périmètre : latence `search`)
+
+**Diagnostic** (mesures rtl8821ce, best-of-3/4) : le goulot n'était pas la
+recherche elle-même (5-77 ms au benchmark) mais le **démarrage CLI ~450 ms**
+(`--help` seul = 450 ms ; python startup 12 ms → ~440 ms d'imports).
+Culpables : `fastembed` **232 ms** (importé au top de `embeddings.py` alors
+qu'inutilisé en mode sidecar), façade `cli/__init__.py` qui importait toute
+la pile (analyzer/benchmark/indexer/retriever…) même pour `--help`,
+`sqlite_vec` 60 ms + `httpx` 43 ms + `numpy` 59 ms (inhérents à search),
+`config` 38 ms. Second goulot : chaque requête re-embedait la même query
+**2-3×** (un POST par canal vectoriel, aucun cache).
+
+**Fix appliqués** :
+1. `embeddings.py` : import fastembed **différé** dans `Embedder._get_model`/
+   `dim` (+ garde `TYPE_CHECKING` pour mypy) ; **cache `embed_query` par
+   instance** (`Embedder` + `RemoteEmbedder`, dict borné `_QUERY_CACHE_MAX=
+   256`, valeurs retournées en **copie** — l'appelant peut muter).
+2. `cli/__init__.py` : façade **paresseuse PEP 562** (`_LAZY` name→(module,
+   attribut), mémoïsation dans les globals au 1er accès, `__dir__`, `__all__`
+   inchangé). Contrat monkeypatch préservé : `commands.py` lit `pkg.X` à
+   l'appel, `mock.patch("iacorrect.cli.make_embedder", …)` marche (vérifié :
+   726 tests verts dont test_db_naming/freshness_gate/index_lock/relevance).
+3. `cli/app.py` : imports lourds (httpx, db, index_lock, indexer,
+   memory_guard, support) **différés après `parse_args`** ; `--help`/erreurs
+   d'arguments sortent avant de les payer. `_install_signal_handlers`/
+   `_force_utf8_stdio` déplacés avant parsing (force_utf8 via `_stdio`).
+4. `cli/_stdio.py` (**nouveau**, léger) : `_force_utf8_stdio` moved here ;
+   `support.py` le réexporte (`# noqa: F401`) — surface publique inchangée.
+
+**Résultats mesurés (best-of, même machine)** :
+
+| commande | avant | après | Δ |
+|---|---:|---:|---:|
+| `--help` | ~450 ms | **59 ms** | −87 % |
+| `search fts` | ~486 ms | **229 ms** | −53 % |
+| `search intent` | ~484 ms | **248 ms** | −49 % |
+| `search vector` | ~517 ms | **256 ms** | −50 % |
+| `search hybrid_rrf` | ~525 ms | **261 ms** | −50 % |
+| `search hybrid_graph` | ~562 ms | **270 ms** | −52 % |
+
+Plancher restant pour `search` : config 38 + sqlite_vec 60 + numpy 59 +
+httpx 43 ≈ 160-190 ms d'imports inévitables + 30-70 ms de travail. Note :
+`sym_hybrid` n'est pas un mode CLI (benchmark interne `search_symbols`).
+Cache vérifié : 1 POST pour 2× même requête, mutation de la valeur retournée
+sans corruption, requêtes distinctes toujours embedées.
+
+**Gates** : ruff ✓, mypy 0/59 ✓ (nouveau fichier `_stdio.py`), unittest
+726/726 ✓, check_benchmark.sh 4/4 ✓, check_integrations.sh 7/7 ✓.
+
+**Complément (demande utilisateur 2026-12-21)** : `search` ne lance/sonde
+plus le sidecar GPU — `_maybe_start_gpu_sidecar(s)` retiré de
+`_handle_search` (commands.py). Justification : la fraîcheur d'index
+(`search_no_reindex=True` par défaut) rend le lancement auto inutile, et
+`search` ne doit jamais démarrer de serveur. **Conservé** : la détection
+mémoïsée par processus de `make_embedder` (`detect_gpu_embedding_url`, un
+GET `/models` sans effet de bord) — nécessaire pour résoudre la même
+identité d'embeddings que l'index (garde P0-2 `_assert_index_embedding_matches`) ;
+sans URL configurée et sidecar éteint → repli CPU. Aucun test n'attachait
+le lancement du sidecar au chemin search (vérifié).
+
+### Tâche ⑤ — nettoyage dead code (FAIT 2026-12-21)
+
+Méthode : scan AST des symboles de niveau module de `src/iacorrect/**`
+(231 symboles à 0 référence externe brute), puis vérification des usages
+internes + surfaces dynamiques (`__all__`, `_LAZY`, getattr/importlib,
+mock.patch) par sous-agent explore, catégorie par catégorie.
+
+**Supprimé** : `analyzer.py` — alias morts `_read_source_slice` /
+`_safe_resolve` (0 référence sur tout le dépôt ; le module consomme
+directement `fs_tools.read_source_slice`/`safe_resolve`).
+
+**Conservé (décisions)** :
+- `frontmatter.py:KNOWN_KEYS` : 0 consommateur mais constante publique
+  commentée `#:` (contrat frontmatter documenté) → gardée (recommandation
+  sub-agent + arbitrage : supprimer une constante publique = changement de
+  contrat, coût nul à garder).
+- `index.db` (config.py `_resolve_default_db`/`migrate_legacy_db_name`,
+  commands.py, support.py, scripts, intégrations, docs) : **support legacy
+  vivant** — repli de lecture déclenchable sur dépôt hérité non re-indexé +
+  renommage à l'`index` (testé test_db_naming.py:286-307). Rien d'inatteignable.
+- 0 clé toml/env morte, 0 option CLI morte (57 dests croisés, re-dispatch
+  subprocess vérifié), 0 helper benchmark/scripts orphelin (tous référencés
+  CI/tests/check_benchmark.sh).
+
+**Gates finaux** : ruff ✓, mypy 0/59 ✓, unittest 726/726 ✓ (1 skip),
+check_benchmark.sh 4/4 ✓, check_integrations.sh 7/7 ✓ → commit signé
+(sans push). File des tâches ①-⑤ : épuisée.
+
+## Session 2026-12-21 (ter) — benchmark toml-first + espace nomic résiduel rtl8821ce
+
+**Objectif** : file d'attente — ① fix benchmark/compare ignores iacorrect.toml ;
+② intégrations toml-first ; ③ goulots benchmark ; ④ table README + H4 ; ⑤ dead code.
+
+**① Fait** : `_handle_benchmark`/`_handle_compare` (`cli/commands.py`) passaient
+un `Settings()` nu → résolution CWD (index fantôme `<dossier>.db`), toml ignoré.
+Corrigé en `Settings.from_toml()` (sans toml = strictement inchangé ;
+`IACORRECT_DB_PATH` prime toujours). Verrous : `tests/test_cli_json_exports.py`
+classe `TestBenchmarkCompareTomlFirst` (3 tests, verts).
+
+**Diagnostic divergences benchmark** (`rtl_bench.json` 20/12 22:52 vs
+`rtl_bench_v2.json` 21/12 08:05 — mêmes 40 cas, même HEAD) :
+- **rtl8821ce : `vec_commits` en espace NOMIQUE** (self-distance message
+  propre ≈ 1.004, tout le KNN ≈ 0.9-1.09 = orthogonal) alors que
+  `vec_symbols` = jina (cos 1.0000) et `vec_summaries` = jina (self 0.083).
+- **Cause** : base créée 20/12 22:18 — dans la fenêtre nomic du sidecar
+  (recréé nomic 20/12 19:09 UTC, voir session bis). Le `reembed_all` H1
+  (v1→v2) ne purgera/re-embed que `item_type='symbol'`
+  (`indexer/pipeline.py:239-266`) ; les commits (immutable, append-only par
+  `vec_item_map`) ne sont jamais re-embedés → espace orphelin. La meta ne
+  stocke que `remote:<url>`+dim (pas le GGUF) → le switch silencieux n'a
+  jamais été détecté (déjà consigné en session bis).
+- **sains** : poc_bevy (self 0.0) et egobot (self 0.0) — leurs bases sont
+  antérieures à la fenêtre nomic. `docs` : 0 commit.
+- **Conséquence chiffres** : `rtl_bench.json` = mesuré dans un espace
+  cohérent (nomic/nomic) → gates H4 valides en interne ; `rtl_bench_v2.json`
+  invalide pour `intent`/`hybrid_graph` (canal commits cassé) — NE PAS
+  publier. intent 0.693→0.402 = bruit sur espace faux ; vector 0.415→0.168 =
+  pollution réelle du canal `vec_summary` (137 résumés file-level, k=20,
+  poids 0.35, `retriever.py:737-739`) sur des symboles désormais jina.
+- **Fix données** : purger `vec_commits` + `vec_item_map(item_type='commit')`
+  puis ré-index (156 vecteurs re-embedés jina) → re-benchmark `rtl_bench_v3`.
+- **Lacune code (à décider)** : étendre `reembed_all` aux commits (ou
+  fingerprinter le modèle GGUF servi en meta) — sinon tout switch de modèle
+  silencieux réorpheline à nouveau les commits.
+
+**Prochaines étapes** : ② intégrations toml-first (plugin opencode : défauts
+codés en dur à retirer — `plugins/iacorrect.ts` search fait, reste analyze /
+index / commit-messages ; docs Antigravity ; sync `tool-spec.json` +
+`references/parameters.md`) ; re-benchmark v3 ; ④ README ; ③ ; ⑤.
+
+## Session 2026-12-21 (bis) — Jetons Bearer LLM + ombrelle `--summarize` + retour sidecar jina
+
+**Objectif** : (1) unifier tout le LLM-optional de l'index sous `--summarize` ;
+(2) support des jetons de sécurité (Bearer) pour l'endpoint strata ; (3)
+ré-indexer les 3 dépôts utilisateur avec résumés.
+
+**Décisions & contraintes** :
+- **Ombrelle** : `index --summarize` force `index_summarize` **et**
+  `index_generate_commit_messages` (`_apply_cli_overrides`, support.py) ; le
+  toml garde le contrôle fin unitaire (`[index].summarize` /
+  `generate_commit_messages`). LTR hors ombrelle (aucun LLM).
+- **Jetons** : `resolve_secret(value)` (config.py) — brut, indirecte
+  `env:NOM` (warning + None si absente), vide→None. Champs `llm_api_key` /
+  `summary_llm_api_key` (env `LLM_API_KEY`/`SUMMARY_LLM_API_KEY`) ; toml
+  `[llm].api_key`/`summary_api_key` (toml > env) ; profils `api_key`/
+  `summary_api_key` (PROFILE_KEYS + apply_profile_values, résolus ici).
+  Héritage : résumés héritent du jeton principal si même serveur.
+  `LLMClient(api_key=...)` → en-tête `Authorization: Bearer` (4 sites câblés :
+  agent_unindexed, analyzer, llm_phases ×2). `probe_embedding_server(url,
+  api_key=...)` pour le doctor. **Jamais de flag CLI** pour les secrets ;
+  masqués par `config show` (`mask_secret`).
+- **Incident sidecar résolu** : le conteneur `iacorrect-embed-gpu` avait été
+  recréé le 20/12 19:09 UTC avec **nomic-embed-text-v1.5** alors que les 3
+  index sont en espace **jina base-code 768d** (test empirique cosinus
+  stocké vs re-embed : 0.05 = espaces différents ; 1.0000 après retour à
+  jina). Conteneur recréé avec
+  `-m /models/jina-embeddings-v2-base-code-Q8_0.gguf` (même montage
+  `/models`, `/dev/dri/renderD128`, port 8090). **Les vecteurs stockés ne
+  figurent pas leur modèle GGUF** (identité = `remote:<url>` + dim) → un
+  changement de modèle silencieux n'est jamais détecté par les gardes ;
+  le test cosinus est la seule vérification fiable.
+- **Tomls utilisateur** → strata (`https://ia.qalpuch.cc/v1`, modèle
+  `qwen4-35b-UD-IQ3_XXS`, `api_key = "env:IACORRECT_LLM_API_KEY"`) + `.env`
+  à la racine de chaque dépôt (gitignoré ; `.env` ajouté aux gitignores de
+  poc_bevy et rtl8821ce). `[embeddings].model` aligné sur
+  `jina-embeddings-v2-base-code` (ne sert qu'en repli CPU — le RemoteEmbedder
+  ignore ce nom). `max_summaries` relevé (egobot 250, poc_bevy 100,
+  rtl8821ce 800) pour couvrir tous les fichiers éligibles.
+
+**Fichiers modifiés (non commités)** : `config.py`, `llm.py`,
+`agent_unindexed.py`, `analyzer.py`, `indexer/llm_phases.py`,
+`embeddings.py` (probe), `inference.py`, `cli/support.py` (ombrelle +
+prompt), `cli/parsers.py` (help), `cli/config_cmd.py` (clés connues,
+template, show masqué), `cli/doctor_cmd.py`, `tests/test_llm_auth.py`
+(nouveau), `tests/test_cli_overrides.py` (+2), `tests/test_e2e_pipeline.py`
+(+api_key au mock), `tests/test_inference_router.py` (PROFILE_KEYS),
+docs (`CONFIGURATION.md`, `USAGE.md`, `.env.example`,
+`iacorrect.example.toml`). Gates : ruff ✓, mypy ✓ 58 fichiers,
+unittest **722/722** (1 skip).
+
+**Résultats finaux (2026-12-21)** : les 3 dépôts indexés avec résumés,
+**0 restant** partout, embedding homogène `remote:8090` 768d (jina
+base-code) :
+- egobot : 311 fichiers, **192 résumés** (166 code + 26 docs), 1689
+  vecteurs symboles, 109 commits ;
+- poc_bevy : 62 fichiers, **56 résumés** (29 code + 27 docs), 501
+  vecteurs symboles, 116 commits ;
+- rtl8821ce : 721 fichiers, **137 résumés**, 4306 vecteurs symboles,
+  156 commits (premier run tué par le timeout 600 s du shell bg — SIGTERM
+  en pleine phase ; DB intacte ; reprise incrémentale).
+`commit_messages_generated: 0` partout = no-op légitime (0 commit sans
+message dans les 3 dépôts — phase bien exécutée via l'ombrelle).
+Search rtl8821ce vérifiée : canal `vec_summary` actif, résultats pertinents.
+**Leçon** : un shell bg avec timeout explicite est TUÉ à l'échéance —
+lancer sans timeout pour les jobs > 10 min.
+
+**Prochaines étapes** : vérifier `files_summarized` dans les stats
+rtl8821ce ; puis reste de la file : intégrations toml-first, goulots
+benchmark, table README + H4, nettoyage code mort. Ne pas committer sans
+demande explicite ; ne pas pousser les 6 commits signés non poussés.
+
+## Session 2026-12-21 — Convention de nommage de la base v3 (index → <projet>.db, data_dir/path facultatifs)
+
+**Objectif** : l'index créé à la première indexation portait le nom figé
+`index.db` ; l'utilisateur veut qu'il porte le nom du dépôt, et qu'un toml
+minimal n'ait **ni `data_dir` ni `path`** à définir.
+
+**Décisions & contraintes (v3 — remplace la v2 « toml dans le projet →
+index.db »)** :
+- Règle unique : `<répertoire-projet>/.iacorrect/<nom-du-projet>.db`. Le
+  nom de projet = clé `[projects.*]` si définie, sinon nom du dossier.
+- `data_dir` (`[storage]`) devient **facultatif** (`Path | None`, défaut
+  `None` au lieu de `"./data"`) : absent → index dans
+  `<proj.path>/.iacorrect/` (nouveau helper
+  `WorkspaceConfig.project_db_dir(proj)`, utilisé par
+  `settings_for_project` + `workspace.MultiProjectSearcher`) ; explicite →
+  toujours honoré (`<data_dir>/<nom>.db`, rétrocompat workspace centralisé).
+- Clé `path` de `[projects.*]` **facultative** (défaut : répertoire du
+  toml) — `config.py` (parsing) + `config validate` (plus de FAIL « Clé
+  path manquante » ; message « path implicite — répertoire du toml »).
+- `_resolve_default_db(directory, name)` (signature v1) : résolution
+  **pure** avec repli hérité `index.db` ; migration `index.db → <nom>.db`
+  (`migrate_legacy_db_name`, atomique `os.replace`) déclenchée par
+  `iacorrect index` uniquement, jamais sur un chemin explicite
+  (`db_path_explicit` : `--db`, `IACORRECT_DB_PATH`, toml `db_path`).
+  Piège v1 conservé : migrer dans `Settings.__post_init__` cassait le
+  override `--db` → la migration a lieu après toutes les surcharges.
+- Piège clé ≠ dossier : `rtl8821ce_new` a `[projects.rtl8821ce]` → la
+  section doit être **conservée** (sinon résolution → `rtl8821ce_new.db`,
+  orphelin de `rtl8821ce.db` → ré-indexation).
+- Intégrations déjà v3-compatible (`iacorrect-runner.ts` named-DB-first +
+  repli `index.db`, `check_benchmark.sh:78`, `test_e2e_pipeline.py:515`) ;
+  seuls templates/docs/commentaires mis à jour.
+
+**Fichiers modifiés (non commités)** : `config.py` (helpers v1 +
+`data_dir: Path | None` + `project_db_dir` + `path` facultatif),
+`workspace.py` (suppression `_toml_inside_project`), `cli/commands.py`
+(`migrate_legacy_db_name` aux 2 sites), `cli/support.py` +
+`cli/config_cmd.py` (templates sans `data_dir`, `path` commenté),
+`iacorrect.example.toml` (commentaire), `integrations/opencode/.../iacorrect.ts`
+(bootstrap sans `[storage] data_dir`), tests : `test_db_naming.py` (+3
+tests v3 : sans data_dir, data_dir externe, path absent),
+`test_config_actions.py` (2 tests réalignés), `test_inference_urls.py`
+(doctor : mini-index dans `.iacorrect/`), `docs/CONFIGURATION.md` (×4),
+`docs/USAGE.md`, `README.md`, `NOTES.md`.
+
+**Tomls utilisateur nettoyés** : `data_dir` retiré des 3 tomls
+(egobot, poc_bevy, rtl8821ce_new — sections `[storage]` supprimées) ;
+`[projects.rtl8821ce]` conservé (épinglage du nom) ; smoke test de
+résolution OK sur les 3 (egobot.db, poc_bevy.db, rtl8821ce.db existent).
+
+**Gates** : ruff ✓, mypy ✓ (58 fichiers), unittest **706/706** (1 skip),
+`check_benchmark.sh` 4/4 ✓.
+
+**Prochaines étapes** : rien à commiter sans demande explicite ; suite de
+la demande multi-parties (flag LLM unifié, config toml > flags/env dans
+les intégrations, benchmark goulots, table README H4, nettoyage code mort).
+
+**Revue H4 (relecteur, livraison finale)** : verdict « À CORRIGER » —
+Majeurs : M1 `benchmark.py:197-218` (`hybrid_graph_ltr` non projeté →
+`cochange_override=None` → fuite cochanges DB sur G2/G3, comparaison
+non apples-to-apples), M2 `ltr_train.py:107` (`or None` même fuite),
+M3 `ltr.py:139-153` (recency corrélée au label), M4 erreurs modèle non
+wrappées en `CliError` (`commands.py:417,708`, `ltr_train.py:86,171`).
+Mineurs notables : m1 `hybrid_graph_ltr` absent de `_SEARCH_MODES` (TOML
+rejeté alors que le template `config init` le liste), m2 troncature
+silencieuse `top_k > ltr_pool`. Non corrigé (H4 off par défaut, NO-GO
+consigné) ; à reprendre avant tout futur go/no-go H4.
+
+## Session 2026-12-20 (H4 implémentation — étape Git) — LTR post-fusion
+
+**Objectif en cours** : H4 « Learning-to-Rank auto-labelé » — re-classement
+post-fusion du mode `hybrid_graph` (design figé `58add70`, corrections A–L).
+
+**Code écrit (non commité)** :
+- `src/iacorrect/ltr.py` — inférence + entraînement, Python pur (zéro dép.) :
+  `FEATURE_NAMES` (8 : rank_norm, fusion_norm, cosine, channels,
+  defines_match, includes_match, recency, proximity — correction L « on
+  garde tout », D encodée en 2 binaires), `build_feature_context` (tables
+  files/symbols/file_imports/commits), `extract_features`, `LtrModel`
+  JSON save/load (vérif kind + feature_names), `predict` (sigmoïde stable),
+  `train_logistic` (GD pondérée, L2, `strict=True` partout).
+- `src/iacorrect/ltr_train.py` — `mine_samples` (labels 1/0 sur le pool de
+  `hybrid_graph` avec cochange_override + exclude_commit, sémantique
+  benchmark), `_commit_timestamps` (git log), split **temporel** 80/20,
+  `train_and_evaluate` (rapport holdout avant/après + poids).
+- `src/iacorrect/retriever.py` — `HybridRetriever(conn, embedder,
+  ltr_model=None, ltr_pool=50)` ; suffixe `_ltr` retiré **toujours** (sans
+  modèle = comportement de base, testé) ; rerank du top-`ltr_pool` après
+  fusion, score retourné = score LTR ; contexte features mémoïsé.
+- `src/iacorrect/benchmark.py` — `run_benchmark(..., ltr_model=None)` ajoute
+  le mode `hybrid_graph_ltr` (modes + nl_queries).
+- CLI : `[search].ltr_model` (Settings + WorkspaceConfig + TOML + template
+  `config init` + `config show`) ; `--ltr PATH` sur `search` (bascule auto
+  hybrid_graph→hybrid_graph_ltr) et `benchmark` ; sous-commande
+  `ltr-train` (`--out --pool --epochs --lr --l2 --train-frac --json`).
+- `tests/test_ltr.py` — 14 tests (tokenization, logistique, sérialisation,
+  features v1 sur mini-DB `init_schema`, rerank inversé, end-to-end
+  minage→split→rapport, parser CLI).
+
+**Pièges rencontrés** : ① `connect()` ne crée pas le schéma → `init_schema`
+dans les tests mini-DB ; ② `mine_commit_cases` ne mine que les statuts `M`
+(anti-fuite future-file) → les tests doivent modifier des fichiers créés en
+amont ; ③ `rank_norm` = `(n-1-i)/(n-1)` (pas `(n-i)/(n-1)`) ; ④ proximité
+structurelle **symétrique** (a.c inclut b.h → les deux à 1.0) ; ⑤ mon
+modèle de test doit mocker `iacorrect.ltr_train.make_embedder` (sinon
+fastembed « model-a » échoue).
+
+**Gates** : ruff ✓, mypy ✓ (58 fichiers), unittest **688/688** (1 skip),
+`check_benchmark.sh` ✓ (4/4 planchers).
+
+**Entraînement rtl8821ce (run 2, pondération équilibrée `n/(2·n_c)`)** :
+3 233 échantillons (2 536 train / 77 positifs), split temporel 52/14 cas,
+6,9 s CPU → `.iacorrect/ltr.json`. Run 1 : pondération `1/n_pos` annulée
+par l'échelle `lr/n` (poids ≈ 0, holdout inchangé) → bascule sklearn.
+Holdout temporel dégradé : r@10 0,7286→0,6929, mrr 0,6274→0,5191.
+Poids contres-intuitifs : cosine −0,88, defines_match −0,21, includes 0,0 ;
+rank_norm +1,24, recency +0,73, proximity +0,72.
+
+**Mesures go/no-go (2026-12-21) — verdict NO-GO** :
+- **G1 fixture agent (15 req., `--queries eval/agent_fixture.json`)** :
+  r@10 0,4944 → **0,5389** (gate ≥ 0,54 : manque 0,0011) ; mrr 0,5603 →
+  **0,5539** (gate ≥ 0,61 : **sous la baseline**) → ❌
+- **G2 cas minés (40)** : r@10 0,5467 → **0,5862** (gate ≥ 0,497 ✓) mais
+  mrr 0,4799 → 0,3776 → ⚠️ passe r@10, MRR dégradé
+- **G3** : 0,5862 < 0,924 = oracle_any@100 → ✅ pas de fuite de labels
+- **G4** : `predict` × 50 = **43 µs** ; `extract_features` ≈ 954 µs ;
+  `build_feature_context` 38 ms/instance (amorti) ; bout-en-bout +1,8 ms
+  → ✅
+- JSON : `/tmp/opencode/h4_bench_ltr.json` (G2),
+  `/tmp/opencode/h4_bench_fixture_ltr.json` (G1).
+
+**Verdict consigné (précédent H2)** : **H4 reste off par défaut** ;
+résultat négatif écrit dans `docs/ROADMAP.md` (section H4, bloc
+« Résultat de mesure go/no-go » + statut + tableau récap). Lecture : le
+rerank gagne du recall top-10 mais perd le rang du 1er pertinent — la
+logistique 8 features sur 77 positifs apprend récence/proximité, pas la
+pertinence sémantique. Pistes si reprise : étages 2/3 usine à labels,
+features sémantiques, dépôt fixture distinct.
+
+**Prochaines étapes** : ① aucun commit (demande utilisateur explicite :
+laisser l'arbre de travail tel quel) ; ② sidecar :8090 laissé tourner ;
+③ si reprise H4 : étages 2/3 de l'usine à labels avant tout ré-entraînement.
+
 ## Session 2026-12-20 (pre-travail H4) — pivot rtl8821ce + bug extracteur `.c`
 
 **Pivot du pré-travail H4** : l'index egobot s'est révélé non exploitable

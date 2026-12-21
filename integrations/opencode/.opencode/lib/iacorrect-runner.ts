@@ -33,13 +33,18 @@ export function defaultScopeArgs(root: string, project?: string): string[] {
     if (project) args.push("--project", project);
     return args;
   }
+  // Convention (2026-12-21) : .iacorrect/<nom-du-dépôt>.db ; repli hérité index.db.
+  const namedDb = path.join(root, ".iacorrect", `${path.basename(root)}.db`);
+  if (existsSync(namedDb)) {
+    return ["--repo", root, "--db", namedDb];
+  }
   const localDb = path.join(root, ".iacorrect", "index.db");
   if (existsSync(localDb)) {
     return ["--repo", root, "--db", localDb];
   }
   if (project) return ["--project", project];
   // Parity with the Antigravity hooks: a single legacy data/*.db index is adopted
-  // automatically when there is no toml and no .iacorrect/index.db.
+  // automatically when there is no toml and no .iacorrect/*.db.
   const dataDir = path.join(root, "data");
   if (existsSync(dataDir)) {
     try {
@@ -56,7 +61,7 @@ export function defaultScopeArgs(root: string, project?: string): string[] {
  * P2-9 : guide actionnable quand aucun index ne peut exister pour `root` —
  * l'erreur brute du CLI est explicite mais ne dit pas à l'agent quoi faire
  * ensuite. Retourne `null` dès qu'un index est plausible (toml résolu,
- * `IACORRECT_DB_PATH` existant, `.iacorrect/index.db` ou legacy `data/*.db`) :
+ * `IACORRECT_DB_PATH` existant, `.iacorrect/*.db` ou legacy `data/*.db`) :
  * le CLI rapporte alors lui-même le problème précis.
  */
 export function missingIndexHint(root: string): string | null {
@@ -64,7 +69,11 @@ export function missingIndexHint(root: string): string | null {
   if (envDb && existsSync(envDb)) return null;
   const tomlPath = process.env.IACORRECT_CONFIG || path.join(root, "iacorrect.toml");
   if (existsSync(tomlPath)) return null;
-  if (existsSync(path.join(root, ".iacorrect", "index.db"))) return null;
+  try {
+    if (readdirSync(path.join(root, ".iacorrect")).some((f) => f.endsWith(".db"))) return null;
+  } catch {
+    /* .iacorrect absent ou illisible : traité comme absent */
+  }
   const dataDir = path.join(root, "data");
   try {
     if (existsSync(dataDir) && readdirSync(dataDir).some((f) => f.endsWith(".db"))) return null;
@@ -72,7 +81,7 @@ export function missingIndexHint(root: string): string | null {
     /* data dir illisible : traité comme absent */
   }
   return (
-    `IaCorrect : aucun index détecté pour « ${root} » (ni iacorrect.toml, ni .iacorrect/index.db, ni data/*.db). ` +
+    `IaCorrect : aucun index détecté pour « ${root} » (ni iacorrect.toml, ni .iacorrect/*.db, ni data/*.db). ` +
     "Lancez iacorrect_bootstrap (ou iacorrect_index avec full: true) pour créer l'index " +
     "avant d'interroger ce projet."
   );

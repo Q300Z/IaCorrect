@@ -284,15 +284,15 @@ def _cmd_doctor(args: argparse.Namespace, ws: WorkspaceConfig | None) -> None:
                 )
 
     # LLM : pures dépendances optionnelles (analyze, --summarize) → jamais FAIL.
-    for label, route in (
-        ("LLM principal", router.llm()),
-        ("LLM résumés", router.summary_llm()),
+    for label, route, api_key in (
+        ("LLM principal", router.llm(), settings.llm_api_key),
+        ("LLM résumés", router.summary_llm(), settings.summary_llm_api_key),
     ):
         url = route.url or ""
         if not probe:
             add("Backends", "INFO", label, f"{url} — sonde ignorée (--no-probe)")
             continue
-        if probe_embedding_server(url):
+        if probe_embedding_server(url, api_key=api_key):
             add("Backends", "OK", label, f"{url} — joignable")
         else:
             add(

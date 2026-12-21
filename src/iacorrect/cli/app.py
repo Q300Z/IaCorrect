@@ -3,6 +3,13 @@
 Extrait de l'ancien ``iacorrect/cli.py`` : erreurs de haut niveau, chargement
 du workspace par commande, puis délégation à ``_dispatch`` (résolu via le
 paquet ``iacorrect.cli`` pour rester patchable par les tests).
+
+Goulot de démarrage (mesuré 2026-12-21) : la façade ``iacorrect.cli`` et ce
+module importaient toute la pile (sqlite_vec, httpx, indexer, retriever…)
+même pour ``--help`` (~450 ms). Les imports lourds sont désormais différés
+ici, **après** ``parse_args`` : ``--help``/erreurs d'arguments sortent avant
+de les payer. Seuls ``build_parser``/``errors`` (légers) et
+``_force_utf8_stdio`` (``cli._stdio``, légers) restent au niveau module.
 """
 
 from __future__ import annotations
@@ -13,23 +20,11 @@ import sqlite3
 import sys
 import tomllib
 
-import httpx
-
 import iacorrect.cli as pkg
-from iacorrect.db import IndexLockedError
-from iacorrect.index_lock import IndexRunBusyError
-from iacorrect.indexer import EmbeddingModelMismatchError
-from iacorrect.memory_guard import MemoryLimitExceeded
 
+from ._stdio import _force_utf8_stdio
 from .errors import CliError, ShutdownRequested
 from .parsers import build_parser
-from .support import (
-    _force_utf8_stdio,
-    _install_signal_handlers,
-    _interrupt_hint,
-    _load_workspace,
-    _validate_target_paths,
-)
 
 
 def main() -> None:
@@ -43,16 +38,32 @@ def main() -> None:
         build_parser(full_help=True).parse_args([*stripped, "-h"])
         return
 
+    _force_utf8_stdio()
+
+    parser = build_parser()
+    args = parser.parse_args()  # -h/--help et erreurs d'arguments sortent ici
+
+    # Imports lourds différés : payés seulement par les commandes réelles.
+    import httpx
+
+    from iacorrect.db import IndexLockedError
+    from iacorrect.index_lock import IndexRunBusyError
+    from iacorrect.indexer import EmbeddingModelMismatchError
+    from iacorrect.memory_guard import MemoryLimitExceeded
+
+    from .support import (
+        _install_signal_handlers,
+        _interrupt_hint,
+        _load_workspace,
+        _validate_target_paths,
+    )
+
     logging.basicConfig(
         level=logging.INFO,
         format="%(levelname)s %(name)s: %(message)s",
         stream=sys.stderr,
     )
     _install_signal_handlers()
-    _force_utf8_stdio()
-
-    parser = build_parser()
-    args = parser.parse_args()
 
     try:
         _validate_target_paths(args)
@@ -78,6 +89,8 @@ def main() -> None:
             except tomllib.TOMLDecodeError:
                 raise
             except ValueError as exc:
+                # TOMLDecodeError ⊂ ValueError : laisser le handler générique de
+                # main() produire « Configuration TOML invalide » (exit 1).
                 raise CliError(f"Configuration invalide : {exc}") from exc
         elif args.command == "config":
             # `config show` liste aussi les projets du workspace : chargement
@@ -85,6 +98,7 @@ def main() -> None:
             # `config validate` reçoit même une config partiellement invalide
             # (ValueError : vcs inconnu, etc.) pour la rapporter au lieu de planter.
             try:
+                need_ws = bool(args.project or args.all_projects or args.with_deps)
                 ws = _load_workspace(args.config, need_ws=True, repo=getattr(args, "repo", None))
             except OSError:
                 ws = None
@@ -139,4 +153,3 @@ def main() -> None:
             file=sys.stderr,
         )
         sys.exit(1)
-

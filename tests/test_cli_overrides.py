@@ -76,6 +76,23 @@ class TestApplyCliOverridesPure(unittest.TestCase):
         s = cli._apply_cli_overrides(s, argparse.Namespace(embedding_url=None))
         self.assertEqual(s.embedding_url, "http://from-toml:1/v1")
 
+    def test_summarize_umbrella_enables_commit_messages(self) -> None:
+        # « --summarize couvre tout » : le drapeau ombrelle active toutes les
+        # phases LLM optionnelles de l'index (résumés + messages de commit).
+        s = self._settings()
+        s = cli._apply_cli_overrides(s, argparse.Namespace(summarize=True))
+        self.assertTrue(s.index_summarize)
+        self.assertTrue(s.index_generate_commit_messages)
+
+    def test_summarize_absent_keeps_toml_granular(self) -> None:
+        # Sans le drapeau CLI, le toml conserve son contrôle fin unitaire.
+        s = self._settings()
+        s.index_summarize = True
+        s.index_generate_commit_messages = False
+        s = cli._apply_cli_overrides(s, argparse.Namespace())
+        self.assertTrue(s.index_summarize)
+        self.assertFalse(s.index_generate_commit_messages)
+
     def test_extreme_values_clamped(self) -> None:
         args = argparse.Namespace(workers=0, max_cochange_files=1)
         s = cli._apply_cli_overrides(self._settings(), args)

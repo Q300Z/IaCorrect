@@ -97,8 +97,10 @@ def build_parser(*, full_help: bool = False) -> argparse.ArgumentParser:
         "--summarize",
         action="store_true",
         default=None,
-        help="Generate business summaries for unsummarized Java classes via LLM "
-        "(default: false, toml : [index].summarize)",
+        help="Umbrella : active toutes les phases LLM optionnelles de l'index "
+        "(résumés de fichiers + messages de commit LLM). Contrôle fin via le toml : "
+        "[index].summarize (résumés seuls) / [index].generate_commit_messages "
+        "(messages seuls) (default: false)",
     )
     p_idx.add_argument(
         "--max-summaries",
@@ -248,14 +250,24 @@ def build_parser(*, full_help: bool = False) -> argparse.ArgumentParser:
     p_search.add_argument("query", help='Search query (ex. : "refresh token null overwrite")')
     p_search.add_argument(
         "--mode",
-        choices=("fts", "vector", "hybrid_rrf", "hybrid_graph", "intent"),
+        choices=("fts", "vector", "hybrid_rrf", "hybrid_graph", "hybrid_graph_ltr", "intent"),
         default=None,
         help=(
             "Search mode (default: hybrid_graph, toml : [search].mode). "
             "Recommended: hybrid_graph, hybrid_rrf, intent. Debug-only "
             "(single retrieval stage, for troubleshooting): fts = lexical only, "
-            "vector = semantic only."
+            "vector = semantic only. hybrid_graph_ltr = hybrid_graph + re-classement "
+            "LTR post-fusion (requiert un modèle : --ltr ou [search].ltr_model)."
         ),
+    )
+    p_search.add_argument(
+        "--ltr",
+        default=None,
+        metavar="PATH",
+        help="H4 : modèle LTR (JSON produit par `iacorrect ltr-train`) — re-classe "
+        "post-fusion les candidats de hybrid_graph ; avec un modèle posé, le mode "
+        "hybrid_graph bascule automatiquement en hybrid_graph_ltr "
+        "(default: off, toml : [search].ltr_model)",
     )
     p_search.add_argument(
         "--top",
@@ -401,6 +413,68 @@ def build_parser(*, full_help: bool = False) -> argparse.ArgumentParser:
         metavar="FILE",
         help="Evaluate also a curated set of natural-language queries (JSON list "
         'of {"query": ..., "files": [...]}) under the "nl_queries" key',
+    )
+    # H4 : évalue en plus le mode hybrid_graph_ltr (hybrid_graph + re-classement
+    # LTR) quand un modèle est fourni — mesure go/no-go avant activation.
+    p_bench.add_argument(
+        "--ltr",
+        default=None,
+        metavar="PATH",
+        help="H4 : modèle LTR (JSON produit par `iacorrect ltr-train`) ; ajoute le "
+        "mode hybrid_graph_ltr aux sections modes et nl_queries (default: off)",
+    )
+
+    p_ltr = sub.add_parser(
+        "ltr-train",
+        parents=[common],
+        help="H4 : miner les labels Git et entraîner le modèle LTR (re-classement post-fusion)",
+    )
+    p_ltr.add_argument(
+        "--out",
+        required=True,
+        metavar="PATH",
+        help="Chemin du modèle JSON à produire (ex. : .iacorrect/ltr.json)",
+    )
+    p_ltr.add_argument(
+        "--pool",
+        type=_bounded_int(5, 200, "--pool"),
+        default=50,
+        metavar="N",
+        help="Taille du vivier de candidats par cas (default: 50)",
+    )
+    p_ltr.add_argument(
+        "--epochs",
+        type=_bounded_int(1, 5000, "--epochs"),
+        default=400,
+        metavar="N",
+        help="Époques de descente de gradient (default: 400)",
+    )
+    p_ltr.add_argument(
+        "--lr",
+        type=_bounded_float(0.001, 10.0, "--lr"),
+        default=0.5,
+        metavar="FLOAT",
+        help="Taux d'apprentissage (default: 0.5)",
+    )
+    p_ltr.add_argument(
+        "--l2",
+        type=_bounded_float(0.0, 1.0, "--l2"),
+        default=0.01,
+        metavar="FLOAT",
+        help="Régularisation L2 (default: 0.01)",
+    )
+    p_ltr.add_argument(
+        "--train-frac",
+        type=_bounded_float(0.1, 0.95, "--train-frac"),
+        default=0.8,
+        metavar="FLOAT",
+        help="Fraction des cas les plus anciens pour l'entraînement (split "
+        "temporel ; le reste évalue le modèle) (default: 0.8)",
+    )
+    p_ltr.add_argument(
+        "--json",
+        action="store_true",
+        help="Output the training report as JSON instead of the text summary",
     )
 
     p_cmp = sub.add_parser(

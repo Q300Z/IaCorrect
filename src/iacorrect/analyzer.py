@@ -18,9 +18,6 @@ from iacorrect.protocols import EmbedderProtocol, LLMClientProtocol
 from iacorrect.retriever import HybridRetriever, RetrievalHit
 from iacorrect.workspace import WorkspaceRetriever
 
-_read_source_slice = read_source_slice
-_safe_resolve = safe_resolve
-
 _SENTENCE_SPLIT_RE = re.compile(r"(?<!\d)\.(?:\s|$)")
 
 _PASS2_TOOLS: list[dict] = [
@@ -319,7 +316,9 @@ def analyze_issue(
     own_llm: LLMClient | None = None
     active_llm: LLMClientProtocol
     if llm is None:
-        own_llm = LLMClient(settings.llm_base_url, settings.llm_model)
+        own_llm = LLMClient(
+            settings.llm_base_url, settings.llm_model, api_key=settings.llm_api_key
+        )
         active_llm = own_llm
     else:
         active_llm = llm

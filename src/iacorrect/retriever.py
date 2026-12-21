@@ -9,6 +9,14 @@ from pathlib import Path
 
 from iacorrect.db import sanitize_fts_query
 from iacorrect.embeddings import pack_vector
+from iacorrect.ltr import (
+    FeatureContext,
+    LtrModel,
+    build_feature_context,
+    extract_features,
+    predict,
+    tokenize_query,
+)
 from iacorrect.protocols import EmbedderProtocol
 
 
@@ -96,14 +104,29 @@ def annotate_staleness(conn: sqlite3.Connection, hits: list[RetrievalHit], repo_
 class HybridRetriever:
     """Combines FTS5 (symbols, files, UI/literals), separated vec_symbols/vec_summaries, RRF, and calibrated graph."""
 
-    def __init__(self, conn: sqlite3.Connection, embedder: EmbedderProtocol) -> None:
+    def __init__(
+        self,
+        conn: sqlite3.Connection,
+        embedder: EmbedderProtocol,
+        ltr_model: LtrModel | None = None,
+        ltr_pool: int = 50,
+    ) -> None:
         self.conn = conn
         self.embedder = embedder
+        self._ltr = ltr_model
+        self._ltr_pool = ltr_pool
+        self._ltr_ctx: FeatureContext | None = None
         self._fqn_to_files: dict[str, list[str]] | None = None
         self._simple_to_files: dict[str, list[str]] | None = None
         self._pkg_to_files: dict[str, list[str]] | None = None
         self._cochange_deg_cache: dict[str, int] = {}
         self._type_deg_cache: dict[str, int] = {}
+
+    def _ensure_ltr_ctx(self) -> FeatureContext:
+        """Contexte de features LTR construit une seule fois par instance."""
+        if self._ltr_ctx is None:
+            self._ltr_ctx = build_feature_context(self.conn)
+        return self._ltr_ctx
 
     def _ensure_type_maps(self) -> None:
         if self._fqn_to_files is not None:
@@ -638,6 +661,15 @@ class HybridRetriever:
         """
         active_roles = self._allowed_roles(include_tests, include_docs, roles)
         sem_q = semantic_query or lexical_query
+        ltr_model = self._ltr
+        # H4 : le suffixe ``_ltr`` est retiré dans tous les cas ; le
+        # re-classement ne s'active que si un modèle est injecté (sans
+        # modèle, le mode se comporte comme son équivalent de base).
+        if mode.endswith("_ltr"):
+            mode = mode[: -len("_ltr")]
+            use_ltr = ltr_model is not None
+        else:
+            use_ltr = False
         scores: dict[str, float] = {}
         sources: dict[str, set[str]] = {}
         best_sym: dict[str, dict] = {}
@@ -752,7 +784,24 @@ class HybridRetriever:
                     scores = scoped
                 # sinon : fallback global — le périmètre suggéré était trop étroit.
 
-        ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)[:top_k]
+        if use_ltr and ltr_model is not None and len(scores) > 1:
+            # H4 : re-classement du vivier (top ``ltr_pool`` de la fusion) par
+            # le modèle LTR ; le score retourné devient le score LTR.
+            pool_items = sorted(scores.items(), key=lambda x: x[1], reverse=True)[
+                : self._ltr_pool
+            ]
+            ctx = self._ensure_ltr_ctx()
+            qtokens = tokenize_query(sem_q)
+            feats = extract_features(ctx, qtokens, pool_items, sources, vec_sim)
+            pool_paths = [fp for fp, _ in pool_items]
+            scored = sorted(
+                zip(pool_paths, (predict(ltr_model, f) for f in feats), strict=True),
+                key=lambda x: x[1],
+                reverse=True,
+            )
+            ranked = scored[:top_k]
+        else:
+            ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)[:top_k]
         hits: list[RetrievalHit] = []
         for fp, sc in ranked:
             meta = best_sym.get(fp, {})

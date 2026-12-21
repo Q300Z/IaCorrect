@@ -107,9 +107,14 @@ fi
 
 # --- 5. Dérive schema-map vs index réel --------------------------------------
 step "5/7 Dérive schema-map vs index réel"
-DB_PATH="${REPO_ROOT}/.iacorrect/index.db"
+# Convention v3 (2026-12-21) : index nommé <répertoire>.db, repli index.db.
+DB_NAME="$(basename "${REPO_ROOT}")"
+DB_PATH="${REPO_ROOT}/.iacorrect/${DB_NAME}.db"
 if [[ ! -f "${DB_PATH}" ]]; then
-  echo "  SKIP index absent (${DB_PATH})"
+  DB_PATH="${REPO_ROOT}/.iacorrect/index.db"
+fi
+if [[ ! -f "${DB_PATH}" ]]; then
+  echo "  SKIP index absent (${REPO_ROOT}/.iacorrect/*.db)"
 else
   if python3 - "${DB_PATH}" "${REPO_ROOT}" <<'PYEOF'
 import pathlib, re, sqlite3, sys

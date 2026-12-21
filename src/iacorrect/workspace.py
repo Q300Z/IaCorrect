@@ -9,7 +9,11 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
-from iacorrect.config import ProjectConfig, WorkspaceConfig
+from iacorrect.config import (
+    ProjectConfig,
+    WorkspaceConfig,
+    _resolve_default_db,
+)
 from iacorrect.db import connect
 from iacorrect.protocols import EmbedderProtocol
 from iacorrect.retriever import (
@@ -49,7 +53,13 @@ class WorkspaceRetriever:
         chain = workspace.resolve_project_chain(primary_project)
         try:
             for idx, proj in enumerate(chain):
-                db_path = proj.db_path or (workspace.data_dir / f"{proj.name}.db")
+                # db_path épinglé (toml) ou convention v3 2026-12-21
+                # (<data_dir>/<name>.db si data_dir explicite, sinon
+                # <projet>/.iacorrect/<name>.db) — cohérent avec
+                # settings_for_project.
+                db_path = proj.db_path or _resolve_default_db(
+                    workspace.project_db_dir(proj), proj.name
+                )
                 if not db_path.exists():
                     raise FileNotFoundError(
                         f"Index database not found for project '{proj.name}': {db_path}"

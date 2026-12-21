@@ -84,9 +84,10 @@ class TestConfigInit(_ConfigTestBase):
         toml = self.repo / "iacorrect.toml"
         self.assertTrue(toml.is_file())
         data = tomllib.loads(toml.read_text(encoding="utf-8"))
-        # nom de projet = nom du répertoire cible
+        # nom de projet = nom du répertoire cible ; « path » est facultatif
+        # (convention v3 : défaut = répertoire du toml → clé omise).
         self.assertIn("repo", data["projects"])
-        self.assertEqual(data["projects"]["repo"]["path"], ".")
+        self.assertNotIn("path", data["projects"]["repo"])
         self.assertIn("Configuration écrite", out)
 
     def test_init_refuses_overwrite_without_force(self) -> None:
@@ -175,11 +176,12 @@ model = "modele-test"
         self.assertEqual(code, 1)
         self.assertIn("Chemin introuvable", out)
 
-    def test_validate_missing_path_key_fails(self) -> None:
+    def test_validate_missing_path_key_is_ok(self) -> None:
+        """Convention v3 : « path » facultatif (défaut = répertoire du toml)."""
         self._write_toml('[projects.sans_path]\nvcs = "git"\n')
         code, out, _err = _run_cli(["config", "validate"])
-        self.assertEqual(code, 1)
-        self.assertIn("manquante", out)
+        self.assertEqual(code, 0, out)
+        self.assertIn("path implicite", out)
 
     def test_validate_bad_vcs_fails(self) -> None:
         self._write_toml('[projects.p]\npath = "."\nvcs = "mercurial"\n')

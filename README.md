@@ -68,7 +68,7 @@ git clone https://github.com/scribejava/scribejava.git repos/scribejava
 
 IaCorrect prend en charge plusieurs dépôts (Git et/ou SVN) via `iacorrect.toml` (voir [iacorrect.example.toml](iacorrect.example.toml)) :
 
-- **Bases SQLite isolées** (`data/<projet>.db`) pour les projets indépendants (`--project <nom>`, `--all`).
+- **Bases SQLite isolées** (`<projet>/.iacorrect/<projet>.db` par défaut, ou `<data_dir>/<projet>.db` si `[storage] data_dir` est déclaré) pour les projets indépendants (`--project <nom>`, `--all`).
 - **Dépendances inter-projets** (`depends_on = ["common-lib"]`) : la recherche hybride, la résolution d'imports/interfaces, le Repo Map et les outils Pass 2 traversent automatiquement `app-web` → `common-lib`.
 
 Consultez les guides détaillés en français :
@@ -271,6 +271,50 @@ Mesuré sur 3 tickets français (`T1` OAuth2 `refresh_token`, `T2` validation OI
 | **TOTAL** | **`unindexed`** | **7/8** | **8/9** | **36** | **71** | **474 153** | **317 429** | **27 008** | **482 739** | **371.3s** |
 
 > Run du 2026-12-11 sur l'index v5 (espace « intent de changement »). L'agent indexé atteint **9/9 faits vérifiés** et **7/8 fichiers** — à l'égalité sur les fichiers avec le canal sans index (7/8) et un fait de plus vérifié, avec **~3,5× moins de tokens** (137 k contre 483 k), 2,4× moins d'appels LLM et un temps total inférieur (250 s contre 371 s). Stochasticité oblige, la variabilité inter-runs est de ±1 fichier/faits : le canal `unindexed` (inchangé côté code) est passé de 8/8 à 7/8 entre runs, et l'indexé est monté de 5/8 à 7/8 fichiers avec 9/9 faits — cette progression coïncide avec le gain de rappel `hybrid_graph` (Recall@10 58,7 → 64,1 %) qui élargit le périmètre Pass-1, l'agent explorant davantage de cibles (23 tours d'outils contre 5) tout restant ~3,5× moins cher que sans index. Le câblage `search_scope` reste validé par expérience contrôlée au niveau du retriever : les fichiers clés des tickets restent dans les candidats avec ou sans périmètre (le repli global empêche tout vidage des résultats).
+
+---
+
+## Benchmark second dépôt : `rtl8821ce` (driver Wi-Fi C réel)
+
+### Recall@K & Precision@K (40 commits historiques, même méthodologie)
+
+Second dépôt de mesure : `rtl8821ce` (driver Linux Realtek, ~721 fichiers C, historique git de 156 commits, HEAD `a4db893`). Index complet : 721 fichiers (709 code), 4 306 symboles, 5 280 `type_relations`, 444 imports, 122 `co_changes`, **156 messages de commit** (espace « intent de changement »), 137 résumés LLM (`qwen4-35b`), 4 599 vecteurs (4 306 symboles + 137 résumés + 156 commits) — embeddings `jina-embeddings-v2-base-code` (Q8_0, sidecar GPU local), cas minés sans fuite depuis `co_changes` avec leave-one-out identique à `scribejava`.
+
+| Mode | Prec@5 | Prec@10 | Recall@5 | Recall@10 | Recall@20 | Any@10 | MRR | Avg ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `fts` | 15.5% | 9.25% | 35.25% | 44.58% | 53.0% | 55.0% | 0.341 | **4.8** |
+| `vector` | 13.0% | 8.25% | 27.58% | 34.63% | 39.0% | 45.0% | 0.327 | 47.3 |
+| `sym_hybrid` | 15.5% | 10.0% | 36.13% | 48.25% | 53.12% | 55.0% | 0.367 | 56.1 |
+| `hybrid_rrf` | 17.0% | 9.75% | 36.5% | 43.75% | 53.75% | 50.0% | 0.369 | 53.8 |
+| `hybrid_graph` | **19.5%** | **11.25%** | 47.75% | **55.5%** | 56.0% | 60.0% | **0.420** | 77.2 |
+| `intent` | 19.0% | 12.25% | **54.25%** | **68.33%** | **77.79%** | **77.5%** | **0.536** | 22.4 |
+
+> Run canonique du 2026-12-21 (`rtl_bench_v5`) : les espaces de vecteurs sont
+> tous cohérents (jina sur symboles, commits et résumés) et le mapping
+> commit→fichiers est complet (1 425 refs, 156/156 commits). Lecture : sur ce
+> dépôt les **messages de commit sont très informatifs** (style noyau Linux,
+> sujet descriptif) — le canal `intent` seul domine toute la table
+> (Recall@10 68,3 %, MRR 0,536) ; `hybrid_graph`, qui l'intègre comme 4ᵉ canal
+> RRF, reste le meilleur mode de fusion (Recall@10 55,5 %, MRR 0,420, Prec@5
+> 19,5 %) mais la fusion dilue la force du canal intent — pour une requête
+> décrivant un *changement*, `search --mode intent` est le mode le plus
+> rentable (22 ms). La précision absolue est plus basse que sur `scribejava`
+> (dépôt 4× plus gros, 709 fichiers de code contre 228, cibles 1-5 fichiers
+> par cas) — les latences sont mesurées sur sidecar GPU local.
+
+### Rerank LTR (H4) — NO-GO, désactivé par défaut
+
+Le rerank LTR post-fusion (8 features dont « définition vs usage », régression
+logistique pondération équilibrée, top-50, inférence 43 µs) a été mesuré sur
+`rtl8821ce` : 3 233 échantillons minés (2 536 train / 77 positifs), split
+temporel, gates go/no-go du 2026-12-21 — **G1 ❌** (fixture agent 15 requêtes :
+Recall@10 0,494 → 0,539 sous le gate 0,54 ; MRR 0,560 → 0,554 sous la baseline
+0,61), **G2 ⚠️** (cas minés 40 : Recall@10 0,547 → 0,586 passe le gate 0,497
+mais MRR 0,480 → 0,378 dégradé), **G3 ✅** (pas de fuite : 0,586 < oracle
+0,924), **G4 ✅** (43 µs/requête). Verdict : **NO-GO** — le modèle apprend
+surtout la récence/proximité, pas la pertinence sémantique (signes de poids
+contres-intuitifs). **H4 reste off par défaut** (précédent H2) ; détail
+mesures : `docs/ROADMAP.md` (section H4).
 
 ---
 

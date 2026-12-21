@@ -63,7 +63,13 @@ def _fake_make_embedder(
 class _ScriptedLLM:
     """Deterministic mock LLM exercising Pass 1 JSON, summaries, and Pass 2 bounded tools."""
 
-    def __init__(self, base_url: str, model: str, timeout: float = 180.0) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        model: str,
+        timeout: float = 180.0,
+        api_key: str | None = None,
+    ) -> None:
         self.base_url = base_url
         self.model = model
         self._pass2_turn = 0
@@ -512,7 +518,7 @@ public class TokenService {
             root = Path(td)
             settings = Settings(project_root=root)
             self.assertEqual(settings.repo_dir, root.resolve())
-            self.assertEqual(settings.db_path, (root / ".iacorrect" / "index.db").resolve())
+            self.assertEqual(settings.db_path, (root / ".iacorrect" / f"{root.name}.db").resolve())
             self.assertFalse(settings.cache_dir.is_relative_to(root.resolve()))
 
             bad_settings = Settings(
@@ -626,6 +632,88 @@ public class TokenService {
             }
             self.assertIn("calls", rels)
             conn.close()
+
+    def test_reextraction_preserves_commit_file_refs(self) -> None:
+        """Régression : la ré-extraction d'un fichier toujours présent ne doit
+        jamais purger ses refs commit→fichier (canal intent). Le sync des
+        commits est additif par hash : une purge pendant le batch write
+        détruit définitivement le mapping (bug observé sur rtl8821ce :
+        1369/1423 refs perdues après un reembed_all)."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            repo = root / "repo"
+            repo.mkdir()
+            _git(repo, "init")
+            (repo / "alpha.py").write_text("def alpha():\n    return 1\n", encoding="utf-8")
+            (repo / "beta.py").write_text("def beta():\n    return 2\n", encoding="utf-8")
+            _git(repo, "add", ".")
+            _git(repo, "commit", "-m", "feat: add alpha and beta modules")
+
+            settings = Settings(
+                project_root=root,
+                repo_dir=repo,
+                db_path=root / "data/test.db",
+                cache_dir=root / ".cache",
+                embedding_model="fake-embedder",
+                embedding_dim=16,
+            )
+
+            with patch("iacorrect.indexer.make_embedder", _fake_make_embedder):
+                res1 = index_repository(settings, full=True)
+                self.assertGreaterEqual(res1["commits_stored"], 1)
+
+                conn = connect(settings.db_path, read_only=True)
+                refs_before = {
+                    (r["commit_hash"], r["file_path"])
+                    for r in conn.execute("SELECT commit_hash, file_path FROM commit_files")
+                }
+                conn.close()
+                self.assertGreaterEqual(len(refs_before), 2)
+
+                # alpha.py modifié + nouveau commit : alpha.py est ré-extrait
+                # (batch write) — ses refs de l'ancien commit doivent survivre.
+                (repo / "alpha.py").write_text("def alpha():\n    return 42\n", encoding="utf-8")
+                _git(repo, "add", "-A")
+                _git(repo, "commit", "-m", "fix: alpha returns 42")
+                res2 = index_repository(settings, full=False)
+                self.assertEqual(res2["upserted_files"], 1)
+
+                conn = connect(settings.db_path, read_only=True)
+                refs_after = {
+                    (r["commit_hash"], r["file_path"])
+                    for r in conn.execute("SELECT commit_hash, file_path FROM commit_files")
+                }
+                conn.close()
+                self.assertTrue(
+                    refs_before.issubset(refs_after),
+                    f"refs perdues : {sorted(refs_before - refs_after)}",
+                )
+
+                # Suppression réelle : les refs des anciens commits doivent
+                # partir. Seule la ref du commit de suppression lui-même peut
+                # subsister (git liste le fichier supprimé dans --name-only et
+                # le sync additif l'insère) ; le retriever restreint de toute
+                # façon aux fichiers indexés.
+                (repo / "beta.py").unlink()
+                _git(repo, "add", "-A")
+                _git(repo, "commit", "-m", "chore: remove beta module")
+                del_hash = _git(repo, "rev-parse", "HEAD")
+                res3 = index_repository(settings, full=False)
+                self.assertEqual(res3["deleted_files"], 1)
+
+                conn = connect(settings.db_path, read_only=True)
+                beta_hashes = {
+                    r["commit_hash"]
+                    for r in conn.execute(
+                        "SELECT commit_hash FROM commit_files WHERE file_path = 'beta.py'"
+                    )
+                }
+                alpha_refs = conn.execute(
+                    "SELECT COUNT(*) FROM commit_files WHERE file_path = 'alpha.py'"
+                ).fetchone()[0]
+                conn.close()
+                self.assertEqual(beta_hashes, {del_hash})
+                self.assertGreaterEqual(alpha_refs, 2)  # les deux commits alpha
 
 
 if __name__ == "__main__":

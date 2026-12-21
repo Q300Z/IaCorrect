@@ -21,11 +21,12 @@ import iacorrect.cli as pkg
 from iacorrect.benchmark import run_benchmark
 from iacorrect.compare import run_comparison
 from iacorrect.completion import render_completion
-from iacorrect.config import Settings, WorkspaceConfig
+from iacorrect.config import Settings, WorkspaceConfig, migrate_legacy_db_name
 from iacorrect.db import connect
 from iacorrect.docs import CORPUS_WEIGHT, fuse_hits_rrf, index_corpus, search_corpora
 from iacorrect.index_lock import IndexRunLock
 from iacorrect.indexer import get_stats, index_repository
+from iacorrect.ltr import LtrModel
 from iacorrect.memory_guard import MemoryGuard
 from iacorrect.protocols import EmbedderProtocol
 from iacorrect.retriever import HybridRetriever, annotate_staleness
@@ -141,6 +142,11 @@ def _handle_index(
         ):
             for pname in ws.projects:
                 s = _all_project_settings(pname)
+                # Convention 2026-12-21 (v3) : l'index hérité index.db
+                # porte désormais le nom du projet (renommage atomique) —
+                # jamais sur un chemin explicite (toml [projects.*].db_path).
+                if not s.db_path_explicit:
+                    s.db_path = migrate_legacy_db_name(s.db_path, pname)
                 print(
                     f"[IaCorrect] Embeddings [{pname}] : {_embeddings_backend_status(s)}",
                     file=sys.stderr,
@@ -168,6 +174,15 @@ def _handle_index(
         s = _apply_cli_overrides(
             _resolve_settings(ws, args.project, args.repo, args.db, args.config, profile=getattr(args, "profile", None)), args
         )
+        # Convention 2026-12-21 (v3) : l'index hérité index.db porte
+        # désormais le nom du projet (renommage atomique ; nom du projet
+        # connu ici dans les deux cas — clé [projects.*] ou nom du dossier
+        # racine). Un chemin explicite (--db, IACORRECT_DB_PATH, toml
+        # db_path) est un contrat : aucune migration (db_path_explicit).
+        if not s.db_path_explicit:
+            s.db_path = migrate_legacy_db_name(
+                s.db_path, getattr(args, "project", None) or s.project_root.name
+            )
         if ws is None:
             _ensure_default_toml(s)
         _maybe_start_gpu_sidecar(s)
@@ -379,7 +394,11 @@ def _handle_search(
         pkg._require_index(s)
         _warn_index_repo_mismatch(s)
     with MemoryGuard.from_settings(s, hard_kill=True) as guard:
-        _maybe_start_gpu_sidecar(s)
+        # Pas d'ensure/lancement du sidecar GPU ici (décision 2026-12-21) :
+        # la fraîcheur d'index est désactivée par défaut et ``search`` ne doit
+        # jamais sonder ni démarrer de serveur. Le backend est résolu par
+        # ``make_embedder`` (sonde détection unique mémoïsée par processus,
+        # puis repli CPU) — même identité que ``index``.
         embedder = pkg.make_embedder(s.embedding_model, s.cache_dir, s.embedding_url)
         # Freshness gate: re-index changed files before searching so returned
         # line spans match the current on-disk state (skip on --no-reindex and
@@ -407,13 +426,29 @@ def _handle_search(
                 # annotation is done per project DB inside the retriever.
                 retriever.annotate_staleness(hits)
         else:
+            # H4 : modèle LTR optionnel ([search].ltr_model / --ltr). Un modèle
+            # posé bascule le mode hybrid_graph en hybrid_graph_ltr (re-classement
+            # post-fusion) ; le workspace search (multi-DB) n'est pas couvert en v1.
+            ltr_model = None
+            search_mode = s.search_mode
+            if s.search_ltr_model:
+                ltr_model = LtrModel.load(s.search_ltr_model)
+                if search_mode == "hybrid_graph":
+                    search_mode = "hybrid_graph_ltr"
+            if is_workspace_search and ltr_model is not None:
+                print(
+                    "Warning: --ltr/[search].ltr_model ignoré pour la recherche "
+                    "workspace (multi-projets) — H4 v1 : projet unique.",
+                    file=sys.stderr,
+                )
+                ltr_model = None
             conn = _open_readonly(s)
             try:
-                retriever_single = HybridRetriever(conn, embedder)
+                retriever_single = HybridRetriever(conn, embedder, ltr_model=ltr_model)
                 hits = retriever_single.search_files(
                     lexical_query=args.query,
                     semantic_query=args.query,
-                    mode=s.search_mode,
+                    mode=search_mode,
                     top_k=s.search_top,
                     include_tests=s.search_include_tests,
                     include_docs=s.search_include_docs,
@@ -683,11 +718,22 @@ def _handle_benchmark(
 ) -> None:
     """Handler de la sous-commande ``benchmark`` (ex-branche de ``_dispatch``)."""
 
-    settings = Settings()
+    # Toml-first : `Settings()` nu ignorait iacorrect.toml (résolution CWD →
+    # convention nom du dossier) et créait un index fantôme à côté de
+    # l'index réel (ex. [projects.*] qui épingle un nom différent).
+    # `from_toml()` charge le toml (IACORRECT_CONFIG / CWD) ; sans toml le
+    # comportement est strictement inchangé (repli sur les défauts).
+    settings = Settings.from_toml()
+    ltr_model = None
+    if getattr(args, "ltr", None):
+        # H4 : mesure go/no-go — évalue hybrid_graph_ltr en parallèle des
+        # modes de base (aucun mode existant n'est modifié : zéro rupture).
+        ltr_model = LtrModel.load(args.ltr)
     res = run_benchmark(
         settings,
         limit=args.limit,
         queries_file=Path(args.queries) if args.queries else None,
+        ltr_model=ltr_model,
     )
     if args.json:
         # Lot D : export machine complet (zéro rupture : le tableau texte
@@ -710,6 +756,57 @@ def _handle_benchmark(
         )
 
 
+def _handle_ltr_train(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+    ws: WorkspaceConfig | None,
+) -> None:
+    """Handler de la sous-commande ``ltr-train`` (H4) : minage + entraînement.
+
+    Mine les commits Git réels (règles leak-free du benchmark), entraîne une
+    régression logistique sur split **temporel**, évalue le modèle sur les cas
+    les plus récents et sauve le modèle JSON pour ``search --ltr``.
+    """
+    from iacorrect.ltr_train import train_and_evaluate
+
+    s = _apply_cli_overrides(
+        _resolve_settings(
+            ws, args.project, args.repo, args.db, args.config,
+            profile=getattr(args, "profile", None),
+        ),
+        args,
+    )
+    if s.repo_dir is None or s.db_path is None:
+        raise CliError(
+            "ltr-train : dépôt et base nécessaires — passez --repo/--db ou un "
+            "iacorrect.toml avec project_root."
+        )
+    report = train_and_evaluate(
+        s,
+        out_path=Path(args.out).expanduser().resolve(),
+        pool=args.pool,
+        epochs=args.epochs,
+        lr=args.lr,
+        l2=args.l2,
+        train_frac=args.train_frac,
+    )
+    if args.json:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        return
+    hb = report["holdout_before"]
+    ha = report["holdout_after"]
+    print(f"Modèle LTR sauvegardé : {report['model_path']}")
+    print(
+        f"  entraînement : {report['n_samples_train']} échantillons "
+        f"({report['n_pos_train']} positifs) issus de {report['n_cases_train']} cas "
+        f"(split temporel, holdout = {report['n_cases_holdout']} cas)"
+    )
+    print(f"  holdout avant (fusion)     : r@10 = {hb['recall_at_10']:.4f}  mrr = {hb['mrr']:.4f}")
+    print(f"  holdout après (re-classement) : r@10 = {ha['recall_at_10']:.4f}  mrr = {ha['mrr']:.4f}")
+    print(f"  poids : {report['weights']}  biais = {report['bias']}")
+    print(f"  durée entraînement : {report['train_seconds']} s")
+
+
 def _handle_compare(
     parser: argparse.ArgumentParser,
     args: argparse.Namespace,
@@ -717,7 +814,9 @@ def _handle_compare(
 ) -> None:
     """Handler de la sous-commande ``compare`` (ex-branche de ``_dispatch``)."""
 
-    settings = Settings()
+    # Toml-first : même correctif que ``benchmark`` — le toml du dépôt
+    # (IACORRECT_CONFIG / CWD) doit gouverner le choix de l'index.
+    settings = Settings.from_toml()
     res = run_comparison(settings, max_turns=args.max_turns)
     if args.json:
         # Lot D : export machine complet (zéro rupture : le tableau texte
@@ -764,6 +863,7 @@ COMMANDS: dict[str, Callable] = {
     "search": _handle_search,
     "analyze": _handle_analyze,
     "benchmark": _handle_benchmark,
+    "ltr-train": _handle_ltr_train,
     "compare": _handle_compare,
 }
 

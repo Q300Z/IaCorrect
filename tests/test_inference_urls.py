@@ -299,9 +299,10 @@ foo = "bar"
     def test_doctor_shows_profile(self) -> None:
         from test_doctor import _make_index
 
-        # Mini-index au chemin attendu (db = <repo>/data/<projet>.db) pour
-        # que doctor ne échoue que sur autre chose que la base absente.
-        db = self.repo / "data" / "demo.db"
+        # Mini-index au chemin attendu (convention v3 : db =
+        # <repo>/.iacorrect/<projet>.db — data_dir non déclaré) pour que
+        # doctor ne échoue que sur autre chose que la base absente.
+        db = self.repo / ".iacorrect" / "demo.db"
         db.parent.mkdir(parents=True, exist_ok=True)
         _make_index(db, self.repo)
         code, out, err = _run_cli(

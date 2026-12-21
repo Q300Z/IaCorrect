@@ -84,11 +84,16 @@ Pour améliorer la recherche sémantique lorsque les tickets utilisent un vocabu
 
 > **Réglage persistant** : `--summarize`, `--max-summaries` et `-y` ont leurs équivalents toml — `[index].summarize`, `[index].max_summaries`, `[index].assume_yes`. Une fois définis dans `iacorrect.toml`, une simple `iacorrect index` les applique sans répéter les drapeaux (la confirmation `-y` reste masquée tant que `[index].assume_yes = true`).
 
+> **Ombrelle « `--summarize` couvre tout »** (2026-12-21) : le drapeau CLI `--summarize` active **toutes les phases LLM optionnelles de l'index** — résumés métier **et** messages de commit manquants (phase `--generate-commit-messages`). Le contrôle fin reste unitaire dans le toml : `[index].summarize` (résumés seuls) et `[index].generate_commit_messages` (messages seuls) ; le drapeau CLI, lui, est global et prime. Les jetons Bearer des endpoints protégés se configurent via `[llm].api_key` (voir `docs/CONFIGURATION.md`).
+
 Les résumés déjà stockés en base SQLite (`vec_summaries`) sont conservés tant que le fichier source ne change pas. L'indexation respecte automatiquement les règles `.gitignore` du dépôt (et `svn:ignore` pour SVN), ainsi que les exclusions par défaut possédées par language dans le code (et ignore `.iacorrect/`).
 
 Option avancée d'indexation : `--max-cochange-files <N>` limite le nombre de fichiers par commit pris en compte dans le graphe `co_changes` (toml : `[index].max_cochange_files`). Pour `analyze`, `--max-tool-turns <N>` borne le nombre d'appels d'outils LLM en Pass 2 (toml : `[analyze].max_tool_turns`).
 
 ### Compléter les messages de commit manquants (`--generate-commit-messages`)
+
+> **Ombrelle** : `index --summarize` active aussi cette phase (voir « Générer des
+> résumés métier » ci-dessus). Cette section documente le contrôle fin, unitaire.
 
 Quelques dépôts (imports squashés, commits vides, historique mécanique) ont des commits **sans message** : l'espace « intent de changement » (`vec_commits`) les ignore. L'option `--generate-commit-messages` demande au LLM de rédiger un sujet pour ces seuls commits, en s'appuyant uniquement sur le **contexte indexé** des fichiers touchés (résumé métier si disponible, sinon squelette de classe) — jamais sur le diff brut :
 
@@ -377,7 +382,7 @@ Dans `iacorrect.toml` (voir [CONFIGURATION.md](CONFIGURATION.md#4-configuration-
 
 ### Projets indépendants
 
-Chaque projet dispose de sa base isolée `data/<projet>.db` :
+Chaque projet dispose de sa base isolée — `<projet>/.iacorrect/<projet>.db` par défaut, ou `<data_dir>/<projet>.db` si `[storage] data_dir` est déclaré :
 
 ```bash
 # Indexer un seul projet

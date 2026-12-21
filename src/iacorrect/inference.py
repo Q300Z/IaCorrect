@@ -34,7 +34,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from iacorrect import embeddings
-from iacorrect.config import Settings, effective_embedding_model
+from iacorrect.config import Settings, effective_embedding_model, resolve_secret
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +42,8 @@ logger = logging.getLogger(__name__)
 #: canonique, consommé par ``cli.support._apply_profile`` (validation des
 #: clés inconnues par ``config validate``) et par ``apply_profile_values``.
 PROFILE_KEYS: frozenset[str] = frozenset(
-    {"url", "model", "embedding", "embedding_url", "summary_url", "summary_model"}
+    {"url", "model", "embedding", "embedding_url", "summary_url", "summary_model",
+     "api_key", "summary_api_key"}
 )
 
 
@@ -69,6 +70,16 @@ def apply_profile_values(settings: Settings, prof: Mapping[str, str]) -> None:
         settings.summary_llm_model = prof["summary_model"]
     if prof.get("embedding_url"):
         settings.embedding_url = prof["embedding_url"]
+    # Jetons Bearer : ``api_key`` pose les deux rôles (comme ``url`` pose les
+    # deux URLs), ``summary_api_key`` prime pour le rôle résumés. Indirectes
+    # ``env:NOM`` résolues ici (le profil est appliqué après __post_init__).
+    api_key = prof.get("api_key")
+    if api_key:
+        settings.llm_api_key = resolve_secret(api_key)
+        settings.summary_llm_api_key = resolve_secret(api_key)
+    summary_api_key = prof.get("summary_api_key")
+    if summary_api_key:
+        settings.summary_llm_api_key = resolve_secret(summary_api_key)
 
 
 @dataclass(frozen=True)

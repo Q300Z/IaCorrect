@@ -29,7 +29,8 @@ Behaviour:
   an existing `iacorrect.toml` (explicit error) — edit it manually or rename it first.
 - Without `deps`: ensures `<repo_path>/.iacorrect/` exists (and adds `.iacorrect/` to
   `.gitignore` line-by-line when a Git repo), then indexes the target repo into
-  `<repo_path>/.iacorrect/index.db` — never at the workspace root when `repo_path`
+  `<repo_path>/.iacorrect/<repo-name>.db` (2026-12-21 naming convention; legacy
+  `index.db` still resolved as fallback) — never at the workspace root when `repo_path`
   points elsewhere.
 
 `repo`/`db` overrides: not applicable to `bootstrap` (it uses `repo_path` and creates
@@ -41,8 +42,8 @@ the index itself); every other tool accepts `repo`/`db` as a runtime escape hatc
 | --- | --- | --- |
 | `query` | string (required) | Natural language or symbol query. |
 | `project` | string | Project name from `iacorrect.toml`. |
-| `mode` | enum | `fts`, `vector`, `hybrid_rrf`, `hybrid_graph`, `intent` (plugin default `hybrid_graph`). `fts` is the cheapest (no embedding model loaded). `intent` ranks files by the messages of similar past commits (change-intent space). |
-| `top` | integer 1–50 | Plugin default 10. |
+| `mode` | enum | `fts`, `vector`, `hybrid_rrf`, `hybrid_graph`, `intent` (omitted: `iacorrect.toml` `[search].mode`, default `hybrid_graph`). `fts` is the cheapest (no embedding model loaded). `intent` ranks files by the messages of similar past commits (change-intent space). |
+| `top` | integer 1–50 | Omitted: `iacorrect.toml` `[search].top` (default 10). |
 | `with_deps` | boolean | **Ignored unless `project` is set.** |
 | `include_tests` | boolean | Include test files. |
 | `min_sim` | number 0–1 | Drop hits without lexical (FTS) evidence whose vector similarity is below the threshold. Calibrated warning threshold: **0.45** (below it, hits are usually out-of-scope noise). Note: this threshold applies to cosine similarity, **not** to the displayed RRF score (top hits are typically 0.02–0.05). |
@@ -56,7 +57,7 @@ the index itself); every other tool accepts `repo`/`db` as a runtime escape hatc
 | --- | --- | --- |
 | `issue` | string (required) | Bug ticket or architecture question. |
 | `project` | string | Project name from `iacorrect.toml`. |
-| `top` | integer 1–30 | Plugin default 12. |
+| `top` | integer 1–30 | Omitted: `iacorrect.toml` `[analyze].top` (default 12). |
 | `with_deps` | boolean | **Ignored unless `project` is set.** |
 | `repo` | string | Repository path override (`--repo`); relative paths resolve against the project root. |
 | `db` | string | SQLite index path override (`--db`); relative paths resolve against the project root. |
@@ -72,9 +73,9 @@ Runs 2-pass retrieval plus bounded LLM tool turns end-to-end.
 | `with_deps` | boolean | Also index the project's dependencies. |
 | `full` | boolean | Force a full (non-incremental) reindex. |
 | `summarize` | boolean | Also generate LLM summaries (auto-confirmed with `-y`). |
-| `max_summaries` | integer 1–500 | Plugin default 20 when `summarize` is set. |
+| `max_summaries` | integer 1–500 | Omitted: `iacorrect.toml` `[index].max_summaries` (default 60) when `summarize` is set. |
 | `generate_commit_messages` | boolean | LLM-draft subjects for commits whose VCS message is empty, from indexed file context only (never the diff); stored with `commits.source = 'llm'`. |
-| `max_commit_messages` | integer 0–100000 | Cap on drafted empty-message commits (0 = all); plugin default 100 when `generate_commit_messages` is set. |
+| `max_commit_messages` | integer 0–100000 | Cap on drafted empty-message commits (0 = all); omitted: `iacorrect.toml` `[index].max_commit_messages` (default 100) when `generate_commit_messages` is set. |
 | `repo` | string | Repository path override (`--repo`); relative paths resolve against the project root. |
 | `db` | string | SQLite index path override (`--db`); relative paths resolve against the project root. |
 
@@ -107,7 +108,8 @@ Scope resolution order:
 
 1. `iacorrect.toml` (or `IACORRECT_CONFIG` override) exists → `--config <toml>`, plus
    `--project` when given.
-2. Otherwise `<root>/.iacorrect/index.db` exists → `--repo <root> --db <db>`.
+2. Otherwise `<root>/.iacorrect/<repo-name>.db` exists (legacy `index.db` as
+   fallback) → `--repo <root> --db <db>`.
 3. Otherwise fall back to `--project`/`--repo` defaults (the CLI fails explicitly with
    "Index introuvable" when nothing matches).
 

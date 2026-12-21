@@ -21,8 +21,12 @@ BIN="$(iacorrect_resolve_bin "$CWD")"
 if [ -n "$BIN" ]; then
   if [ -f "$CWD/iacorrect.toml" ]; then
     (cd "$CWD" && "$BIN" index --all >/dev/null 2>&1 &) || true
-  elif [ -f "$CWD/.iacorrect/index.db" ]; then
-    (cd "$CWD" && "$BIN" index --repo "$CWD" --db "$CWD/.iacorrect/index.db" >/dev/null 2>&1 &) || true
+  elif compgen -G "$CWD/.iacorrect/*.db" >/dev/null 2>&1; then
+    # Convention : .iacorrect/<nom-du-dépôt>.db ; repli : ancien index.db.
+    NAMED_DB="$CWD/.iacorrect/$(basename "$CWD").db"
+    DB_ARG="$NAMED_DB"
+    [ -f "$NAMED_DB" ] || DB_ARG="$(compgen -G "$CWD/.iacorrect/*.db" | head -1)"
+    (cd "$CWD" && "$BIN" index --repo "$CWD" --db "$DB_ARG" >/dev/null 2>&1 &) || true
   elif compgen -G "$CWD/data/*.db" >/dev/null 2>&1; then
     (cd "$CWD" && "$BIN" index >/dev/null 2>&1 &) || true
   fi

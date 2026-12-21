@@ -38,7 +38,7 @@ with `iacorrect index --repo <cible>`).
 ## No index detected (actionable message)
 
 Message: `IaCorrect : aucun index détecté pour « <root> » (ni iacorrect.toml, ni
-.iacorrect/index.db, ni data/*.db). Lancez iacorrect_bootstrap ...`
+.iacorrect/*.db, ni data/*.db). Lancez iacorrect_bootstrap ...`
 
 The plugin pre-checks `search`/`analyze`/`query`/`stats` and answers with this
 message instead of letting the CLI fail raw — it means no index can exist for the
@@ -48,7 +48,8 @@ Fix: run `iacorrect_bootstrap` (pass `deps` for linked subprojects), or pass
 `repo`/`db` explicitly if the index lives elsewhere. Background: this guard comes
 from the GoodFood incident, where auto-bootstrap once wrote artifacts at the wrong
 location; indexes now always live next to the indexed repo
-(`<repo_path>/.iacorrect/index.db`).
+(`<repo_path>/.iacorrect/<repo-name>.db`, with a fallback to the legacy
+`index.db` for repos indexed before the 2026-12-21 naming convention).
 
 ## Unknown project
 

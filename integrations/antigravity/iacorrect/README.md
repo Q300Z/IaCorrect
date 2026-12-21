@@ -7,7 +7,7 @@ Integrates [IaCorrect](https://github.com/Q300Z/IaCorrect) codebase intelligence
 - `plugin.json` — Plugin manifest and suggested prompts.
 - `hooks.json` — `iacorrect-session-context` (`SessionStart`, enabled) and `iacorrect-auto-reindex` (`PostToolUse`, disabled by default).
 - `scripts/lib.sh` — Shared helpers (hook payload parsing + `iacorrect` binary resolution), sourced by both hooks.
-- `scripts/session_status.sh` — Detects `iacorrect.toml`, `.iacorrect/index.db`, or `data/*.db`, injects a session hint, and triggers a background incremental sync.
+- `scripts/session_status.sh` — Detects `iacorrect.toml`, `.iacorrect/*.db`, or `data/*.db`, injects a session hint, and triggers a background incremental sync.
 - `scripts/post_edit_reindex.sh` — Runs incremental `iacorrect index` after file edits when enabled.
 - `rules/AGENTS.md` — Instructs the agent to prefer `iacorrect search` / `iacorrect analyze` over broad recursive greps.
 - `skills/` — `iacorrect-bootstrap`, `iacorrect-search`, `iacorrect-analyze`, `iacorrect-index`, and `iacorrect-query` (read-only SQL console for structural/enumeration questions) skills.

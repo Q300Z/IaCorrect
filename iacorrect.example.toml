@@ -10,13 +10,22 @@ model = "qwen4:32b"
 # Petit modèle rapide & parallélisme pour --summarize (configurez OLLAMA_NUM_PARALLEL=4)
 summary_model = "qwen2.5-coder:7b"
 summary_workers = 4
+# Jeton Bearer pour endpoints protégés (Strata, OpenRouter…) — valeur brute ou
+# indirecte env:NOM (recommandée si ce fichier est suivi par git). Masqué par
+# `config show`. Résumés : hérite du jeton principal si même serveur, sinon
+# summary_api_key dédié.
+# api_key = "env:IACORRECT_LLM_API_KEY"
+# summary_api_key = "env:IACORRECT_SUMMARY_LLM_API_KEY"
 
 [embeddings]
 # Executed locally on CPU via fastembed (zero VRAM required)
 model = "jinaai/jina-embeddings-v2-base-code"
 
 [storage]
-# Each project gets an isolated SQLite database: <data_dir>/<project>.db
+# Each project gets an isolated SQLite database: <data_dir>/<project>.db.
+# data_dir is OPTIONAL (convention v3 2026-12-21): without it, each index
+# lives in its own project directory (<project>/.iacorrect/<project>.db).
+# An explicit data_dir centralizes indexes (multi-repo workspaces).
 data_dir = "./data"
 
 [memory]

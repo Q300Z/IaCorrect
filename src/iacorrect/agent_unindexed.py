@@ -178,7 +178,7 @@ def explore_unindexed(
     """Explore the repository without any index using OpenCode-style tools."""
     t0 = time.perf_counter()
     usage = UsageAccumulator()
-    llm = LLMClient(settings.llm_base_url, settings.llm_model)
+    llm = LLMClient(settings.llm_base_url, settings.llm_model, api_key=settings.llm_api_key)
 
     system_prompt = (
         "Tu es un ingénieur Java senior qui explore un dépôt inconnu (sans index préalable) "
