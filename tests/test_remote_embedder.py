@@ -159,6 +159,9 @@ class TestMakeEmbedder(unittest.TestCase):
     def test_returns_remote_when_url_set(self) -> None:
         emb = make_embedder("jinaai/jina-embeddings-v2-base-code", Path("/tmp/x"), "http://h/v1")
         self.assertIsInstance(emb, RemoteEmbedder)
+        # Le modèle configuré est propagé au payload (Ollama exige le tag réel ;
+        # llama.cpp ignore ce champ).
+        self.assertEqual(emb.model, "jinaai/jina-embeddings-v2-base-code")
 
     def test_returns_local_fastembed_by_default(self) -> None:
         # Embedder is lazy: construction must not download or load any model.

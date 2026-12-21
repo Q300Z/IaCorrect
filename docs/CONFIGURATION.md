@@ -214,15 +214,61 @@ Notes :
   l'index et échoue avec une explication ; seul `--force-reembed` (ou `--full`)
   autorise le rebuild complet. `search` applique le même garde fail-fast.
 
+### Serveur d'embeddings via Ollama (alternative au sidecar)
+
+Tout serveur OpenAI-compatible exposant `POST /v1/embeddings` convient — dont
+**Ollama** (`http://localhost:11434/v1`). `make_embedder` propage le modèle
+configuré dans le payload : il doit être un **tag réel connu d'Ollama** (le
+placeholder `text-embedding` par défaut renvoie 404).
+
+```bash
+# Sur la machine GPU (Ollama récent — support Blackwell/RTX 50xx inclus) :
+ollama pull ordis/jina-embeddings-v2-base-code  # jina code 768 dims, spécialisé code
+# Alternative plus simple/généraliste : ollama pull nomic-embed-text
+
+# Garder le modèle résident en VRAM (évite le rechargement à chaque run) :
+OLLAMA_KEEP_ALIVE=-1 ollama serve
+# Vérifier après un premier appel : `ollama ps` doit afficher 100 % GPU.
+```
+
+`iacorrect.toml` du dépôt analysé :
+
+```toml
+[embeddings]
+base_url = "http://localhost:11434/v1"        # endpoint OpenAI-compatible d'Ollama
+model = "ordis/jina-embeddings-v2-base-code"  # tag exact de `ollama pull`
+
+[memory]
+embed_batch_size = 64   # batch d'embedding (défaut 16) — à augenter sur gros GPU
+```
+
+Puis rebuild : `iacorrect index --full` — l'identité `remote:<url>` change (nouveau
+serveur), le garde de cohérence exige donc un rebuild complet (`--force-reembed`
+si l'index existant porte une autre identité).
+
+Notes :
+
+- **Identité** : `remote:<url>` uniquement — changer de modèle d'embedding *sur la
+  même URL* ne change pas l'identité ; faire alors un rebuild complet (supprimer
+  `.iacorrect/<projet>.db` ou `--full`) pour ne jamais mélanger deux espaces
+  vectoriels.
+- **`base_url = "same"` ne marche pas avec Ollama** : la sonde POST sans champ
+  `model` échoue (Ollama l'exige) — toujours une URL explicite.
+- Ollama n'a pas d'authentification : réserver à `localhost` (ou réseau de
+  confiance via `OLLAMA_HOST`).
+- Vitesse (RTX 5090, 32 Go) : le modèle d'embedding (~0,5 Go) tient entier en
+  VRAM ; les leviers sont `embed_batch_size` (64–128) et `OLLAMA_KEEP_ALIVE=-1`.
+
 ### Sidecar GPU lancé automatiquement (P1-7, E2)
 
 Sans aucune installation manuelle, IaCorrect peut **lancer lui-même** le serveur
-d'embeddings GPU : si `index`, `search` ou `analyze` ne trouve aucun serveur
-joignable (détection P1-4) et qu'aucune URL n'est configurée explicitement, il
-lance le serveur (llama.cpp, mêmes flags que la commande manuelle ci-dessus),
-attend qu'il réponde, puis indexe/recherche sur GPU. Le serveur survit au
-processus CLI et les commandes suivantes le retrouvent via la détection
-automatique.
+d'embeddings GPU : si `index` ou `analyze` ne trouve aucun serveur joignable
+(détection P1-4) et qu'aucune URL n'est configurée explicitement, il lance le
+serveur (llama.cpp, mêmes flags que la commande manuelle ci-dessus), attend qu'il
+réponde, puis indexe sur GPU. Le serveur survit au processus CLI et les
+commandes suivantes le retrouvent via la détection automatique. `search` ne lance
+jamais le sidecar (il résout seulement le backend déjà joignable, sinon repli
+CPU) — décision 2026-12-21.
 
 **Détection matérielle (GPU-1)** : avant tout lancement, IaCorrect sonde le GPU
 local (`nvidia-smi` pour NVIDIA, `/sys/class/drm` pour AMD/Intel). NVIDIA →

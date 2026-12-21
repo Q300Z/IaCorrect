@@ -377,5 +377,9 @@ def make_embedder(
     """
     url = resolve_embedding_url(embedding_url)
     if url:
-        return RemoteEmbedder(url)
+        # Le modèle configuré est propagé au payload : les serveurs qui le
+        # valident (Ollama — tag réel exigé, sinon 404) l'utilisent ; llama.cpp
+        # (sidecar GPU) ignore ce champ. Sans propagation, Ollama serait
+        # injoignable avec le placeholder "text-embedding" par défaut.
+        return RemoteEmbedder(url, model=model_name)
     return Embedder(model_name, cache_dir, threads=threads)

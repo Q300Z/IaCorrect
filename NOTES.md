@@ -170,6 +170,40 @@ directement `fs_tools.read_source_slice`/`safe_resolve`).
 check_benchmark.sh 4/4 ✓, check_integrations.sh 7/7 ✓ → commit signé
 (sans push). File des tâches ①-⑤ : épuisée.
 
+### Compat embeddings Ollama (FAIT 2026-12-21)
+
+Question utilisateur : indexation via serveur Ollama (RTX 5090).
+
+**Bug bloquant corrigé** : `make_embedder` construisait `RemoteEmbedder` sans
+passer le modèle → payload avec le placeholder `"text-embedding"` en dur ;
+Ollama exige un tag réel (sinon 404 « model not found »). Fix :
+`RemoteEmbedder(url, model=model_name)`. llama.cpp (sidecar :8090) ignore le
+champ `model` → chemin existant inchangé.
+
+**Vérifications (docs Ollama officielles, /v1/embeddings)** :
+- `input` accepte chaîne OU tableau de chaînes → le batch de
+  `RemoteEmbedder.embed_passages` est compatible ;
+- `/v1/models` exposé en GET → `probe_embedding_server` (auto-détection,
+  doctor) fonctionne contre Ollama ; mais l'auto-détection cible :8090
+  (sidecar) → pour Ollama :11434 l'URL doit être explicite ;
+- champ `model` requis → la sonde « same » (POST sans `model`) échoue →
+  repli auto/CPU avec warning (comportement déjà documenté).
+
+**Fichiers** : `src/iacorrect/embeddings.py` (make_embedder),
+`tests/test_remote_embedder.py` (assert `emb.model`),
+`docs/CONFIGURATION.md` (section « Serveur d'embeddings via Ollama » +
+« search ne lance jamais le sidecar »), `iacorrect.example.toml`.
+
+**Reco RTX 5090** : `ollama pull ordis/jina-embeddings-v2-base-code` (même
+famille que le modèle CPU par défaut, 768 dims, spécialisé code) ou
+`nomic-embed-text` (officiel, plus simple) ; `OLLAMA_KEEP_ALIVE=-1` ;
+`[memory] embed_batch_size = 64-128` ; rebuild `iacorrect index --full`
+(l'identité `remote:<url>` change). Piège : l'identité = URL seule →
+changer de modèle sur la même URL ne déclenche pas le garde (rebuild manuel).
+
+Gates : ruff ✓, mypy 0/59 ✓, unittest 726/726 ✓, benchmark 4/4 ✓,
+intégrations ✓.
+
 ## Session 2026-12-21 (ter) — benchmark toml-first + espace nomic résiduel rtl8821ce
 
 **Objectif** : file d'attente — ① fix benchmark/compare ignores iacorrect.toml ;
